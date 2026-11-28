@@ -19,6 +19,16 @@ impl ClipboardView {
                         return;
                     }
                 };
+            if let Some(interceptor) = &self.key_interceptor {
+                let origin = if self.onboarding_visible() {
+                    None
+                } else {
+                    self.paste_state
+                        .target()
+                        .or_else(crate::native::foreground_target)
+                };
+                interceptor.begin_session(origin);
+            }
             let main = window.window_handle();
             self.window_show_task = Some(cx.spawn(async move |view, cx| {
                 // Resize, move, show and activate outside GPUI borrows: all can
@@ -120,7 +130,7 @@ impl ClipboardView {
                 self.arm_history_query(reload, false, cx);
             }
             if self.editor.id.is_none() && self.editor_window.is_none() {
-                if self.search_auto_focus.value {
+                if !cfg!(windows) && self.search_auto_focus.value {
                     self.search.update(cx, |input, cx| input.focus(window, cx));
                 } else {
                     window.focus(&self.list_focus, cx);

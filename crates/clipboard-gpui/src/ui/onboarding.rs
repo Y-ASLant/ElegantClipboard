@@ -191,7 +191,7 @@ impl ClipboardView {
         self.onboarding_mode = None;
         self.onboarding_error = None;
         self.paste_state.set_target(None);
-        if self.search_auto_focus.value {
+        if !cfg!(windows) && self.search_auto_focus.value {
             self.search.update(cx, |input, cx| input.focus(window, cx));
         } else {
             window.focus(&self.list_focus, cx);

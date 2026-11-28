@@ -46,6 +46,10 @@ impl ClipboardView {
             return;
         }
         self.paste_state.set_handoff(true);
+        #[cfg(windows)]
+        if let Some(interceptor) = &self.key_interceptor {
+            interceptor.expect_paste_return(target);
+        }
         let pending = match paste::PendingPaste::begin(
             target,
             clipboard_sequence,
@@ -54,6 +58,10 @@ impl ClipboardView {
         ) {
             Ok(pending) => pending,
             Err(error) => {
+                #[cfg(windows)]
+                if let Some(interceptor) = &self.key_interceptor {
+                    interceptor.cancel_paste_return();
+                }
                 self.paste_state.set_handoff(false);
                 self.interrupt_paste_except(None);
                 self.set_feedback_message(localize_service_message(

@@ -85,14 +85,25 @@ impl ClipboardView {
                                     this.focus_first_history_item(window, cx);
                                 },
                             ))
-                            // Run after Kit places the caret. Its frame can take focus
-                            // without focusing the editor when an addon is clicked.
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                                    this.focus_search_for_input(window, cx);
-                                }),
-                            )
+                            .when(cfg!(windows), |container| {
+                                container.capture_any_mouse_down(cx.listener(
+                                    |_, event: &MouseDownEvent, window, cx| {
+                                        if event.button == MouseButton::Left {
+                                            // Preserve Kit's own caret placement, even when it
+                                            // consumes the press before the bubble phase.
+                                            cx.defer_in(window, Self::focus_search_for_input);
+                                        }
+                                    },
+                                ))
+                            })
+                            .when(!cfg!(windows), |container| {
+                                container.on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                        this.focus_search_for_input(window, cx);
+                                    }),
+                                )
+                            })
                             .child(Styled::h(search, px(visual::CONTROL_HEIGHT)))
                             .child(
                                 canvas(

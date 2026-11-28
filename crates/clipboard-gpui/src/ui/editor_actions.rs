@@ -460,6 +460,10 @@ impl ClipboardView {
         cx.defer_in(window, |view, window, cx| {
             view.note_input
                 .update(cx, |input, cx| input.focus(window, cx));
+            #[cfg(windows)]
+            if !window.is_window_active() {
+                native_window::activate_for_input(window);
+            }
         });
     }
 }

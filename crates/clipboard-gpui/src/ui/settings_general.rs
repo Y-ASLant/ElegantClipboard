@@ -76,7 +76,7 @@ impl SettingsWindowView {
             fn(&mut ClipboardView),
             Option<(&'static str, &'static str)>,
         );
-        let behavior_toggles: [BehaviorToggle; 6] = [
+        let behavior_toggles: &[BehaviorToggle] = &[
             (
                 "persist-window-size",
                 "记住窗口大小",
@@ -101,6 +101,7 @@ impl SettingsWindowView {
                     "Hiding the window also clears the search, category filter and scroll position; it already covers the \"Clear search when shown\" case.",
                 )),
             ),
+            #[cfg(not(windows))]
             (
                 "search-auto-focus",
                 "唤出时聚焦搜索",

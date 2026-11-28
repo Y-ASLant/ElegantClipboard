@@ -1,12 +1,63 @@
 use super::*;
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use clipboard_platform::key_intercept::PanelInputEvent;
+#[cfg(target_os = "linux")]
 use clipboard_platform::key_intercept::{self, InterceptedKey, InterceptedText};
 
+#[cfg(target_os = "linux")]
 const ACTIVATION_POLL: Duration = Duration::from_millis(20);
+#[cfg(target_os = "linux")]
 const ACTIVATION_ATTEMPTS: usize = 25;
 
 impl ClipboardView {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    pub(super) fn key_intercept_events(
+        receiver: async_channel::Receiver<PanelInputEvent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let main_window = window.window_handle();
+        cx.spawn_in(window, async move |view, cx| {
+            while let Ok(event) = receiver.recv().await {
+                let delivered = match event {
+                    PanelInputEvent::Shortcut {
+                        session,
+                        key,
+                        control,
+                        shift,
+                    } => cx.update(|window, cx| {
+                        let allowed = view.upgrade().is_some_and(|view| {
+                            view.read(cx)
+                                .key_interceptor
+                                .as_ref()
+                                .is_some_and(|hook| hook.accepts_shortcut(session))
+                        });
+                        if allowed {
+                            window.dispatch_keystroke(shortcut_keystroke(key, control, shift), cx);
+                        }
+                    }),
+                    PanelInputEvent::Dismiss(session) => {
+                        update_clipboard_window(&view, main_window, cx, |this, window, cx| {
+                            if this
+                                .key_interceptor
+                                .as_ref()
+                                .is_some_and(|hook| hook.has_left(session))
+                            {
+                                this.paste_state.set_target(None);
+                                this.interrupt_paste_except(None);
+                                this.hide_window(window, cx);
+                            }
+                        })
+                    }
+                };
+                if delivered.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    #[cfg(target_os = "linux")]
     pub(super) fn key_intercept_events(
         receiver: async_channel::Receiver<InterceptedKey>,
         window: &mut Window,
@@ -38,7 +89,7 @@ impl ClipboardView {
         })
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     fn handle_typed_key(
         &mut self,
         key: InterceptedText,
@@ -56,20 +107,6 @@ impl ClipboardView {
             return;
         }
         let from_list = self.list_focus.is_focused(window) && !self.onboarding_visible();
-        #[cfg(windows)]
-        if from_list || self.search.read(cx).focus_handle(cx).is_focused(window) {
-            // The hook delivers text while another process is foreground. Update
-            // the Kit input directly, without activating the panel for replay.
-            self.search.update(cx, |input, cx| {
-                if from_list {
-                    input.focus(window, cx);
-                }
-                if let Some(character) = key.search_character {
-                    input.insert(character.encode_utf8(&mut [0; 4]), window, cx);
-                }
-            });
-            return;
-        }
         key.queue_for_replay();
         if self.typing_activation.is_some() {
             return;
@@ -87,10 +124,18 @@ impl ClipboardView {
 
     pub(super) fn focus_search_for_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| input.focus(window, cx));
+        #[cfg(target_os = "linux")]
         self.activate_for_input(window, cx);
+        #[cfg(windows)]
+        window.defer(cx, |window, _| native_window::activate_for_input(window));
+        #[cfg(target_os = "macos")]
+        if !window.is_window_active() {
+            native_window::activate_for_input(window);
+        }
     }
 
     /// Text input needs real focus for the IME; navigation works without it.
+    #[cfg(target_os = "linux")]
     fn activate_for_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_window_active() {
             return;
@@ -132,7 +177,7 @@ fn shortcut_keystroke(key: &'static str, control: bool, shift: bool) -> gpui_kit
 }
 
 /// Replay keys typed before activation, or drop them if focus never arrived.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn finish_typed_keys(active: bool) {
     if !active {
         key_intercept::discard_pending_text();
@@ -140,7 +185,3 @@ fn finish_typed_keys(active: bool) {
         tracing::warn!(%error, "Could not replay typed keys");
     }
 }
-
-/// The macOS panel receives typed keys directly; nothing is queued.
-#[cfg(target_os = "macos")]
-fn finish_typed_keys(_: bool) {}

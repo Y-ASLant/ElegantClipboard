@@ -311,6 +311,10 @@ impl ClipboardView {
     }
 
     pub(super) fn prepare_to_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if let Some(interceptor) = &self.key_interceptor {
+            interceptor.end_session();
+        }
         self.scroll_top_position.finish();
         self.close_history_menu(cx);
         self.window_show_task = None;

@@ -157,7 +157,7 @@ impl ClipboardView {
                             })),
                     ),
             )
-            .child(
+            .children((!cfg!(windows)).then(|| {
                 div()
                     .flex()
                     .items_center()
@@ -203,8 +203,8 @@ impl ClipboardView {
                                     cx.notify();
                                 }
                             })),
-                    ),
-            )
+                    )
+            }))
             .child(
                 div()
                     .pt_3()

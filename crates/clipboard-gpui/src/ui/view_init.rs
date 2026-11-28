@@ -142,6 +142,9 @@ impl ClipboardView {
         let outside_click_events = Self::outside_click_events(outside_click_receiver, window, cx);
         #[cfg(not(target_os = "macos"))]
         let (key_interceptor, key_intercept_events) = {
+            #[cfg(windows)]
+            let (sender, receiver) = async_channel::unbounded();
+            #[cfg(target_os = "linux")]
             let (sender, receiver) = async_channel::bounded(32);
             let interceptor = if tray.is_ok() {
                 native_window::window_id(window).and_then(|handle| {
@@ -284,7 +287,7 @@ impl ClipboardView {
         // legacy_migration_status 已在上方计算，供字段初始化与焦点使用。
         if show_legacy_migration || (startup.show_onboarding && !onboarding_completed) {
             window.focus(&list_focus, cx);
-        } else if search_auto_focus && (!startup.hidden || tray.is_err()) {
+        } else if !cfg!(windows) && search_auto_focus && (!startup.hidden || tray.is_err()) {
             search.update(cx, |input, cx| input.focus(window, cx));
         } else {
             window.focus(&list_focus, cx);
@@ -315,10 +318,13 @@ impl ClipboardView {
             _sequence_hotkey_events: _sequence_hotkey_events_task,
             _outside_click_monitor: outside_click_monitor.ok().flatten(),
             _outside_click_events: outside_click_events,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
+            key_interceptor,
+            #[cfg(target_os = "linux")]
             _key_interceptor: key_interceptor,
             #[cfg(not(target_os = "macos"))]
             _key_intercept_events: key_intercept_events,
+            #[cfg(target_os = "linux")]
             typing_activation: None,
             exiting,
             history: HistoryState::default(),
