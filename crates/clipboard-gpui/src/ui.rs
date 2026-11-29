@@ -88,6 +88,8 @@ mod todo_toast;
 mod todos;
 mod update_events;
 mod view_init;
+#[cfg(windows)]
+mod win_v;
 mod window_lifecycle;
 mod window_render;
 mod window_show;
@@ -293,6 +295,10 @@ struct ClipboardView {
     tray_enabled: Rc<Cell<bool>>,
     _tray_events: Task<()>,
     hotkey: Option<Hotkey>,
+    #[cfg(windows)]
+    win_v_replacement: bool,
+    #[cfg(windows)]
+    win_v_change: Option<Task<()>>,
     hotkey_sender: async_channel::Sender<(isize, u32)>,
     _hotkey_events: Task<()>,
     paste_hotkeys: Option<PasteHotkeys>,

@@ -55,6 +55,24 @@ impl ClipboardView {
     }
 
     pub(super) fn prepare_app_exit(&self, cx: &mut Context<Self>) -> bool {
+        #[cfg(windows)]
+        if self.win_v_change.is_some() {
+            let owner = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    view.set_feedback_message(
+                        tr(
+                            view.language,
+                            "正在切换 Win+V，请等待资源管理器重启完成。",
+                            "Win+V is changing. Wait for File Explorer to restart.",
+                        )
+                        .into(),
+                    );
+                    cx.notify();
+                });
+            });
+            return false;
+        }
         if let Some(message) = self.editor_draft_blocker(cx) {
             self.reveal_editor(message, cx);
             return false;

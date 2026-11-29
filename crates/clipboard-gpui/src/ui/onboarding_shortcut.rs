@@ -85,6 +85,7 @@ impl OnboardingShortcut {
         };
         let state = owner.read(cx);
         if state.onboarding_saving()
+            || state.replaces_win_v()
             || crate::capabilities::global_shortcut_unavailable_reason(state.language).is_some()
             || self.recording
         {
@@ -176,10 +177,11 @@ impl Render for OnboardingShortcut {
         let owner = owner.read(cx);
         let language = owner.language;
         let registered = owner.hotkey.is_some();
-        let disabled = owner.hotkey_choice == HotkeyPreference::Disabled;
+        let active_hotkey = owner.active_hotkey_choice();
+        let disabled = *active_hotkey == HotkeyPreference::Disabled;
         let pending = owner.shortcut_change_pending();
         let used = owner.onboarding_hotkey_used;
-        let chord = match &owner.hotkey_choice {
+        let chord = match active_hotkey {
             HotkeyPreference::Shortcut(value) => shortcut_kbd(value),
             HotkeyPreference::Disabled => None,
         }
@@ -194,11 +196,11 @@ impl Render for OnboardingShortcut {
             div()
                 .text_sm()
                 .font_semibold()
-                .child(hotkey_label(language, &owner.hotkey_choice).to_owned())
+                .child(hotkey_label(language, active_hotkey).to_owned())
                 .into_any_element()
         });
         let unavailable = crate::capabilities::global_shortcut_unavailable_reason(language);
-        let locked = owner.onboarding_saving() || unavailable.is_some();
+        let locked = owner.onboarding_saving() || owner.replaces_win_v() || unavailable.is_some();
         let status = if pending {
             tr(language, "正在保存快捷键", "Saving shortcut")
         } else if disabled {

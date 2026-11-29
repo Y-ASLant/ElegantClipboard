@@ -45,6 +45,10 @@ impl ShortcutChange {
 
 impl ClipboardView {
     pub(super) fn shortcut_change_pending(&self) -> bool {
+        #[cfg(windows)]
+        if self.win_v_change.is_some() {
+            return true;
+        }
         self.shortcut_change.is_some()
     }
 

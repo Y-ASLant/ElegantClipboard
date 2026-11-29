@@ -33,6 +33,9 @@ mod shortcut_parse;
 #[cfg(windows)]
 pub mod source_app;
 pub mod source_app_types;
+#[cfg(windows)]
+#[path = "windows/win_v.rs"]
+pub mod win_v;
 pub mod window_effect;
 #[cfg(target_os = "linux")]
 pub use linux::{

@@ -52,10 +52,21 @@ impl ClipboardView {
         // second press while the first press is still waking the window.
         let (hotkey_sender, hotkey_receiver) = async_channel::unbounded();
         let hotkey_choice = service.initial_preferences.hotkey.clone();
-        let hotkey = if hotkey_choice == HotkeyPreference::Disabled {
+        #[cfg(windows)]
+        let win_v_replacement = clipboard_platform::win_v::is_replaced()
+            .inspect_err(|error| tracing::warn!(%error, "Could not read Win+V replacement"))
+            .unwrap_or(false);
+        let active_hotkey = &hotkey_choice;
+        #[cfg(windows)]
+        let active_hotkey = if win_v_replacement {
+            clipboard_platform::win_v::shortcut()
+        } else {
+            active_hotkey
+        };
+        let hotkey = if *active_hotkey == HotkeyPreference::Disabled {
             Ok(None)
         } else {
-            Hotkey::start(&hotkey_choice, hotkey_sender.clone()).map(Some)
+            Hotkey::start(active_hotkey, hotkey_sender.clone()).map(Some)
         };
         let hotkey_events = cx.spawn_in(window, async move |view, cx| {
             while let Ok(target) = hotkey_receiver.recv().await {
@@ -309,6 +320,10 @@ impl ClipboardView {
             tray_enabled,
             _tray_events: tray_events,
             hotkey: hotkey.ok().flatten(),
+            #[cfg(windows)]
+            win_v_replacement,
+            #[cfg(windows)]
+            win_v_change: None,
             hotkey_sender,
             _hotkey_events: hotkey_events,
             paste_hotkeys: paste_hotkeys.ok().flatten().map(|(hotkeys, _)| hotkeys),

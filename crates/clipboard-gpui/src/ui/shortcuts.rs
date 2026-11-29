@@ -84,7 +84,29 @@ impl ClipboardView {
         }
     }
 
+    pub(super) fn replaces_win_v(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.win_v_replacement
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub(super) fn active_hotkey_choice(&self) -> &HotkeyPreference {
+        #[cfg(windows)]
+        if self.win_v_replacement {
+            return clipboard_platform::win_v::shortcut();
+        }
+        &self.hotkey_choice
+    }
+
     pub(super) fn select_hotkey(&mut self, choice: HotkeyPreference, cx: &mut Context<Self>) {
+        if self.replaces_win_v() {
+            return;
+        }
         if choice != self.hotkey_choice || self.hotkey.is_none() {
             self.onboarding_hotkey_used = false;
         }

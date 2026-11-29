@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 
@@ -81,6 +82,12 @@ impl ClipboardView {
             .max_w((window.viewport_size().width - px(PAGE_PADDING * 2.)) * 0.6)
             .text_size(px(visual::TEXT_SMALL))
             .text_color(cx.theme().muted_foreground)
+            .when(cfg!(windows), |row| {
+                row.children(
+                    Kbd::binding_for_action(&FocusSearch, Some("ClipboardApp"), window)
+                        .map(|kbd| kbd.outline().whitespace_nowrap()),
+                )
+            })
             .child(
                 div()
                     .id("search-status")
