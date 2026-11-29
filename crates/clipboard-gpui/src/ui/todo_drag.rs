@@ -12,7 +12,7 @@ pub(super) struct TodoDrag {
 impl TodoDrag {
     pub(super) fn render_card(&self, cx: &App) -> AnyElement {
         drag_visual::drag_card(self.size.get(), self.snapshot.layout.density, cx)
-            .child(self.snapshot.surface(self.id, None, false, true, cx))
+            .child(self.snapshot.surface(self.id, None, false, true, None, cx))
             .into_any_element()
     }
 }

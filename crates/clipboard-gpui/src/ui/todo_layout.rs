@@ -79,10 +79,10 @@ impl TodoListLayout {
         if !self.row_heights.is_empty() {
             let next: HashMap<_, _> = after
                 .iter()
-                .map(|todo| (todo.id, todo.text.as_str()))
+                .map(|todo| (todo.id, (todo.kind, todo.text.as_str())))
                 .collect();
             for todo in before {
-                if next.get(&todo.id).copied() != Some(todo.text.as_str()) {
+                if next.get(&todo.id).copied() != Some((todo.kind, todo.text.as_str())) {
                     self.row_heights.remove(&todo.id);
                 }
             }
