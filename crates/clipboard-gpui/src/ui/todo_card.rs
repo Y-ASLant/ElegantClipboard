@@ -1,102 +1,120 @@
+mod details;
+
+use self::details::{TodoCardDetails, render_todo_header};
 use super::todo_drag::TodoDrag;
 use super::todo_layout::MemoCardLayout;
 use super::*;
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{TextView, TextViewState};
 
 #[derive(Clone)]
 pub(super) struct TodoDragSnapshot {
+    pub(super) title: SharedString,
     pub(super) text: SharedString,
     pub(super) layout: MemoCardLayout,
-    todo_status: Option<TodoStatus>,
-    summary: SharedString,
+    todo_status: TodoStatus,
+    details: TodoCardDetails,
 }
 
 impl TodoDragSnapshot {
-    pub(super) fn surface(
+    pub(super) fn drag_surface(&self, id: i64, cx: &App) -> Div {
+        self.surface(
+            id,
+            (!self.text.is_empty()).then(|| {
+                TextView::markdown(("memo-drag-document", id as usize), self.text.clone())
+            }),
+            None,
+            false,
+            None,
+            cx,
+        )
+    }
+
+    fn surface(
         &self,
         id: i64,
+        text: Option<TextView>,
         expanded_body: Option<Pixels>,
         selected: bool,
-        dragging: bool,
-        completion: Option<Checkbox>,
+        controls: Option<(Checkbox, Option<Button>)>,
         cx: &App,
     ) -> Div {
         let layout = self.layout;
         let expanded = expanded_body.is_some();
         let font_size = f32::from(layout.font_size);
-        let text = TextView::markdown(("memo-document", id as usize), self.text.clone())
-            .font_family(crate::fonts::resolve_card_family(
-                &crate::design_system::active_fonts(cx),
-            ))
-            .text_size(px(font_size))
-            .line_height(relative(visual::COPY_LINE_HEIGHT))
-            .selectable(expanded)
-            .scrollable(expanded);
-        let text = if expanded {
-            text
-        } else {
-            let cap = layout.body_height(layout.max_row_height(), false);
-            let lines = (f32::from(cap) / (font_size * visual::COPY_LINE_HEIGHT)).ceil() as usize;
-            // Card clicks expand the memo rather than following embedded links.
-            text.max_lines(lines).max_h(cap).link(|_, _| None)
-        };
+        let family = crate::fonts::resolve_card_family(&crate::design_system::active_fonts(cx));
+        let has_title = !self.title.is_empty();
         let spacing = px(visual::card_spacing(layout.density));
-        let body = div()
-            .when_some(expanded_body, |body, height| {
-                body.h(height).capture_any_mouse_up(|event, window, cx| {
-                    if event.button == MouseButton::Left && !window.is_window_active() {
-                        // Finish selection before activation can change window bounds.
-                        window.defer(cx, |window, _| {
-                            native_window::activate_for_input(window);
-                        });
-                    }
+        let body = text.map(|text| {
+            let text = text
+                .font_family(family.clone())
+                .text_size(px(font_size))
+                .line_height(relative(visual::COPY_LINE_HEIGHT))
+                .selectable(expanded)
+                .scrollable(expanded);
+            let text = if expanded {
+                text
+            } else {
+                let cap = layout.body_height(layout.max_row_height(), has_title);
+                let lines =
+                    (f32::from(cap) / (font_size * visual::COPY_LINE_HEIGHT)).ceil() as usize;
+                // Card clicks expand the TODO rather than following embedded links.
+                text.max_lines(lines).max_h(cap).link(|_, _| None)
+            };
+            div()
+                .when_some(expanded_body, |body, height| {
+                    body.h(height).capture_any_mouse_up(|event, window, cx| {
+                        if event.button == MouseButton::Left && !window.is_window_active() {
+                            // Finish selection before activation can change window bounds.
+                            window.defer(cx, |window, _| native_window::activate_for_input(window));
+                        }
+                    })
                 })
-            })
-            .flex_none()
-            .min_w_0()
-            .overflow_hidden()
-            .child(text);
-        let content = div().flex().flex_col().gap(spacing).child(body).child(
-            div()
-                .h(px(visual::METADATA_ROW_HEIGHT))
                 .flex_none()
-                .flex()
-                .items_center()
-                .text_size(px(visual::TEXT_SMALL))
-                .text_color(cx.theme().muted_foreground.opacity(0.85))
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(self.summary.clone()),
-                ),
-        );
-        // A drag preview keeps the same text width and draws the mark without actions.
-        let completion = completion.or_else(|| {
-            self.todo_status
-                .map(|status| completion_checkbox(id, status).disabled(true))
+                .min_w_0()
+                .overflow_hidden()
+                .child(text)
         });
-        let content = if let Some(checkbox) = completion {
-            div()
-                .flex()
-                .items_start()
-                .gap(px(visual::SPACE_2))
-                // Align with the first body line, not the full Markdown block.
-                .child(
+        // A drag preview keeps the same text width and mark without actions.
+        let dragging = controls.is_none();
+        let (completion, preview) = controls.unwrap_or_else(|| {
+            (
+                completion_checkbox(id, self.todo_status).disabled(true),
+                None,
+            )
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(spacing)
+            .when(has_title, |content| {
+                content.child(
                     div()
-                        .min_h(px(font_size * visual::COPY_LINE_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .child(checkbox),
+                        .h(layout.title_height())
+                        .flex_none()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(family)
+                        .text_size(px(font_size))
+                        .line_height(relative(visual::COPY_LINE_HEIGHT))
+                        .font_semibold()
+                        .child(self.title.clone()),
                 )
-                .child(content.flex_1().min_w_0())
-        } else {
-            content
-        };
+            })
+            .children(body)
+            .children(self.details.metadata(preview, cx));
+        let content = div()
+            .flex()
+            .items_start()
+            .gap(px(visual::SPACE_2))
+            .child(
+                div()
+                    .min_h(layout.title_height())
+                    .flex()
+                    .items_center()
+                    .child(completion),
+            )
+            .child(content.flex_1().min_w_0());
         div()
             .relative()
             .w_full()
@@ -109,6 +127,8 @@ impl TodoDragSnapshot {
             .border(px(visual::BORDER_WIDTH))
             .border_color(if selected {
                 cx.theme().list_active_border
+            } else if self.details.pinned {
+                cx.theme().primary.opacity(0.45)
             } else {
                 crate::design_system::container_border(cx)
             })
@@ -125,7 +145,9 @@ impl TodoDragSnapshot {
 
 struct MemoSource {
     revision: u64,
+    title: SharedString,
     text: SharedString,
+    document: Option<Entity<TextViewState>>,
 }
 
 pub(super) fn todo_empty(message: &str, cx: &App) -> Div {
@@ -163,19 +185,6 @@ pub(super) fn todo_empty(message: &str, cx: &App) -> Div {
         )
 }
 
-pub(super) fn card_excerpt(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| {
-            line.trim_start_matches(|ch: char| "#-*`> ".contains(ch))
-                .replace("**", "")
-                .replace("__", "")
-        })
-        .filter(|line| !line.trim().is_empty())
-        .unwrap_or_default()
-}
-
 impl ClipboardView {
     pub(super) fn close_memo_preview(&mut self, cx: &mut Context<Self>) -> bool {
         if self.memo_preview.take().is_none() {
@@ -185,8 +194,19 @@ impl ClipboardView {
         true
     }
 
-    fn open_memo_preview(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.todos_open || self.card_drag_active(cx) {
+    fn toggle_memo_preview(
+        &mut self,
+        id: i64,
+        document: &Entity<TextViewState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.memo_preview == Some(id) {
+            self.close_memo_preview(cx);
+            window.focus(&self.list_focus, cx);
+            return;
+        }
+        if !self.todos_open || self.card_drag_active(cx) || !document.read(cx).is_clamped() {
             return;
         }
         self.sync_todo_layout(window, cx);
@@ -202,43 +222,44 @@ impl ClipboardView {
         cx.notify();
     }
 
-    fn render_memo_preview_actions(&self, id: i64, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = self.language;
-        div()
-            .h(px(visual::CONTROL_HEIGHT_COMPACT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap_1()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("memo-preview-collapse")
-                    .ghost()
-                    .small()
-                    .label(tr(language, "收起", "Collapse"))
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.close_memo_preview(cx);
-                        window.focus(&view.list_focus, cx);
-                    })),
-            )
-            .child(
-                Button::new("memo-preview-edit")
-                    .outline()
-                    .small()
-                    .label(tr(language, "编辑", "Edit"))
-                    .disabled(self.todos_pending || self.todo_editor_unavailable())
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.open_todo_editor(Some(id), window, cx);
-                    })),
-            )
+    fn todo_preview_control(
+        &self,
+        id: i64,
+        document: &Entity<TextViewState>,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Option<Button> {
+        if !expanded {
+            return None;
+        }
+        let document = document.clone();
+        let (icon, label) = (
+            IconName::ChevronUp,
+            tr(self.language, "收起待办", "Collapse TODO"),
+        );
+        Some(
+            Button::new(("todo-preview-toggle", id as usize))
+                .ghost()
+                .xsmall()
+                .flex_none()
+                .size(px(visual::METADATA_ROW_HEIGHT))
+                .icon(Icon::new(icon).size(px(visual::ICON_SMALL)))
+                .accessibility_label(label)
+                .aria_expanded(expanded)
+                .tooltip(label)
+                .block_mouse_except_scroll()
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    view.toggle_memo_preview(id, &document, window, cx);
+                })),
+        )
     }
 
     pub(super) fn render_todo_item(
         &self,
         index: usize,
         card_layout: MemoCardLayout,
+        now: chrono::NaiveDateTime,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -250,50 +271,71 @@ impl ClipboardView {
         };
         let todo = &self.todos[source];
         let id = todo.id;
-        let row_height = layout.sizes[index].height;
-        let (from, to) = self.drag_motion.offsets(index, &layout.offsets);
+        let header = layout.section_header(index);
+        let header_height = layout.header_height(index);
+        let row_height = layout.sizes[index].height - header_height;
+        let (from, to) = self.drag_motion.offsets(index, &layout.drag_offsets);
         drop(layout);
 
         let revision = self.todo_revision;
-        let source = window.use_keyed_state(("memo-source", id as usize), cx, |_, _| MemoSource {
-            revision,
-            text: todo.text.as_str().into(),
+        let source = window.use_keyed_state(("memo-source", id as usize), cx, |_, cx| {
+            let text = todo.text.as_str();
+            MemoSource {
+                revision,
+                title: todo.title.as_str().into(),
+                text: text.into(),
+                document: (!text.is_empty())
+                    .then(|| cx.new(|cx| TextViewState::markdown(text, cx))),
+            }
         });
         if source.read(cx).revision != revision {
-            source.update(cx, |source, _| {
+            source.update(cx, |source, cx| {
                 source.revision = revision;
+                if source.title.as_ref() != todo.title.as_str() {
+                    source.title = todo.title.as_str().into();
+                }
                 if source.text.as_ref() != todo.text.as_str() {
-                    source.text = todo.text.as_str().into();
+                    let text = todo.text.as_str();
+                    source.text = text.into();
+                    if text.is_empty() {
+                        source.document = None;
+                    } else if let Some(document) = &source.document {
+                        document.update(cx, |document, cx| document.set_text(text, cx));
+                    } else {
+                        source.document = Some(cx.new(|cx| TextViewState::markdown(text, cx)));
+                    }
                 }
             });
         }
-        let todo_status = (todo.kind == MemoKind::Todo).then_some(todo.status);
+        let source = source.read(cx);
+        let document = source.document.as_ref();
         let snapshot = TodoDragSnapshot {
-            text: source.read(cx).text.clone(),
+            title: source.title.clone(),
+            text: source.text.clone(),
             layout: card_layout,
-            todo_status,
-            summary: todo_summary(self, todo),
+            todo_status: todo.status,
+            details: TodoCardDetails::new(self, todo, now),
         };
-        let completion = todo_status.map(|status| self.render_todo_completion(id, status, cx));
-        if self.memo_preview == Some(id) {
-            let body_height = card_layout.body_height(row_height, true);
-            return Self::todo_row_frame(todo, card_layout, row_height, cx)
-                .child(
-                    snapshot
-                        .surface(
-                            id,
-                            Some(body_height),
-                            self.selected_todo == Some(id),
-                            false,
-                            completion,
-                            cx,
-                        )
-                        .child(self.render_memo_preview_actions(id, cx)),
-                )
-                .into_any_element();
-        }
-        let row = self.render_todo_row(todo, snapshot, row_height, completion, cx);
-        if from != 0. || to != 0. {
+        let expanded = document.is_some() && self.memo_preview == Some(id);
+        let preview = document.and_then(|doc| self.todo_preview_control(id, doc, expanded, cx));
+        let click_document = document.filter(|_| !expanded).cloned();
+        let completion = self.render_todo_completion(id, todo.status, cx);
+        let surface = snapshot.surface(
+            id,
+            document.map(TextView::new),
+            expanded.then(|| card_layout.body_height(row_height, !snapshot.title.is_empty())),
+            self.selected_todo == Some(id),
+            Some((completion, preview)),
+            cx,
+        );
+        let row = if expanded {
+            Self::todo_row_frame(todo, card_layout, row_height, cx)
+                .child(surface)
+                .into_any_element()
+        } else {
+            self.render_todo_row(todo, snapshot, row_height, surface, click_document, cx)
+        };
+        let row = if from != 0. || to != 0. {
             visual::drag_yield(
                 div().child(row),
                 from,
@@ -311,6 +353,25 @@ impl ClipboardView {
             )
         } else {
             row
+        };
+        if let Some((section, count)) = header {
+            // It shares a virtual-list slot with the first card but not its transform.
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .h(row_height + header_height)
+                .child(render_todo_header(
+                    section,
+                    count,
+                    header_height,
+                    self.language,
+                    cx,
+                ))
+                .child(row)
+                .into_any_element()
+        } else {
+            row
         }
     }
 
@@ -319,34 +380,24 @@ impl ClipboardView {
         todo: &Todo,
         snapshot: TodoDragSnapshot,
         row_height: Pixels,
-        completion: Option<Checkbox>,
+        surface: Div,
+        document: Option<Entity<TextViewState>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = todo.id;
         let text = snapshot.text.clone();
+        let title = snapshot.title.clone();
         let layout = snapshot.layout;
-        let pending = self.todos_pending;
+        let pending = self.todo_mutation_pending();
         let entity = cx.entity();
-        let card_padding = visual::card_padding(layout.density);
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
-        let surface = snapshot
-            .surface(
-                id,
-                None,
-                self.selected_todo == Some(id),
-                false,
-                completion,
-                cx,
-            )
-            .group("todo-card")
-            .child(todo_action_bar(self, id, pending, card_padding, cx));
         let drag = TodoDrag {
             id,
             snapshot,
             size: measured_size.clone(),
             native_preview: false,
         };
-        let drag_enabled = !pending && !self.todo_reorder_pending && self.todos_open;
+        let drag_enabled = !pending && self.todos_open;
         let measured_layout = self.todo_layout.clone();
         let list = self.list_surface.downgrade();
         Self::todo_row_frame(todo, layout, row_height, cx)
@@ -376,12 +427,14 @@ impl ClipboardView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.prepare_memo_drag(id, &text, cx);
+                    this.prepare_memo_drag(id, &title, &text, cx);
                 }),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_memo_preview(id, window, cx);
-            }))
+            .when_some(document, |row, document| {
+                row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.toggle_memo_preview(id, &document, window, cx);
+                }))
+            })
             .when(drag_enabled, |row| {
                 row.cursor_grab()
                     .on_drag(drag, move |drag, offset, window, cx| {
@@ -411,13 +464,8 @@ impl ClipboardView {
 
     fn render_todo_completion(&self, id: i64, status: TodoStatus, cx: &Context<Self>) -> Checkbox {
         completion_checkbox(id, status)
-            .accessibility_label(tr(self.language, "完成待办", "To-do completion"))
-            .disabled(
-                self.todos_pending
-                    || self.todo_reorder_pending
-                    || self.todo_editor_unavailable()
-                    || status == TodoStatus::Closed,
-            )
+            .accessibility_label(tr(self.language, "完成待办", "Complete TODO"))
+            .disabled(self.todo_mutation_pending() || self.todo_editor_unavailable())
             .on_change(cx.listener(move |view, checked, _, cx| {
                 cx.stop_propagation();
                 let next = if *checked {
@@ -435,7 +483,7 @@ impl ClipboardView {
         height: Pixels,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let (id, status) = (todo.id, todo.status);
+        let id = todo.id;
         let owner = cx.weak_entity();
         div()
             .id(("todo-row", id as usize))
@@ -453,7 +501,7 @@ impl ClipboardView {
                 move |event: &MouseDownEvent, window, cx| {
                     if let Some(owner) = owner.upgrade() {
                         cx.stop_propagation();
-                        Self::open_todo_menu(owner, id, status, event.position, window, cx);
+                        Self::open_todo_menu(owner, id, event.position, window, cx);
                     }
                 },
             )
@@ -462,120 +510,8 @@ impl ClipboardView {
 
 fn completion_checkbox(id: i64, status: TodoStatus) -> Checkbox {
     Checkbox::new(("todo-completion", id as usize))
-        .checked(status == TodoStatus::Done)
+        .checked(status.is_finished())
         // Do not start a card preview or drag from the checkbox; keep wheel scrolling.
         .block_mouse_except_scroll()
         .flex_none()
-}
-
-fn todo_action_bar(
-    view: &ClipboardView,
-    id: i64,
-    pending: bool,
-    card_padding: f32,
-    cx: &mut Context<ClipboardView>,
-) -> impl IntoElement {
-    div()
-        .id(("todo-actions", id as usize))
-        .absolute()
-        .top(px(card_padding))
-        .right(px(card_padding))
-        .h(px(visual::CONTROL_HEIGHT_COMPACT))
-        .px(px(visual::SPACE_1 / 2.))
-        .flex()
-        .items_center()
-        .gap(px(visual::SPACE_1))
-        .rounded(crate::card_radius::card_radius(cx))
-        .overflow_hidden()
-        .bg(cx.theme().popover)
-        .text_color(cx.theme().popover_foreground)
-        .border(px(visual::BORDER_WIDTH))
-        .border_color(cx.theme().border)
-        .shadow(visual::control_shadow())
-        .invisible()
-        .when(!view.card_drag_active(cx), |bar| {
-            bar.group_hover("todo-card", |style| style.visible())
-        })
-        .child(
-            todo_icon_button(
-                ("todo-edit", id as usize),
-                IconName::FileText,
-                tr(view.language, "编辑", "Edit"),
-                pending || view.todo_editor_unavailable(),
-            )
-            .on_click(cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                view.open_todo_editor(Some(id), window, cx);
-            })),
-        )
-        .child(
-            todo_icon_button(
-                ("todo-remove", id as usize),
-                gpui_kit::assets::IconName::Trash,
-                tr(view.language, "移除", "Remove"),
-                pending,
-            )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                view.remove_todo(id, cx);
-            })),
-        )
-}
-
-fn todo_icon_button(
-    id: impl Into<ElementId>,
-    icon: impl Into<Icon>,
-    label: impl Into<SharedString>,
-    disabled: bool,
-) -> Button {
-    let label = label.into();
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .h(px(visual::SPACE_6))
-        .icon(icon.into().size(px(visual::ICON_SMALL)))
-        .tooltip(label.clone())
-        .accessibility_label(label)
-        .disabled(disabled)
-}
-
-fn todo_summary(view: &ClipboardView, todo: &Todo) -> SharedString {
-    let language = view.language;
-    let mut summary = match todo.kind {
-        MemoKind::Note => tr(language, "笔记", "Note"),
-        MemoKind::Todo => tr(language, "待办", "To-do"),
-    }
-    .to_owned();
-    if todo.status != TodoStatus::Pending {
-        summary.push_str(" · ");
-        summary.push_str(super::todo_notice::todo_status_label(language, todo.status));
-    }
-    let preference = view.todo_preference.value;
-    if preference.show_created || preference.show_edited {
-        let now = chrono::Local::now().naive_local();
-        for (show, timestamp, label) in [
-            (
-                preference.show_created,
-                &todo.created_at,
-                tr(language, "创建 ", "Created "),
-            ),
-            (
-                preference.show_edited,
-                &todo.updated_at,
-                tr(language, "编辑 ", "Edited "),
-            ),
-        ] {
-            if show {
-                summary.push_str(" · ");
-                summary.push_str(label);
-                summary.push_str(&format_card_time(
-                    timestamp,
-                    view.display.value.time_format,
-                    language,
-                    now,
-                ));
-            }
-        }
-    }
-    summary.into()
 }

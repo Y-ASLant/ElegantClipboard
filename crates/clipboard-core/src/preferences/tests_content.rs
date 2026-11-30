@@ -276,7 +276,6 @@ fn todo_preferences_survive_restart_and_recover_invalid_values() -> Result<()> {
         show_created: false,
         show_edited: false,
         show_completed: false,
-        toast: true,
     };
     preferences.set_todo_preference(todo)?;
     drop(db);
@@ -302,7 +301,7 @@ fn old_todo_preferences_keep_customizations_when_tab_options_are_missing() -> Re
     let db = Database::new(directory.path().join("clipboard.db"))?;
     SettingsRepository::new(&db).set(
         TODO_KEY,
-        r#"{"density":"compact","show_created":false,"show_edited":true,"show_completed":false,"toast":true}"#,
+        r#"{"density":"compact","show_created":false,"show_edited":true,"show_completed":false,"toast":true}"#, 
     )?;
     assert_eq!(
         Preferences::new(&db).todo_preference()?,
@@ -312,7 +311,6 @@ fn old_todo_preferences_keep_customizations_when_tab_options_are_missing() -> Re
             show_created: false,
             show_edited: true,
             show_completed: false,
-            toast: true,
         }
     );
     Ok(())

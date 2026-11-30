@@ -5,7 +5,6 @@ use clipboard_core::{
     preferences::{LanguagePreference, SourceAppDisplay, TimeFormat},
 };
 use indexmap::IndexSet;
-use std::collections::HashMap;
 
 mod items;
 pub use items::HistoryItems;
@@ -115,33 +114,6 @@ pub(crate) fn toggle_batch_mark(
         selected.insert(target);
     }
     true
-}
-
-/// Pixel offsets from the old order to the committed order, using each row's actual height.
-pub fn reorder_pixel_offsets(before: &[i64], after: &[(i64, f32)]) -> HashMap<i64, f32> {
-    if before.len() != after.len() {
-        return HashMap::new();
-    }
-    let mut positions = HashMap::with_capacity(after.len());
-    let mut top = 0.;
-    for &(id, height) in after {
-        if positions.insert(id, (top, height)).is_some() {
-            return HashMap::new();
-        }
-        top += height;
-    }
-    let mut old_top = 0.;
-    let mut offsets = HashMap::new();
-    for id in before {
-        let Some(&(new_top, height)) = positions.get(id) else {
-            return HashMap::new();
-        };
-        if old_top != new_top {
-            offsets.insert(*id, old_top - new_top);
-        }
-        old_top += height;
-    }
-    offsets
 }
 
 /// Advance a virtual list by one row without leaving the loaded item range.

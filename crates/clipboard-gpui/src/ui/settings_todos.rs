@@ -16,7 +16,7 @@ impl SettingsWindowView {
             .child(pref_switch(
                 cx,
                 "todo-enabled",
-                tr(language, "显示备忘录", "Show memos"),
+                tr(language, "显示待办", "Show TODO"),
                 preference.enabled,
                 pending,
                 &self.owner,
@@ -105,28 +105,6 @@ impl SettingsWindowView {
                     }),
                 ),
             )
-            .into_any_element()
-    }
-
-    pub(super) fn settings_todo_toast_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner_state) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
-        };
-        let language = owner_state.language;
-        let enabled = owner_state.todo_preference.value.toast;
-        let pending = owner_state.todo_preference.pending;
-        settings_inline()
-            .child(pref_switch(
-                cx,
-                "todo-toast",
-                tr(language, "启用", "Enable"),
-                enabled,
-                pending,
-                &self.owner,
-                |owner| owner.todo_preference.value,
-                |next, checked| next.toast = checked,
-                ClipboardView::save_todo_preference,
-            ))
             .into_any_element()
     }
 }

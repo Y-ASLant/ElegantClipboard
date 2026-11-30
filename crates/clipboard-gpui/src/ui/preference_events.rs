@@ -346,7 +346,7 @@ impl ClipboardView {
         self.acknowledge_save(
             result,
             |this| &mut this.todo_preference,
-            ("保存待办设置失败", "Failed to save to-do settings"),
+            ("保存待办设置失败", "Failed to save TODO settings"),
         );
         if !self.todo_preference.value.enabled && self.todos_open {
             let filter = if self.history.favorite_only() {

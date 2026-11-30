@@ -6,18 +6,20 @@ impl ClipboardView {
         self.editor_save_pending || self.note_save_pending
     }
 
-    fn editor_draft_dirty(&self, cx: &App) -> bool {
-        self.note_original
-            .as_ref()
-            .is_some_and(|original| self.note_input.read(cx).text() != original)
+    pub(super) fn editor_draft_dirty(&self, cx: &App) -> bool {
+        self.todo_details_dirty
+            || self
+                .todo_title_input
+                .as_ref()
+                .is_some_and(|(input, original)| input.read(cx).text() != original)
+            || self
+                .note_original
+                .as_ref()
+                .is_some_and(|original| self.note_input.read(cx).text() != original)
             || self
                 .editor_input
                 .as_ref()
                 .is_some_and(|(input, original)| input.read(cx).text() != original)
-            || matches!(
-                self.todo_draft,
-                Some(todo_editor::TodoDraft::New(MemoKind::Note))
-            )
     }
 
     pub(super) fn editor_draft_blocker(&self, cx: &App) -> Option<&'static str> {
@@ -178,6 +180,8 @@ impl ClipboardView {
         self.editor_discard_open = false;
         self.note_original = None;
         self.todo_draft = None;
+        self.todo_title_input = None;
+        self.todo_details_dirty = false;
         self.editor_source_hash = None;
         self.editor_error = None;
     }

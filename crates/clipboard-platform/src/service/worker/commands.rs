@@ -443,8 +443,13 @@ impl Worker {
                 self.send_event(Event::Todos(self.history.list_todos()?))?;
                 return Ok(());
             }
-            Command::AddTodo { text, kind } => {
-                self.history.add_todo(&text, kind)?;
+            Command::AddTodo {
+                title,
+                text,
+                reminder_at,
+            } => {
+                let id = self.history.add_todo(&title, &text, reminder_at)?;
+                self.send_event(Event::TodoSaved(id))?;
                 self.send_event(Event::Todos(self.history.list_todos()?))?;
                 return Ok(());
             }
@@ -453,8 +458,19 @@ impl Worker {
                 self.send_event(Event::Todos(self.history.list_todos()?))?;
                 return Ok(());
             }
-            Command::UpdateTodo { id, text } => {
-                self.history.update_todo(id, &text)?;
+            Command::UpdateTodo {
+                id,
+                title,
+                text,
+                reminder_at,
+            } => {
+                self.history.update_todo(id, &title, &text, reminder_at)?;
+                self.send_event(Event::TodoSaved(id))?;
+                self.send_event(Event::Todos(self.history.list_todos()?))?;
+                return Ok(());
+            }
+            Command::SetTodoPinned { id, pinned } => {
+                self.history.set_todo_pinned(id, pinned)?;
                 self.send_event(Event::Todos(self.history.list_todos()?))?;
                 return Ok(());
             }

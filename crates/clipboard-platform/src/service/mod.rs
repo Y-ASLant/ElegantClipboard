@@ -25,6 +25,7 @@ pub(crate) mod read_html;
 #[cfg(windows)]
 #[path = "../windows/read_image.rs"]
 mod read_image;
+mod todo_clock;
 mod watcher;
 mod worker;
 

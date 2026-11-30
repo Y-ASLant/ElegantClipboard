@@ -12,7 +12,7 @@ pub(super) struct TodoDrag {
 impl TodoDrag {
     pub(super) fn render_card(&self, cx: &App) -> AnyElement {
         drag_visual::drag_card(self.size.get(), self.snapshot.layout.density, cx)
-            .child(self.snapshot.surface(self.id, None, false, true, None, cx))
+            .child(self.snapshot.drag_surface(self.id, cx))
             .into_any_element()
     }
 }
@@ -49,14 +49,18 @@ impl ClipboardView {
         }
         let source = *layout.indexes.get(&drag.id)?;
         let content_y = pointer_y - list_top - self.todo_scroll.offset().y;
+        let rows = layout.reorder_range(source)?;
+        let section_top = layout.card_top(rows.start);
+        if content_y < section_top || content_y >= layout.offsets[rows.end] {
+            self.drag_motion.hovered = None;
+            return None;
+        }
+        let drag_y = content_y - section_top + layout.drag_offsets[rows.start];
         self.drag_motion.hover_target(
             source,
-            |index| {
-                let todo = self.todos.get(*layout.sources.get(index)?)?;
-                Some((todo.id, todo.status))
-            },
-            &layout.offsets,
-            content_y,
+            |index| layout.ids.get(index).map(|&id| (id, rows.contains(&index))),
+            &layout.drag_offsets,
+            drag_y,
             self.todo_drop_target,
         )
     }
@@ -67,7 +71,7 @@ impl ClipboardView {
         let height = self
             .todo_drag_source_id()
             .and_then(|id| layout.indexes.get(&id).copied())
-            .map(|index| layout.offsets[index + 1] - layout.offsets[index])
+            .map(|index| layout.drag_offsets[index + 1] - layout.drag_offsets[index])
             .unwrap_or_else(|| self.memo_card_layout().estimated_row_height());
         let step = height * f32::from(self.card_drag_direction);
         drop(layout);
@@ -92,7 +96,7 @@ impl ClipboardView {
                 tr(
                     self.language,
                     "待办列表已变化，请重新拖动",
-                    "The to-do list changed; drag again.",
+                    "The TODO list changed; drag again.",
                 )
                 .into(),
             );
@@ -111,8 +115,8 @@ impl ClipboardView {
             let layout = self.todo_layout.borrow();
             self.drag_motion.update(
                 Some((drag.id, target)),
-                |id| layout.ids.iter().position(|&row| row == id),
-                &layout.offsets,
+                |id| layout.indexes.get(&id).copied(),
+                &layout.drag_offsets,
             );
             drop(layout);
             self.todo_reorder_pending = true;

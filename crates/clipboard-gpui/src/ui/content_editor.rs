@@ -2,10 +2,15 @@ use super::editor_window::{
     CONTEXT, CancelContentEditor, SaveContentEditor, editor_title, markdown_preview_source,
     request_standalone_editor_close, save_shortcut_label,
 };
-use super::todo_editor::{TodoDraft, memo_kind_toggle};
+use super::todo_editor::{TodoDraft, TodoEditorSaved, TodoEditorSource};
 use super::*;
 use gpui_kit::component::input::{Editor, EditorState, Escape as EditorEscape, InputContent};
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
+
+#[path = "todo_editor_form.rs"]
+mod todo_editor_form;
+use todo_editor_form::{TodoForm, todo_save_status};
 
 pub(super) struct ContentEditorWindow {
     owner: WeakEntity<ClipboardView>,
@@ -15,16 +20,18 @@ pub(super) struct ContentEditorWindow {
     loaded: bool,
     pinned: bool,
     markdown_preview: bool,
+    todo: Option<TodoForm>,
     _owner_subscription: Subscription,
     _owner_release_subscription: Subscription,
     _editor_subscription: Subscription,
+    _todo_saved_subscription: Option<Subscription>,
     _activation: Subscription,
 }
 
 impl ContentEditorWindow {
     pub(super) fn new(
         owner: WeakEntity<ClipboardView>,
-        memo_source: Option<SharedString>,
+        todo_source: Option<TodoEditorSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -33,13 +40,33 @@ impl ContentEditorWindow {
             .expect("content editor requires its owner view");
         let language = entity.read(cx).language;
         let subscription = cx.observe_in(&entity, window, |this, owner, window, cx| {
-            let owner = owner.read(cx);
-            let language = owner.language;
+            let (language, todo_draft, pending) = {
+                let view = owner.read(cx);
+                (
+                    view.language,
+                    view.todo_draft,
+                    view.editor_pending() || view.todo_edit_saving,
+                )
+            };
             if language != this.language {
                 this.language = language;
-                window.set_window_title(editor_title(language, owner.todo_draft));
+                window.set_window_title(editor_title(language, todo_draft));
             }
+            this.set_readonly(pending, cx);
             cx.notify();
+        });
+        let todo_saved_subscription = todo_source.is_some().then(|| {
+            cx.subscribe_in(
+                &entity,
+                window,
+                |this, owner, &TodoEditorSaved(id), window, cx| {
+                    if let Some(form) = &mut this.todo {
+                        form.mark_saved();
+                        let language = owner.read(cx).language;
+                        window.set_window_title(editor_title(language, Some(TodoDraft::Edit(id))));
+                    }
+                },
+            )
         });
         let release_subscription = cx.observe_release(&entity, |_, _, cx| cx.notify());
         let editor = cx.new(|cx| EditorState::new(window, cx).line_number(true));
@@ -76,13 +103,16 @@ impl ContentEditorWindow {
             loaded: false,
             pinned: false,
             markdown_preview: false,
+            todo: None,
             _owner_subscription: subscription,
             _owner_release_subscription: release_subscription,
             _editor_subscription: editor_subscription,
+            _todo_saved_subscription: todo_saved_subscription,
             _activation: activation,
         };
-        if let Some(source) = memo_source {
-            editor_window.load_text(source, window, cx);
+        if let Some(source) = todo_source {
+            editor_window.todo = Some(TodoForm::new(source.title, source.reminder_at, window, cx));
+            editor_window.load_text(source.text, window, cx);
         }
         editor_window
     }
@@ -101,43 +131,84 @@ impl ContentEditorWindow {
             editor.set_value(text, window, cx);
             editor.text().clone()
         });
+        let title_input = self.todo.as_ref().map(|form| {
+            let title = form.title.clone();
+            let original = title.read(cx).text().clone();
+            (title, original)
+        });
         let input = self.editor.clone();
         let _ = self.owner.update(cx, |owner, _| {
             owner.editor_input = Some((input, original));
+            owner.todo_title_input = title_input;
         });
         cx.defer_in(window, |this, window, cx| {
-            this.editor
-                .update(cx, |editor, cx| editor.focus(window, cx));
+            if let Some(form) = &this.todo {
+                form.title.update(cx, |input, cx| input.focus(window, cx));
+            } else {
+                this.editor
+                    .update(cx, |editor, cx| editor.focus(window, cx));
+            }
         });
+    }
+
+    fn set_readonly(&self, readonly: bool, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |editor, cx| editor.set_readonly(readonly, cx));
+        if let Some(form) = &self.todo {
+            form.title
+                .update(cx, |input, cx| input.set_readonly(readonly, cx));
+        }
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         request_standalone_editor_close(&self.owner, window, cx);
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
-        if !self.loaded {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let view = owner.read(cx);
+        if !self.loaded
+            || view.editor_pending()
+            || view.todo_edit_saving
+            || view.editor_discard_open
+            || (self.todo.is_some() && (view.todos_pending || view.todo_reorder_pending))
+        {
             return;
         }
-        let text = self.editor.read(cx).text().to_string();
-        let saving = self.owner.update(cx, |owner, cx| {
-            if owner.todo_draft.is_some() {
-                owner.save_todo_editor(text, cx);
-            } else {
-                owner.save_content_editor(text, cx);
+        let saving = if let Some(todo) = &self.todo {
+            let Some(reminder_at) = todo.reminder_at() else {
+                cx.notify();
+                return;
+            };
+            let title = todo.title.read(cx).text().to_string();
+            let text = self.editor.read(cx).text().to_string();
+            let saving = owner.update(cx, |owner, cx| {
+                owner.save_todo_editor(title, text, reminder_at, cx);
+                owner.todo_edit_saving
+            });
+            if saving {
+                todo.close_reminder_picker(window, cx);
             }
-            owner.editor_pending() || owner.todo_edit_saving
-        });
-        if saving.unwrap_or(false) {
-            self.editor
-                .update(cx, |input, cx| input.set_readonly(true, cx));
+            saving
+        } else {
+            let text = self.editor.read(cx).text().to_string();
+            owner.update(cx, |owner, cx| {
+                owner.save_content_editor(text, cx);
+                owner.editor_pending()
+            })
+        };
+        if saving {
+            self.set_readonly(true, cx);
         }
     }
 
     fn title_bar(
         &self,
         language: LanguagePreference,
-        memo: Option<TodoDraft>,
+        todo: Option<TodoDraft>,
+        save_status: Option<Tag>,
         cx: &mut Context<Self>,
     ) -> TitleBar {
         let pinned = self.pinned;
@@ -158,16 +229,24 @@ impl ContentEditorWindow {
                 .justify_between()
                 .min_w_0()
                 .child(
-                    div()
+                    h_flex()
                         .min_w_0()
-                        .text_size(cx.theme().font_size)
-                        .font_family(cx.theme().font_family.clone())
-                        .font_medium()
-                        .child(editor_title(language, memo)),
+                        .gap(px(visual::SPACE_2))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(cx.theme().font_size)
+                                .font_family(cx.theme().font_family.clone())
+                                .font_medium()
+                                .child(editor_title(language, todo)),
+                        )
+                        .children(save_status),
                 )
                 .child(
                     div()
                         .h_full()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .occlude()
@@ -214,9 +293,11 @@ impl Render for ContentEditorWindow {
         let Some(owner) = self.owner.upgrade() else {
             return unavailable_editor(self.language, cx);
         };
-        let (language, pending, memo, memo_busy, ready, loading, rich, error, initial_text) = {
-            let view = owner.read(cx);
-            let memo = view.todo_draft;
+        let view = owner.read(cx);
+        let language = view.language;
+        let todo = view.todo_draft;
+        let save_status = todo.map(|draft| todo_save_status(view, draft, cx));
+        let (pending, todo_busy, ready, loading, rich, error, initial_text) = {
             let initial_text = match view.editor.result.as_ref() {
                 Some(Ok(PreviewContent::Text(text) | PreviewContent::RichText(text)))
                     if !self.loaded =>
@@ -232,16 +313,17 @@ impl Render for ContentEditorWindow {
                     .and_then(|result| result.as_ref().err().cloned())
             });
             (
-                view.language,
                 view.editor_pending() || view.todo_edit_saving,
-                memo,
-                memo.is_some() && view.todos_pending,
-                memo.is_some()
+                todo.is_some()
+                    && (view.todos_pending
+                        || view.todo_reorder_pending
+                        || view.editor_discard_open),
+                todo.is_some()
                     || matches!(
                         view.editor.result,
                         Some(Ok(PreviewContent::Text(_) | PreviewContent::RichText(_)))
                     ),
-                memo.is_none() && view.editor.result.is_none(),
+                todo.is_none() && view.editor.result.is_none(),
                 matches!(view.editor.result, Some(Ok(PreviewContent::RichText(_)))),
                 error,
                 initial_text,
@@ -250,12 +332,13 @@ impl Render for ContentEditorWindow {
         if let Some(text) = initial_text {
             self.load_text(text, window, cx);
         }
-        self.language = language;
         let editable = self.loaded && ready && !pending;
-        let new_kind = match memo {
-            Some(TodoDraft::New(kind)) => Some(kind),
-            _ => None,
-        };
+        let error = self
+            .todo
+            .as_ref()
+            .and_then(|form| form.error(language))
+            .map(SharedString::from)
+            .or_else(|| error.map(SharedString::from));
         let this = cx.weak_entity();
         let cancel = this.clone();
         let save = this.clone();
@@ -268,8 +351,10 @@ impl Render for ContentEditorWindow {
             .on_action(cx.listener(|this, _: &EditorEscape, window, cx| {
                 this.cancel(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SaveContentEditor, _, cx| this.save(cx)))
-            .child(self.title_bar(language, memo, cx))
+            .on_action(cx.listener(|this, _: &SaveContentEditor, window, cx| {
+                this.save(window, cx);
+            }))
+            .child(self.title_bar(language, todo, save_status, cx))
             .child(
                 div()
                     .flex_1()
@@ -277,10 +362,16 @@ impl Render for ContentEditorWindow {
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .when_some(self.todo.as_ref(), |body, form| {
+                        body.child(form.render_heading(language, !editable || todo_busy, cx))
+                    })
                     .child(
-                        div().flex_1().min_h(px(120.)).min_w_0().when(
-                            !self.markdown_preview,
-                            |area| {
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .when(todo.is_none(), |area| area.min_h(px(120.)))
+                            .when(!self.markdown_preview, |area| {
                                 area.child(
                                     Editor::new(&self.editor)
                                         .appearance(false)
@@ -289,30 +380,37 @@ impl Render for ContentEditorWindow {
                                         .font_family(cx.theme().font_family.clone())
                                         .text_size(cx.theme().font_size)
                                         .readonly(!editable)
-                                        .aria_label(tr(language, "编辑文本", "Edit text")),
+                                        .aria_label(if todo.is_some() {
+                                            tr(
+                                                language,
+                                                "待办内容（Markdown）",
+                                                "TODO content (Markdown)",
+                                            )
+                                        } else {
+                                            tr(language, "编辑文本", "Edit text")
+                                        }),
                                 )
-                            },
-                        )
-                        .when(self.markdown_preview, |area| {
-                            let source = self.editor.read(cx).value();
-                            let preview = if memo.is_some() {
-                                source
-                            } else {
-                                markdown_preview_source(source.as_ref()).into()
-                            };
-                            area.child(
-                                div().size_full().overflow_y_scrollbar().child(
-                                    div()
-                                        .px(px(visual::SPACE_4))
-                                        .py(px(visual::SPACE_3))
-                                        .child(
-                                            TextView::markdown("editor-markdown-preview", preview)
-                                                .selectable(false)
-                                                .scrollable(false),
-                                        ),
-                                ),
-                            )
-                        }),
+                            })
+                            .when(self.markdown_preview, |area| {
+                                let source = self.editor.read(cx).value();
+                                let preview = if todo.is_some() {
+                                    source
+                                } else {
+                                    markdown_preview_source(source.as_ref()).into()
+                                };
+                                area.child(
+                                    div().size_full().overflow_y_scrollbar().child(
+                                        div()
+                                            .px(px(visual::SPACE_4))
+                                            .py(px(visual::SPACE_3))
+                                            .child(
+                                                TextView::markdown("editor-markdown-preview", preview)
+                                                    .selectable(false)
+                                                    .scrollable(false),
+                                            ),
+                                    ),
+                                )
+                            }),
                     )
                     .when(loading || rich || error.is_some(), |body| {
                         body.child(
@@ -356,23 +454,20 @@ impl Render for ContentEditorWindow {
             .child(
                 div()
                     .flex()
-                    .justify_end()
+                    .gap(px(visual::SPACE_3))
                     .items_center()
                     .flex_shrink_0()
                     .px(px(visual::SPACE_4))
                     .py(px(visual::SPACE_3))
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .when_some(new_kind, |footer, kind| {
-                        footer.justify_between().child(memo_kind_toggle(
-                            kind,
-                            language,
-                            self.owner.clone(),
-                            pending,
-                        ))
+                    .when_some(self.todo.as_ref(), |footer, form| {
+                        footer.child(form.render_reminder(language, pending || todo_busy))
                     })
                     .child(
                         div()
+                            .ml_auto()
+                            .flex_none()
                             .flex()
                             .items_center()
                             .gap(px(visual::SPACE_2))
@@ -388,15 +483,15 @@ impl Render for ContentEditorWindow {
                             .child(
                                 Button::new("editor-save")
                                     .primary()
-                                    .label(if pending {
+                                    .label(if pending && todo.is_none() {
                                         tr(language, "保存中", "Saving")
                                     } else {
                                         tr(language, "保存", "Save")
                                     })
-                                    .disabled(!editable || memo_busy)
+                                    .disabled(!editable || todo_busy)
                                     .tooltip(save_shortcut_label())
-                                    .on_click(move |_, _, cx| {
-                                        let _ = save.update(cx, |view, cx| view.save(cx));
+                                    .on_click(move |_, window, cx| {
+                                        let _ = save.update(cx, |view, cx| view.save(window, cx));
                                     }),
                             ),
                     ),

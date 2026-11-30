@@ -150,11 +150,15 @@ impl Service {
                     worker_feedback.error(format!("清理临时文件失败：{error}"));
                 }
                 let mut retention_checked = std::time::Instant::now();
+                let mut todo_clock = super::todo_clock::TodoClock::new();
                 if let Err(error) = worker.send_groups().and_then(|_| worker.snapshot()) {
                     let _ = worker.events.send_blocking(Event::Error(error.to_string()));
                 }
                 loop {
                     if !stop.load(Ordering::Acquire) {
+                        if let Err(error) = todo_clock.tick(&worker) {
+                            worker_feedback.error(format!("检查待办提醒失败：{error}"));
+                        }
                         if retention_checked.elapsed() >= Duration::from_secs(300) {
                             retention_checked = std::time::Instant::now();
                             if let Err(error) = worker.maintain_retention() {
@@ -222,6 +226,16 @@ impl Service {
                                     }
                                 }
                                 continue;
+                            }
+                            if matches!(
+                                &command,
+                                Command::AddTodo { .. }
+                                    | Command::UpdateTodo { .. }
+                                    | Command::SetTodoStatus { .. }
+                                    | Command::DeleteTodo(_)
+                                    | Command::SetTodoPreference(_)
+                            ) {
+                                todo_clock.invalidate();
                             }
                             let failure_kind = command.failure_kind();
                             if let Err(error) = worker.handle(command) {

@@ -2,8 +2,8 @@ use crate::source_app;
 use crate::update::ReleaseInfo;
 use anyhow::Result;
 use clipboard_core::{
-    ContentCategory, DeletionOutcome, MemoKind, NativeFormatCapture, PreviewContent, TextTransform,
-    Todo, TodoStatus,
+    ContentCategory, DeletionOutcome, NativeFormatCapture, PreviewContent, TextTransform, Todo,
+    TodoReminder, TodoStatus,
     backup::BackupReport,
     database::{ClipboardItem, Group},
     preferences::{
@@ -235,17 +235,24 @@ pub enum Command {
     ListRunningApps,
     ListTodos,
     AddTodo {
+        title: String,
         text: String,
-        kind: MemoKind,
+        reminder_at: Option<i64>,
     },
     SetTodoStatus {
         id: i64,
         status: TodoStatus,
     },
+    SetTodoPinned {
+        id: i64,
+        pinned: bool,
+    },
     DeleteTodo(i64),
     UpdateTodo {
         id: i64,
+        title: String,
         text: String,
+        reminder_at: Option<i64>,
     },
     ReorderTodo {
         from: i64,
@@ -401,6 +408,7 @@ impl Command {
             Self::ListTodos
             | Self::AddTodo { .. }
             | Self::SetTodoStatus { .. }
+            | Self::SetTodoPinned { .. }
             | Self::DeleteTodo(_)
             | Self::UpdateTodo { .. }
             | Self::ReorderTodo { .. } => Some(FailureKind::Todo),
@@ -535,6 +543,10 @@ pub enum Event {
     ClipboardRestored(Result<bool, String>),
     RunningApps(Vec<source_app::RunningApp>),
     Todos(Vec<Todo>),
+    /// 已写入的待办 ID；列表刷新另发 `Todos`。
+    TodoSaved(i64),
+    TodoDayChanged,
+    TodoReminders(Vec<TodoReminder>),
     OnboardingCompleted(Result<(), String>),
     LegacyMigrationCompleted(Result<LegacyMigrationReport, String>),
     AutostartSaved(Result<bool, String>),

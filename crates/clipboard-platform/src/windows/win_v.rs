@@ -185,7 +185,7 @@ impl Explorer {
         ensure!(
             executable
                 .as_os_str()
-                .eq_ignore_ascii_case(&OsString::from_wide(&image[..length as usize])),
+                .eq_ignore_ascii_case(OsString::from_wide(&image[..length as usize])),
             "当前桌面使用自定义 Shell，未重启"
         );
         Ok(Self {

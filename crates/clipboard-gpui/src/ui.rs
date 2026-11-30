@@ -84,7 +84,6 @@ mod todo_editor;
 mod todo_layout;
 mod todo_motion;
 mod todo_notice;
-mod todo_toast;
 mod todos;
 mod update_events;
 mod view_init;
@@ -127,7 +126,7 @@ use crate::{
     },
 };
 use clipboard_core::{
-    ContentCategory, FilePreviewEntry, MemoKind, PreviewContent, TextTransform, Todo, TodoStatus,
+    ContentCategory, FilePreviewEntry, PreviewContent, TextTransform, Todo, TodoStatus,
     backup::BackupReport,
     database::{ClipboardItem as DbClipboardItem, Group},
     preferences::{
@@ -329,8 +328,9 @@ struct ClipboardView {
     todo_revision: u64,
     memo_preview: Option<i64>,
     todo_draft: Option<todo_editor::TodoDraft>,
+    todo_title_input: Option<(Entity<InputState>, Rope)>,
+    todo_details_dirty: bool,
     todo_edit_saving: bool,
-    todo_notice: Option<todos::TodoNotice>,
     todo_layout: Rc<RefCell<todo_layout::TodoListLayout>>,
     list_surface: Entity<list_surface::ListSurface>,
     list_chrome: Entity<list_surface::ListChrome>,
@@ -421,7 +421,6 @@ struct ClipboardView {
     legacy_migration_pending: bool,
     legacy_migration_error: Option<String>,
     settings_window: Option<AnyWindowHandle>,
-    todo_toast: Option<WindowHandle<todo_toast::TodoToastWindow>>,
     history_menu_window: Option<AnyWindowHandle>,
     settings_window_opening: bool,
     theme: ThemePreference,

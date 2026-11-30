@@ -22,6 +22,7 @@ mod pins;
 mod preferences;
 mod preview;
 mod search;
+mod todos;
 
 fn next_snapshot(events: &async_channel::Receiver<Event>, generation: u64) -> Vec<ClipboardItem> {
     wait_for(

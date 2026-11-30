@@ -92,6 +92,7 @@ impl Database {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let upgraded_from_1_2_10 = Self::run_migrations(&tx)?;
         tx.execute_batch(SCHEMA_SQL)?;
+        schema::migrate_todos(&tx)?;
         if upgraded_from_1_2_10 {
             crate::legacy_migration::mark_cleanup_ui_needed(&tx)?;
         }

@@ -167,11 +167,15 @@ END;
 -- User-authored tasks. Not clipboard history, so capture, paste, and retention ignore them.
 CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL DEFAULT '',
     text TEXT NOT NULL,
-    completed INTEGER NOT NULL DEFAULT 0,
     status INTEGER NOT NULL DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now', 'localtime')),
-    updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+    updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    reminder_at INTEGER,
+    reminder_claimed INTEGER NOT NULL DEFAULT 0
 );
 
 -- Insert default settings
@@ -188,6 +192,113 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
     ('auto_cleanup_days', '0'),
     ('paste_key', 'ctrl_v');
 "#;
+
+pub(super) fn migrate_todos(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let columns = {
+        let mut query = tx.prepare("SELECT name FROM pragma_table_info('todos')")?;
+        query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?
+    };
+    if !columns.contains("updated_at") {
+        tx.execute_batch(
+            "ALTER TABLE todos ADD COLUMN updated_at TEXT;
+             UPDATE todos SET updated_at = created_at;",
+        )?;
+    }
+    if !columns.contains("sort_order") {
+        tx.execute_batch(
+            "ALTER TABLE todos ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+             UPDATE todos SET sort_order = id;",
+        )?;
+    }
+    if !columns.contains("status") {
+        tx.execute_batch("ALTER TABLE todos ADD COLUMN status INTEGER NOT NULL DEFAULT 0;")?;
+        if columns.contains("completed") {
+            tx.execute_batch(
+                "UPDATE todos SET status = CASE WHEN completed != 0 THEN 2 ELSE 0 END;",
+            )?;
+        }
+    }
+    for (column, alter) in [
+        (
+            "title",
+            "ALTER TABLE todos ADD COLUMN title TEXT NOT NULL DEFAULT '';",
+        ),
+        (
+            "pinned",
+            "ALTER TABLE todos ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
+        ),
+        (
+            "reminder_at",
+            "ALTER TABLE todos ADD COLUMN reminder_at INTEGER;",
+        ),
+        (
+            "reminder_claimed",
+            "ALTER TABLE todos ADD COLUMN reminder_claimed INTEGER NOT NULL DEFAULT 0;",
+        ),
+    ] {
+        if !columns.contains(column) {
+            tx.execute_batch(alter)?;
+        }
+    }
+    if columns.contains("subtasks") {
+        tx.execute_batch(
+            "UPDATE todos
+             SET text = text || CASE WHEN text = '' THEN '' ELSE char(10, 10) END || (
+                 SELECT group_concat(
+                     CASE WHEN json_extract(value, '$.done') THEN '- [x] ' ELSE '- [ ] ' END
+                     || replace(json_extract(value, '$.text'), char(10), char(10) || '  '),
+                     char(10) ORDER BY key
+                 )
+                 FROM json_each(todos.subtasks)
+             )
+             WHERE json_array_length(subtasks) > 0;
+             ALTER TABLE todos DROP COLUMN subtasks;",
+        )?;
+    }
+    if columns.contains("due_at") {
+        if columns.contains("reminder_minutes") {
+            tx.execute_batch(
+                "UPDATE todos SET reminder_at = due_at - reminder_minutes * 60
+                 WHERE due_at IS NOT NULL AND reminder_minutes IS NOT NULL;",
+            )?;
+        }
+        // Include the UTC time too so deadlines near a local clock change stay unambiguous.
+        tx.execute_batch(
+            "UPDATE todos
+             SET text = text || CASE WHEN text = '' THEN '' ELSE char(10, 10) END
+                 || 'Original deadline: ' || COALESCE(
+                     datetime(due_at, 'unixepoch', 'localtime')
+                         || ' (' || datetime(due_at, 'unixepoch') || ' UTC)',
+                     datetime(due_at, 'unixepoch') || ' UTC',
+                     due_at || ' (Unix seconds)'
+                 )
+             WHERE due_at IS NOT NULL AND due_at IS NOT reminder_at;
+             ALTER TABLE todos DROP COLUMN due_at;",
+        )?;
+    }
+    if columns.contains("reminder_minutes") {
+        tx.execute_batch("ALTER TABLE todos DROP COLUMN reminder_minutes;")?;
+    }
+    if columns.contains("completed") {
+        tx.execute_batch("ALTER TABLE todos DROP COLUMN completed;")?;
+    }
+    // Notes now use the same model as every other row. Do not rewrite their task fields.
+    if columns.contains("kind") {
+        tx.execute_batch("ALTER TABLE todos DROP COLUMN kind;")?;
+    }
+    // Keep canceled tasks without marking them done or rearming their reminders.
+    tx.execute(
+        "UPDATE todos
+         SET status = 0,
+             reminder_claimed = CASE WHEN status = 3 AND reminder_at IS NOT NULL
+                                     THEN 1 ELSE reminder_claimed END
+         WHERE status IN (1, 3)",
+        [],
+    )?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

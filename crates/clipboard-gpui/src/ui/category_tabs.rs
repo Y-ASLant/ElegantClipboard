@@ -150,10 +150,7 @@ impl ClipboardView {
         language: LanguagePreference,
     ) -> (&'static str, &'static str) {
         match tab {
-            ToolbarTab::Todos => (
-                tr(language, "备忘录", "Memo"),
-                tr(language, "备忘录", "Memo"),
-            ),
+            ToolbarTab::Todos => (tr(language, "待办", "TODO"), tr(language, "待办", "TODO")),
             ToolbarTab::Category(filter) => CATEGORY_TAB_SPECS
                 .iter()
                 .find(|(spec, ..)| *spec == filter)

@@ -954,6 +954,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "block2 0.6.2",
+ "chrono",
  "clipboard-core",
  "clipboard-rs",
  "clipboard-win",

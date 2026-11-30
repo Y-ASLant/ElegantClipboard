@@ -37,7 +37,7 @@ pub use native_format::{
 };
 pub use preview::{FilePreviewEntry, PreviewContent};
 pub use text_transform::TextTransform;
-pub use todos::{MemoKind, Todo, TodoStatus};
+pub use todos::{Todo, TodoReminder, TodoStatus};
 
 use anyhow::{Context, Result, bail};
 use database::{

@@ -123,9 +123,9 @@ impl ClipboardView {
             };
             if self.todos_open {
                 if self.language == LanguagePreference::English {
-                    format!("{count} to-dos")
+                    format!("{count} TODOs")
                 } else {
-                    format!("{count} 条备忘")
+                    format!("{count} 条待办")
                 }
             } else if self.language == LanguagePreference::English {
                 format!("{count} items")
@@ -137,7 +137,7 @@ impl ClipboardView {
 
     fn paste_mode_label(&self, window: &Window) -> String {
         if self.todos_open {
-            return tr(self.language, "备忘录", "Memos").to_owned();
+            return tr(self.language, "待办", "TODO").to_owned();
         }
         let can_paste = self.paste_state.target().is_some_and(|target| {
             self._tray.is_some() && paste::is_external_target(window, target)

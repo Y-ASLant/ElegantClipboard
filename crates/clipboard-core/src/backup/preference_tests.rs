@@ -78,7 +78,6 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
             show_created: false,
             show_edited: true,
             show_completed: false,
-            toast: true,
         },
         retention: RetentionPolicy {
             days: 30,

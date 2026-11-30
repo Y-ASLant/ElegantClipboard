@@ -1,4 +1,4 @@
-use super::todo_editor::TodoDraft;
+use super::todo_editor::{TodoDraft, TodoEditorSource};
 use super::*;
 
 pub(super) const CONTEXT: &str = "ContentEditor";
@@ -22,10 +22,10 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub(super) fn editor_title(language: LanguagePreference, memo: Option<TodoDraft>) -> &'static str {
-    match memo {
-        Some(TodoDraft::New(_)) => tr(language, "添加备忘录", "Add memo"),
-        Some(TodoDraft::Edit(_)) => tr(language, "编辑备忘录", "Edit memo"),
+pub(super) fn editor_title(language: LanguagePreference, todo: Option<TodoDraft>) -> &'static str {
+    match todo {
+        Some(TodoDraft::New) => tr(language, "添加待办", "Add TODO"),
+        Some(TodoDraft::Edit(_)) => tr(language, "编辑待办", "Edit TODO"),
         None => tr(language, "编辑内容", "Edit content"),
     }
 }
@@ -113,15 +113,15 @@ impl ClipboardView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        memo_source: Option<SharedString>,
+        todo_source: Option<TodoEditorSource>,
     ) {
         let display_id = window.display(cx).map(|display| display.id());
         let bounds = Bounds::centered(display_id, size(px(EDITOR_WIDTH), px(EDITOR_HEIGHT)), cx);
         let theme = self.theme;
         let language = self.language;
-        let memo = self.todo_draft;
+        let todo = self.todo_draft;
         let generation = self.editor.generation;
-        let title = editor_title(language, memo);
+        let title = editor_title(language, todo);
         let window_effect = self.window_effect.value;
         let main_window = window.window_handle();
         let owner = cx.weak_entity();
@@ -130,7 +130,7 @@ impl ClipboardView {
                 return;
             };
             let view = owner_entity.read(cx);
-            let current = match memo {
+            let current = match todo {
                 Some(draft) => view.todo_draft == Some(draft),
                 None => view.editor.generation == generation && view.editor_source_hash.is_some(),
             };
@@ -165,7 +165,7 @@ impl ClipboardView {
                     false
                 });
                 cx.new(|cx| {
-                    content_editor::ContentEditorWindow::new(editor_owner, memo_source, window, cx)
+                    content_editor::ContentEditorWindow::new(editor_owner, todo_source, window, cx)
                 })
             });
             let handle = owner_entity.update(cx, |owner, cx| {

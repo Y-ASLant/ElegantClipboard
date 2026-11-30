@@ -1,10 +1,20 @@
-use super::todo_notice::TodoNotice;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TodoDraft {
-    New(MemoKind),
+    New,
     Edit(i64),
+}
+
+pub(super) struct TodoEditorSaved(pub(super) i64);
+
+impl gpui_kit::EventEmitter<TodoEditorSaved> for ClipboardView {}
+
+#[derive(Default)]
+pub(super) struct TodoEditorSource {
+    pub(super) title: SharedString,
+    pub(super) text: SharedString,
+    pub(super) reminder_at: Option<i64>,
 }
 
 impl ClipboardView {
@@ -25,6 +35,7 @@ impl ClipboardView {
     ) {
         if !self.todos_open
             || self.todos_pending
+            || self.todo_reorder_pending
             || self.card_drag_active(cx)
             || window.has_active_dialog(cx)
         {
@@ -42,34 +53,58 @@ impl ClipboardView {
             let Some(index) = layout.selected_index(Some(id)) else {
                 return;
             };
-            let source = self.todos[layout.sources[index]].text.as_str().into();
+            let todo = &self.todos[layout.sources[index]];
             self.selected_todo = Some(id);
-            (TodoDraft::Edit(id), source)
+            (
+                TodoDraft::Edit(id),
+                TodoEditorSource {
+                    title: todo.title.as_str().into(),
+                    text: todo.text.as_str().into(),
+                    reminder_at: todo.reminder_at,
+                },
+            )
         } else {
-            (TodoDraft::New(MemoKind::Todo), SharedString::default())
+            (TodoDraft::New, TodoEditorSource::default())
         };
         self.close_history_menu(cx);
         self.todo_draft = Some(draft);
+        self.todo_details_dirty = false;
         self.editor_error = None;
         self.open_editor_window(window, cx, Some(source));
         cx.notify();
     }
 
-    pub(super) fn save_todo_editor(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.todos_pending || self.editor_discard_open {
+    pub(super) fn save_todo_editor(
+        &mut self,
+        title: String,
+        text: String,
+        reminder_at: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.todos_pending
+            || self.todo_reorder_pending
+            || self.todo_edit_saving
+            || self.editor_discard_open
+        {
             return;
         }
         let Some(draft) = self.todo_draft else {
             return;
         };
         let command = match draft {
-            TodoDraft::New(kind) => Command::AddTodo { text, kind },
-            TodoDraft::Edit(id) => Command::UpdateTodo { id, text },
+            TodoDraft::New => Command::AddTodo {
+                title,
+                text,
+                reminder_at,
+            },
+            TodoDraft::Edit(id) => Command::UpdateTodo {
+                id,
+                title,
+                text,
+                reminder_at,
+            },
         };
         if self.send(command, cx) {
-            if matches!(draft, TodoDraft::New(_)) {
-                self.todo_notice = Some(TodoNotice::Added);
-            }
             self.todos_pending = true;
             self.todo_edit_saving = true;
             self.editor_error = None;
@@ -78,45 +113,24 @@ impl ClipboardView {
         }
         cx.notify();
     }
-}
 
-pub(super) fn memo_kind_toggle(
-    kind: MemoKind,
-    language: LanguagePreference,
-    owner: WeakEntity<ClipboardView>,
-    pending: bool,
-) -> TabBar {
-    TabBar::new("memo-kind")
-        .segmented()
-        .h_8()
-        .w(rems(10.5))
-        .selected_index(usize::from(kind == MemoKind::Note))
-        .children(
-            [tr(language, "待办", "To-do"), tr(language, "笔记", "Note")].map(|label| {
-                Tab::new()
-                    .label(label)
-                    .aria_label(label)
-                    .disabled(pending)
-                    .text_sm()
-                    .flex_1()
-            }),
-        )
-        .on_click(move |index: &usize, _, cx| {
-            let next = if *index == 0 {
-                MemoKind::Todo
-            } else {
-                MemoKind::Note
-            };
-            let _ = owner.update(cx, |view, cx| {
-                if view.todo_edit_saving || view.editor_discard_open {
-                    return;
-                }
-                if let Some(TodoDraft::New(kind)) = &mut view.todo_draft
-                    && *kind != next
-                {
-                    *kind = next;
-                    cx.notify();
-                }
-            });
-        })
+    pub(super) fn apply_todo_saved(&mut self, id: i64, cx: &mut Context<Self>) -> bool {
+        if !std::mem::take(&mut self.todo_edit_saving) {
+            return false;
+        }
+        if self.editor_window.is_none() {
+            self.release_editor_session();
+            return true;
+        }
+        self.todo_draft = Some(TodoDraft::Edit(id));
+        self.todo_details_dirty = false;
+        if let Some((editor, original)) = &mut self.editor_input {
+            *original = editor.read(cx).text().clone();
+        }
+        if let Some((title, original)) = &mut self.todo_title_input {
+            *original = title.read(cx).text().clone();
+        }
+        cx.emit(TodoEditorSaved(id));
+        true
+    }
 }

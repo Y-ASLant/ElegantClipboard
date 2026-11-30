@@ -2,12 +2,8 @@ use super::category_tabs::ToolbarTab;
 use super::history_scroll_top::FloatingAction;
 use super::todo_drag::TodoDrag;
 use super::*;
+use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::menu::PopupMenuItem;
-
-pub(super) use super::todo_notice::TodoNotice;
-use super::todo_notice::{
-    NoticeStatus, notice_status, notice_text, show_todo_notice, todo_status_label,
-};
 
 impl ClipboardView {
     pub(super) fn select_toolbar_tab(
@@ -55,14 +51,14 @@ impl ClipboardView {
     }
 
     pub(super) fn load_todos(&mut self, cx: &mut Context<Self>) {
-        if !self.todos_pending && self.send(Command::ListTodos, cx) {
+        if !self.todo_mutation_pending() && self.send(Command::ListTodos, cx) {
             self.todos_pending = true;
             cx.notify();
         }
     }
     pub(super) fn sync_search_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if self.todos_open {
-            tr(self.language, "搜索备忘录", "Search memos")
+            tr(self.language, "搜索待办", "Search TODOs")
         } else {
             tr(self.language, "搜索剪贴板历史", "Search history")
         };
@@ -107,7 +103,9 @@ impl ClipboardView {
     }
 
     fn edit_selected_todo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected_todo {
+        if !self.todo_mutation_pending()
+            && let Some(id) = self.selected_todo
+        {
             self.open_todo_editor(Some(id), window, cx);
         }
     }
@@ -117,22 +115,21 @@ impl ClipboardView {
             let message = self.editor_draft_blocker(cx).unwrap_or_else(|| {
                 tr(
                     self.language,
-                    "请先关闭备忘录编辑器，然后重试。",
-                    "Close the memo editor, then try again.",
+                    "请先关闭待办编辑器，然后重试。",
+                    "Close the TODO editor, then try again.",
                 )
             });
             self.reveal_editor(message, cx);
             return;
         }
-        if !self.todos_pending && self.send(Command::DeleteTodo(id), cx) {
-            self.todo_notice = None;
+        if !self.todo_mutation_pending() && self.send(Command::DeleteTodo(id), cx) {
             self.todos_pending = true;
             cx.notify();
         }
     }
 
     fn remove_selected_todo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.todos_open || self.todos_pending {
+        if !self.todos_open || self.todo_mutation_pending() {
             return;
         }
         self.sync_todo_layout(window, cx);
@@ -150,49 +147,49 @@ impl ClipboardView {
     pub(super) fn open_todo_menu(
         entity: Entity<Self>,
         id: i64,
-        status: TodoStatus,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (pending, language, main) = entity.update(cx, |view, cx| {
-            view.selected_todo = Some(id);
-            cx.notify();
-            (
-                view.todos_pending || view.todo_editor_unavailable(),
-                view.language,
-                view.main_window,
-            )
-        });
+        let (pending, editor_unavailable, pinned, language, main) =
+            entity.update(cx, |view, cx| {
+                view.selected_todo = Some(id);
+                cx.notify();
+                (
+                    view.todo_mutation_pending(),
+                    view.todo_editor_unavailable(),
+                    view.todos.iter().any(|todo| todo.id == id && todo.pinned),
+                    view.language,
+                    view.main_window,
+                )
+            });
         menu_window::HistoryMenuWindow::open(
             position,
             window,
             cx,
             entity.clone(),
             move |menu, _, _| {
-                let mut menu = menu.min_w(px(180.)).max_w(px(280.));
-                for next in [
-                    TodoStatus::Pending,
-                    TodoStatus::InProgress,
-                    TodoStatus::Done,
-                    TodoStatus::Closed,
-                ] {
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(todo_status_label(language, next))
-                            .disabled(pending || status == next)
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |view, cx| {
-                                    view.set_todo_status(id, next, cx);
-                                });
+                let (pin_icon, pin_label) = todo_pin_action(language, pinned);
+                menu.min_w(px(180.))
+                    .max_w(px(280.))
+                    .item(
+                        PopupMenuItem::new(pin_label)
+                            .icon(Icon::new(pin_icon).size(px(visual::ICON_SIZE)))
+                            .disabled(pending)
+                            .on_click({
+                                let entity = entity.clone();
+                                move |_, _, cx| {
+                                    entity.update(cx, |view, cx| {
+                                        view.close_history_menu(cx);
+                                        view.set_todo_pinned(id, !pinned, cx);
+                                    });
+                                }
                             }),
-                    );
-                }
-                menu.separator()
+                    )
                     .item(
                         PopupMenuItem::new(tr(language, "编辑", "Edit"))
                             .icon(Icon::new(IconName::FileText).size(px(visual::ICON_SIZE)))
-                            .disabled(pending)
+                            .disabled(pending || editor_unavailable)
                             .on_click({
                                 let entity = entity.clone();
                                 move |_, _, cx| {
@@ -227,12 +224,18 @@ impl ClipboardView {
     }
 
     pub(super) fn set_todo_status(&mut self, id: i64, status: TodoStatus, cx: &mut Context<Self>) {
-        if !self.todos_pending && self.send(Command::SetTodoStatus { id, status }, cx) {
-            if status.is_finished() {
-                self.todo_notice = Some(TodoNotice::StatusSet { id, status });
-            } else {
-                self.todo_notice = None;
-            }
+        if !self.todo_mutation_pending() && self.send(Command::SetTodoStatus { id, status }, cx) {
+            self.todos_pending = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn todo_mutation_pending(&self) -> bool {
+        self.todos_pending || self.todo_reorder_pending
+    }
+
+    pub(super) fn set_todo_pinned(&mut self, id: i64, pinned: bool, cx: &mut Context<Self>) {
+        if !self.todo_mutation_pending() && self.send(Command::SetTodoPinned { id, pinned }, cx) {
             self.todos_pending = true;
             cx.notify();
         }
@@ -244,62 +247,59 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(notice) = self.todo_notice {
-            match notice_status(notice, &self.todos, &todos) {
-                NoticeStatus::Wait => {}
-                NoticeStatus::Drop => self.todo_notice = None,
-                NoticeStatus::Show => {
-                    self.todo_notice = None;
-                    if self.todo_preference.value.toast {
-                        show_todo_notice(
-                            self,
-                            notice_text(notice, &self.todos, &todos, self.language),
-                            window,
-                            cx,
-                        );
-                    }
-                }
-            }
-        }
-        if self.memo_preview.is_none() {
-            self.start_todo_slide(&todos, cx);
-        }
-        if self.todo_reorder_pending {
-            self.drag_motion = DragMotionState::default();
-        }
+        let mut reflow = None;
         if self.todos != todos {
-            self.close_memo_preview(cx);
+            if let Some(id) = self.memo_preview
+                && self
+                    .todos
+                    .iter()
+                    .find(|todo| todo.id == id)
+                    .is_some_and(|before| {
+                        todos
+                            .iter()
+                            .find(|todo| todo.id == id)
+                            .is_none_or(|after| before.text != after.text)
+                    })
+            {
+                self.close_memo_preview(cx);
+            }
+            if self.todos_open && self.memo_preview.is_none() {
+                reflow = self.capture_todo_positions(cx);
+            }
             self.todo_revision = self.todo_revision.wrapping_add(1);
             self.todo_layout
                 .borrow_mut()
                 .retain_row_heights(&self.todos, &todos);
             self.todos = todos;
         }
+        if self.todo_reorder_pending {
+            self.drag_motion = DragMotionState::default();
+        }
         self.todos_pending = false;
         self.todo_reorder_pending = false;
         self.todo_drop_target = None;
-        if std::mem::take(&mut self.todo_edit_saving) {
-            self.close_editor(window, cx);
-        }
         if self.todos_open {
             self.sync_todo_layout(window, cx);
+            if let Some(positions) = reflow {
+                self.start_todo_slide(positions, cx);
+            }
         }
         true
     }
 
     pub(super) fn render_todos(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.language;
-        let empty = self.todo_layout.borrow().ids.is_empty();
+        let layout = self.todo_layout.borrow();
+        let empty = layout.ids.is_empty();
         let has_query = !self.search.read(cx).value().trim().is_empty();
-        let measure_index = self
-            .todo_layout
-            .borrow()
+        let measure_index = layout
             .offsets
             .partition_point(|offset| *offset <= -self.todo_scroll.offset().y)
             .saturating_sub(1);
+        let sizes = layout.sizes.clone();
         let viewport = self.drag_viewport.clone();
         div()
-            .id("todo-content")
+            .id("todo-list")
             .key_context("TodoList")
             .track_focus(&self.list_focus)
             .on_action(cx.listener(|this, _: &NextTodo, window, cx| {
@@ -341,18 +341,18 @@ impl ClipboardView {
             .child(if empty {
                 super::todo_card::todo_empty(
                     if self.todos.is_empty() {
-                        tr(language, "还没有备忘录", "No memos yet.")
+                        tr(language, "还没有待办", "No TODOs yet.")
                     } else if has_query {
                         tr(
                             language,
-                            "没有匹配的备忘录，试试其他关键词",
-                            "No matching memos. Try another keyword.",
+                            "没有匹配的待办，试试其他关键词。",
+                            "No matching TODOs. Try another keyword.",
                         )
                     } else {
                         tr(
                             language,
                             "已完成的待办已隐藏。",
-                            "Completed to-dos are hidden.",
+                            "Completed TODOs are hidden.",
                         )
                     },
                     cx,
@@ -360,7 +360,7 @@ impl ClipboardView {
                 .into_any_element()
             } else {
                 div()
-                    .id("todo-list")
+                    .id("todo-scroll-container")
                     .flex_1()
                     .min_h_0()
                     .relative()
@@ -368,11 +368,14 @@ impl ClipboardView {
                         v_virtual_list(
                             cx.entity(),
                             "todo-virtual-list",
-                            self.todo_layout.borrow().sizes.clone(),
+                            sizes,
                             |this, visible, window, cx| {
                                 let card = this.memo_card_layout();
+                                let now = chrono::Local::now().naive_local();
                                 visible
-                                    .map(|index| this.render_todo_item(index, card, window, cx))
+                                    .map(|index| {
+                                        this.render_todo_item(index, card, now, window, cx)
+                                    })
                                     .collect()
                             },
                         )
@@ -393,5 +396,16 @@ impl ClipboardView {
                     .into_any_element()
             })
             .child(self.render_floating_action(FloatingAction::AddTodo, cx))
+    }
+}
+
+pub(super) fn todo_pin_action(
+    language: LanguagePreference,
+    pinned: bool,
+) -> (AssetIconName, &'static str) {
+    if pinned {
+        (AssetIconName::PinOff, tr(language, "取消置顶", "Unpin"))
+    } else {
+        (AssetIconName::Pin, tr(language, "置顶", "Pin"))
     }
 }

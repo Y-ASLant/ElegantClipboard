@@ -279,6 +279,17 @@ impl ClipboardView {
             Event::CaptureFormatsSaved(result) => self.apply_capture_formats_saved(result),
             Event::AppFilterSaved(result) => self.apply_app_filter_saved(result),
             Event::Todos(todos) => self.apply_todos(todos, window, cx),
+            Event::TodoSaved(id) => self.apply_todo_saved(id, cx),
+            Event::TodoDayChanged => {
+                if self.todos_open {
+                    self.sync_todo_layout(window, cx);
+                }
+                self.todos_open
+            }
+            Event::TodoReminders(reminders) => {
+                super::todo_notice::show_due_reminders(reminders, self.language, cx);
+                false
+            }
             Event::RunningApps(apps) => {
                 self.running_apps_pending = false;
                 self.running_apps = apps;
@@ -442,7 +453,6 @@ impl ClipboardView {
             }
             FailureKind::Todo => {
                 self.todos_pending = false;
-                self.todo_notice = None;
                 if std::mem::take(&mut self.todo_reorder_pending) {
                     self.drag_motion = DragMotionState::default();
                     self.todo_drop_target = None;

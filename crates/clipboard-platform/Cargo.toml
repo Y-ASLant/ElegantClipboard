@@ -10,6 +10,7 @@ anyhow.workspace = true
 clipboard-core = { path = "../clipboard-core" }
 
 async-channel.workspace = true
+chrono.workspace = true
 clipboard-rs.workspace = true
 directories.workspace = true
 image.workspace = true

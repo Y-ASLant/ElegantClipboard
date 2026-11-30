@@ -140,10 +140,21 @@ impl ClipboardView {
             .is_some_and(|session| session.native_active)
     }
 
-    pub(super) fn prepare_memo_drag(&mut self, id: i64, text: &str, cx: &mut Context<Self>) -> u64 {
+    pub(super) fn prepare_memo_drag(
+        &mut self,
+        id: i64,
+        title: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.drag_token = self.drag_token.wrapping_add(1);
         let token = self.drag_token;
-        let result = native::prepare_plain_text(text).map_err(|error| error.to_string());
+        let result = match (title.is_empty(), text.is_empty()) {
+            (true, _) => native::prepare_plain_text(text),
+            (_, true) => native::prepare_plain_text(title),
+            (false, false) => native::prepare_plain_text(&format!("{title}\n\n{text}")),
+        }
+        .map_err(|error| error.to_string());
         self.drag_preparation = Some(DragPreparation {
             id,
             token,
@@ -199,7 +210,9 @@ impl ClipboardView {
             Some(prepared) => prepared.token,
             None => match &drag {
                 CardDrag::History(_) => self.prepare_card_drag(id, cx),
-                CardDrag::Todo(todo) => self.prepare_memo_drag(id, &todo.snapshot.text, cx),
+                CardDrag::Todo(todo) => {
+                    self.prepare_memo_drag(id, &todo.snapshot.title, &todo.snapshot.text, cx)
+                }
             },
         };
         self.external_drag = Some(CardDragSession {

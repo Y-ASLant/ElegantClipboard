@@ -260,7 +260,6 @@ pub struct TodoPreference {
     pub show_created: bool,
     pub show_edited: bool,
     pub show_completed: bool,
-    pub toast: bool,
 }
 
 impl Default for TodoPreference {
@@ -271,7 +270,6 @@ impl Default for TodoPreference {
             show_created: true,
             show_edited: true,
             show_completed: true,
-            toast: false,
         }
     }
 }

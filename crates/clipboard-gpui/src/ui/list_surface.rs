@@ -33,8 +33,8 @@ impl Render for ListSurface {
                     let layout = view.todo_layout.borrow();
                     view.drag_motion.update(
                         request,
-                        |id| layout.ids.iter().position(|&row| row == id),
-                        &layout.offsets,
+                        |id| layout.indexes.get(&id).copied(),
+                        &layout.drag_offsets,
                     );
                     drop(layout);
                     view.render_todos(cx).into_any_element()

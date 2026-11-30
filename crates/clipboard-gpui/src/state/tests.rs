@@ -118,15 +118,6 @@ fn sequence_selection_keeps_click_order_and_appends_shift_ranges() -> anyhow::Re
 }
 
 #[test]
-fn committed_reorder_animates_each_row_from_its_old_pixel_position() {
-    let offsets = reorder_pixel_offsets(&[4, 3, 2, 1], &[(3, 124.), (2, 88.), (4, 96.), (1, 148.)]);
-    assert_eq!(offsets, HashMap::from([(4, -212.), (3, 96.), (2, 96.)]));
-    assert!(reorder_pixel_offsets(&[1, 2], &[(3, 96.), (2, 88.)]).is_empty());
-    assert!(reorder_pixel_offsets(&[1, 2], &[(1, 96.)]).is_empty());
-    assert!(reorder_pixel_offsets(&[1, 2], &[(1, 96.), (1, 88.)]).is_empty());
-}
-
-#[test]
 fn drag_scroll_stops_at_loaded_list_edges() {
     assert_eq!(next_drag_scroll_index(4, 10, -1), 3);
     assert_eq!(next_drag_scroll_index(0, 10, -1), 0);
