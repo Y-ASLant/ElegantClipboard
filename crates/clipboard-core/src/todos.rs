@@ -115,7 +115,6 @@ impl History {
     pub fn delete_todo(&self, id: i64) -> Result<()> {
         let connection = self.db.write_connection();
         let connection = connection.lock();
-        connection.execute("DELETE FROM todo_desk_notes WHERE todo_id = ?1", [id])?;
         let changed = connection.execute("DELETE FROM todos WHERE id = ?1", [id])?;
         check_row_changed(changed)
     }
@@ -155,6 +154,15 @@ impl History {
             params![id, x, y],
         )?;
         check_row_changed(changed)
+    }
+
+    /// Record a move only while the desk note still exists. A delayed move must not reopen it.
+    pub fn move_todo_desk_note(&self, id: i64, x: i32, y: i32) -> Result<()> {
+        self.db.write_connection().lock().execute(
+            "UPDATE todo_desk_notes SET x = ?2, y = ?3 WHERE todo_id = ?1",
+            params![id, x, y],
+        )?;
+        Ok(())
     }
 
     pub fn remove_todo_desk_note(&self, id: i64) -> Result<()> {

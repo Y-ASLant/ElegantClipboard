@@ -122,7 +122,7 @@ impl ClipboardView {
                     && note.origin == origin
                 {
                     let _ = view.send(
-                        Command::PlaceTodoDeskNote {
+                        Command::MoveTodoDeskNote {
                             id,
                             x: origin.0,
                             y: origin.1,
@@ -136,45 +136,38 @@ impl ClipboardView {
 
     pub(super) fn apply_todo_desk_notes(
         &mut self,
-        notes: Vec<TodoDeskNote>,
+        mut notes: Vec<TodoDeskNote>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let wanted: HashMap<i64, TodoDeskNote> =
-            notes.into_iter().map(|note| (note.todo_id, note)).collect();
-        let stale: Vec<i64> = self
-            .todo_desk
-            .windows
-            .keys()
-            .copied()
-            .filter(|id| !wanted.contains_key(id))
-            .collect();
-        for id in stale {
-            self.close_todo_desk_note(id, cx);
-        }
-        let mut fresh = Vec::new();
-        for note in wanted.into_values() {
-            if !self.todo_desk.windows.contains_key(&note.todo_id) {
-                // A drop opens an interactive window; startup restoration never takes focus.
-                let focus = self
-                    .todo_desk
-                    .focus_on_open
-                    .take_if(|id| *id == note.todo_id)
-                    .is_some();
-                fresh.push((note, focus));
+        self.todo_desk.windows.retain(|id, open| {
+            let keep = notes.binary_search_by_key(id, |note| note.todo_id).is_ok();
+            if !keep {
+                let _ = open
+                    .window
+                    .update(cx, |_, window, _| window.remove_window());
             }
+            keep
+        });
+        notes.retain(|note| !self.todo_desk.windows.contains_key(&note.todo_id));
+        if notes.is_empty() {
+            return true;
         }
-        if !fresh.is_empty() {
-            let theme = self.theme;
-            let owner = cx.weak_entity();
-            cx.defer(move |cx| {
-                let Some(owner) = owner.upgrade() else {
-                    return;
-                };
-                for (note, focus) in fresh {
-                    open_todo_desk_note(&owner, note, theme, focus, cx);
-                }
-            });
-        }
+        // Only a drop takes focus; startup restoration leaves the foreground alone.
+        let focus = self
+            .todo_desk
+            .focus_on_open
+            .take_if(|id| notes.binary_search_by_key(id, |note| note.todo_id).is_ok());
+        let theme = self.theme;
+        let owner = cx.weak_entity();
+        cx.defer(move |cx| {
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            for note in notes {
+                let focus = focus == Some(note.todo_id);
+                open_todo_desk_note(&owner, note, theme, focus, cx);
+            }
+        });
         true
     }
 
@@ -220,14 +213,6 @@ impl ClipboardView {
             });
         }
     }
-
-    fn close_todo_desk_note(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(open) = self.todo_desk.windows.remove(&id) {
-            let _ = open
-                .window
-                .update(cx, |_, window, _| window.remove_window());
-        }
-    }
 }
 
 fn open_todo_desk_note(
@@ -238,6 +223,9 @@ fn open_todo_desk_note(
     cx: &mut App,
 ) {
     let id = note.todo_id;
+    if owner.read(cx).todo_desk.windows.contains_key(&id) {
+        return;
+    }
     let (x, y) = (note.x, note.y);
     let draft = TodoDraft::Edit(id);
     let title = editor_title(owner.read(cx).language, Some(draft));
@@ -286,12 +274,18 @@ fn open_todo_desk_note(
             })
         },
     );
-    let Ok((handle, editor)) = opened else {
-        tracing::warn!("Could not open a TODO desk note");
+    let (handle, editor) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            tracing::warn!(todo_id = id, ?error, "Could not open a TODO desk note");
+            return;
+        }
+    };
+    let Some(origin) = place_desk_window(handle, x, y, Some((NOTE_WIDTH, NOTE_HEIGHT)), focus, cx)
+    else {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
         return;
     };
-    let origin = place_desk_window(handle, x, y, Some((NOTE_WIDTH, NOTE_HEIGHT)), focus, cx)
-        .unwrap_or((x, y));
     owner.update(cx, |this, cx| {
         this.todo_desk.windows.insert(
             id,
@@ -316,10 +310,14 @@ fn place_desk_window(
     focus: bool,
     cx: &mut App,
 ) -> Option<(i32, i32)> {
-    let hwnd = window
+    let Some(hwnd) = window
         .update(cx, |_, native, _| native_window::window_id(native))
         .ok()
-        .flatten()?;
+        .flatten()
+    else {
+        tracing::warn!("Native TODO note placement is unavailable");
+        return None;
+    };
     if let Err(error) = clipboard_platform::external_drag::show_window_at(hwnd, x, y, client_size) {
         tracing::warn!(%error, "Could not place TODO note");
         return None;

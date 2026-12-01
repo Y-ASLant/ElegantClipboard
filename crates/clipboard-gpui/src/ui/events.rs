@@ -481,7 +481,7 @@ impl ClipboardView {
                 self.editor_error = Some(message.clone());
                 window.refresh();
             }
-            FailureKind::Other | FailureKind::SaveAs(_) => {}
+            FailureKind::TodoDeskNote | FailureKind::Other | FailureKind::SaveAs(_) => {}
         }
         if orphaned_editor_failed {
             self.abandon_orphaned_editor(window, cx);

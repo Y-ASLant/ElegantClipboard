@@ -265,6 +265,11 @@ pub enum Command {
         x: i32,
         y: i32,
     },
+    MoveTodoDeskNote {
+        id: i64,
+        x: i32,
+        y: i32,
+    },
     RemoveTodoDeskNote(i64),
     CompleteOnboarding,
     CompleteLegacyMigration,
@@ -367,6 +372,7 @@ pub enum FailureKind {
     BatchDelete,
     EditText { id: i64, generation: u64 },
     Todo,
+    TodoDeskNote,
     SaveAs(i64),
     DataSize,
     DatabaseMaintenance,
@@ -419,6 +425,10 @@ impl Command {
             | Self::DeleteTodo(_)
             | Self::UpdateTodo { .. }
             | Self::ReorderTodo { .. } => Some(FailureKind::Todo),
+            Self::ListTodoDeskNotes
+            | Self::PlaceTodoDeskNote { .. }
+            | Self::MoveTodoDeskNote { .. }
+            | Self::RemoveTodoDeskNote(_) => Some(FailureKind::TodoDeskNote),
             Self::Pause(_) => Some(FailureKind::Pause),
             Self::QueryDataSize => Some(FailureKind::DataSize),
             Self::QueryDailyCounts(_) => Some(FailureKind::Other),
@@ -550,6 +560,7 @@ pub enum Event {
     ClipboardRestored(Result<bool, String>),
     RunningApps(Vec<source_app::RunningApp>),
     Todos(Vec<Todo>),
+    /// Saved desktop placements sorted by TODO ID.
     TodoDeskNotes(Vec<TodoDeskNote>),
     /// 已写入的待办 ID；列表刷新另发 `Todos`。
     TodoSaved(i64),

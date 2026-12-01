@@ -385,7 +385,8 @@ fn reminder_can_be_claimed_by_only_one_database_handle() -> Result<()> {
 #[test]
 fn desk_note_survives_status_changes_until_the_todo_is_deleted() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let history = History::open(dir.path().join("history.db"))?;
+    let path = dir.path().join("history.db");
+    let history = History::open(path.clone())?;
     let reminder_at = Some(2_000_000_000);
     let id = history.add_todo("Call", "bring the notes", reminder_at)?;
     assert!(history.place_todo_desk_note(id + 10, 1, 2).is_err());
@@ -410,13 +411,32 @@ fn desk_note_survives_status_changes_until_the_todo_is_deleted() -> Result<()> {
         history.list_todo_desk_notes()?.as_slice(),
         std::slice::from_ref(&expected)
     );
-    history.place_todo_desk_note(id, 3, 4)?;
+    history.move_todo_desk_note(id, 3, 4)?;
     history.set_todo_status(id, TodoStatus::Pending)?;
     expected.x = 3;
     expected.y = 4;
     expected.status = TodoStatus::Pending;
     assert_eq!(history.list_todo_desk_notes()?, [expected]);
     history.delete_todo(id)?;
+    let placement_remains: bool = Connection::open(path)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM todo_desk_notes WHERE todo_id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    assert!(!placement_remains);
+    Ok(())
+}
+
+#[test]
+fn a_late_move_does_not_reopen_a_closed_desk_note() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let history = History::open(dir.path().join("history.db"))?;
+    let id = history.add_todo("", "a note that stays closed", None)?;
+    history.place_todo_desk_note(id, 20, 40)?;
+    history.remove_todo_desk_note(id)?;
+
+    history.move_todo_desk_note(id, 60, 80)?;
+
     assert!(history.list_todo_desk_notes()?.is_empty());
     Ok(())
 }

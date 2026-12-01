@@ -484,6 +484,9 @@ impl Worker {
                 self.history.place_todo_desk_note(id, x, y)?;
                 return self.emit_todo_desk_notes();
             }
+            Command::MoveTodoDeskNote { id, x, y } => {
+                return self.history.move_todo_desk_note(id, x, y);
+            }
             Command::RemoveTodoDeskNote(id) => {
                 self.history.remove_todo_desk_note(id)?;
                 return self.emit_todo_desk_notes();
