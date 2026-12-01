@@ -477,7 +477,16 @@ impl Worker {
             Command::DeleteTodo(id) => {
                 self.history.delete_todo(id)?;
                 self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
+                return self.emit_todo_desk_notes();
+            }
+            Command::ListTodoDeskNotes => return self.emit_todo_desk_notes(),
+            Command::PlaceTodoDeskNote { id, x, y } => {
+                self.history.place_todo_desk_note(id, x, y)?;
+                return self.emit_todo_desk_notes();
+            }
+            Command::RemoveTodoDeskNote(id) => {
+                self.history.remove_todo_desk_note(id)?;
+                return self.emit_todo_desk_notes();
             }
             Command::ReorderTodo { from, to, after } => {
                 self.history.reorder_todo(from, to, after)?;

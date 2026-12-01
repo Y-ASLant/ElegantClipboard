@@ -178,6 +178,14 @@ CREATE TABLE IF NOT EXISTS todos (
     reminder_claimed INTEGER NOT NULL DEFAULT 0
 );
 
+-- Floating desk notes. Screen origin is the same space as a drag pointer.
+CREATE TABLE IF NOT EXISTS todo_desk_notes (
+    todo_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+);
+
 -- Insert default settings
 INSERT OR IGNORE INTO settings (key, value) VALUES
     ('global_shortcut', 'Alt+C'),

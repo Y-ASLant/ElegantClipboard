@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::notification::Notification;
 
 pub(super) fn present(
     owner: &Entity<ClipboardView>,
@@ -8,7 +7,7 @@ pub(super) fn present(
     cx: &mut App,
 ) -> anyhow::Result<()> {
     if let Some(message) = owner.read(cx).main_hide_blocker(cx) {
-        main.push_notification(Notification::warning(message), cx);
+        ClipboardView::show_desktop_notice(message, cx);
         return Ok(());
     }
 

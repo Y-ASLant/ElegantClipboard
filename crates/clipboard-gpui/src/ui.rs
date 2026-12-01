@@ -79,6 +79,7 @@ mod storage;
 mod theme_color;
 mod thumbnail_cache;
 mod todo_card;
+mod todo_desk;
 mod todo_drag;
 mod todo_editor;
 mod todo_layout;
@@ -328,7 +329,6 @@ struct ClipboardView {
     todo_revision: u64,
     memo_preview: Option<i64>,
     todo_draft: Option<todo_editor::TodoDraft>,
-    todo_title_input: Option<(Entity<InputState>, Rope)>,
     todo_details_dirty: bool,
     todo_edit_saving: bool,
     todo_layout: Rc<RefCell<todo_layout::TodoListLayout>>,
@@ -340,6 +340,7 @@ struct ClipboardView {
     todo_scroll: VirtualListScrollHandle,
     todo_reorder_pending: bool,
     todo_drop_target: Option<DropTarget>,
+    todo_desk: todo_desk::TodoDesk,
     group_name_input: Entity<InputState>,
     group_editor_open: bool,
     group_rename_id: Option<i64>,

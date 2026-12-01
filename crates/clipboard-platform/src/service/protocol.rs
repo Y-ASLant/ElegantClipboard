@@ -3,7 +3,7 @@ use crate::update::ReleaseInfo;
 use anyhow::Result;
 use clipboard_core::{
     ContentCategory, DeletionOutcome, NativeFormatCapture, PreviewContent, TextTransform, Todo,
-    TodoReminder, TodoStatus,
+    TodoDeskNote, TodoReminder, TodoStatus,
     backup::BackupReport,
     database::{ClipboardItem, Group},
     preferences::{
@@ -259,6 +259,13 @@ pub enum Command {
         to: i64,
         after: bool,
     },
+    ListTodoDeskNotes,
+    PlaceTodoDeskNote {
+        id: i64,
+        x: i32,
+        y: i32,
+    },
+    RemoveTodoDeskNote(i64),
     CompleteOnboarding,
     CompleteLegacyMigration,
     BumpToTop(i64),
@@ -543,6 +550,7 @@ pub enum Event {
     ClipboardRestored(Result<bool, String>),
     RunningApps(Vec<source_app::RunningApp>),
     Todos(Vec<Todo>),
+    TodoDeskNotes(Vec<TodoDeskNote>),
     /// 已写入的待办 ID；列表刷新另发 `Todos`。
     TodoSaved(i64),
     TodoDayChanged,

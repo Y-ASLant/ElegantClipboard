@@ -30,7 +30,7 @@ Platform integration is compiled per target, not selected at runtime: `windows/`
 
 The UI uses GPUI Kit. For every UI component provided in the [official GPUI Kit component catalog](https://gpui-kit.com/zh-CN/component), use the official component rather than implementing or introducing a replacement. Use GPUI primitives for layout and application-specific content that the catalog does not provide; do not add another component library. Check the catalog before adding or replacing UI controls.
 
-Use the component that matches the interaction, not just its appearance: transient operation feedback must use GPUI Kit `Notification` through `WindowExt::push_notification` (Root owns the overlay and auto-hide lifecycle), not a permanently mounted `Alert` footer. Reserve inline `Alert` for contextual conditions that remain actionable. Successful automatic background queries should update their displayed data silently; do not overwrite unrelated errors with success banners.
+Use the component that matches the interaction, not just its appearance. Do not mount transient operation feedback inside any clipboard window: send it with `show_desktop_notice` so the OS shows a desktop toast (Windows bottom-right). Do not call `WindowExt::push_notification`. Reserve inline `Alert` for contextual conditions that remain actionable. Successful automatic background queries should update their displayed data silently; do not overwrite unrelated errors with success banners.
 
 ## Code quality and test policy
 

@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::notification::Notification;
 
 impl ClipboardView {
     pub(super) fn editor_pending(&self) -> bool {
@@ -8,10 +7,6 @@ impl ClipboardView {
 
     pub(super) fn editor_draft_dirty(&self, cx: &App) -> bool {
         self.todo_details_dirty
-            || self
-                .todo_title_input
-                .as_ref()
-                .is_some_and(|(input, original)| input.read(cx).text() != original)
             || self
                 .note_original
                 .as_ref()
@@ -51,7 +46,7 @@ impl ClipboardView {
                 }
                 native_window::raise_front(window);
                 native_window::activate_for_input(window);
-                window.push_notification(Notification::warning(message), cx);
+                ClipboardView::show_desktop_notice(message, cx);
             });
         });
     }
@@ -92,7 +87,7 @@ impl ClipboardView {
             return true;
         }
         if let Some(message) = self.editor_draft_blocker(cx) {
-            window.push_notification(Notification::warning(message), cx);
+            Self::show_desktop_notice(message, cx);
             return false;
         }
         self.close_editor(window, cx)
@@ -111,7 +106,7 @@ impl ClipboardView {
             return if note {
                 self.close_editor(window, cx)
             } else {
-                self.close_content_editor_from_window(cx)
+                self.close_content_editor_from_window(window, cx)
             };
         }
         self.editor_discard_open = true;
@@ -162,7 +157,8 @@ impl ClipboardView {
                                     let _ = discard_owner.update(cx, |view, cx| {
                                         if note {
                                             view.close_editor(window, cx);
-                                        } else if view.close_content_editor_from_window(cx) {
+                                        } else if view.close_content_editor_from_window(window, cx)
+                                        {
                                             window.remove_window();
                                         }
                                     });
@@ -180,7 +176,6 @@ impl ClipboardView {
         self.editor_discard_open = false;
         self.note_original = None;
         self.todo_draft = None;
-        self.todo_title_input = None;
         self.todo_details_dirty = false;
         self.editor_source_hash = None;
         self.editor_error = None;

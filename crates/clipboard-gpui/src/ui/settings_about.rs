@@ -3,7 +3,6 @@ use super::update_events::UpdateCheck;
 use super::*;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::link::Link;
-use gpui_kit::component::notification::Notification;
 
 /// External project links: shared layout; expands at call sites so `cx` borrows match `Link`/`Button` rows.
 macro_rules! about_external_link {
@@ -268,15 +267,11 @@ impl SettingsWindowView {
             owner.update(cx, |view, cx| view.open_onboarding(window, cx))
         }) {
             Ok(Ok(())) => window.remove_window(),
-            Ok(Err(message)) => window.push_notification(Notification::warning(message), cx),
+            Ok(Err(message)) => ClipboardView::show_desktop_notice(message, cx),
             Err(error) => {
                 tracing::warn!(%error, "Could not open the onboarding guide");
-                window.push_notification(
-                    Notification::error(tr(
-                        self.language,
-                        "无法打开引导",
-                        "Could not open the guide",
-                    )),
+                ClipboardView::show_desktop_notice(
+                    tr(self.language, "无法打开引导", "Could not open the guide"),
                     cx,
                 );
             }

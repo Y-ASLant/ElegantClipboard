@@ -302,6 +302,14 @@ impl ClipboardView {
                         if let Some(pointer) = client_pointer {
                             drag.drop_card(this, pointer, cx);
                             this.finish_external_drag(cx);
+                        } else if matches!(drag, CardDrag::Todo(_)) {
+                            this.place_todo_desk_note(
+                                drag.id(),
+                                pointer.x - offset.0,
+                                pointer.y - offset.1,
+                                cx,
+                            );
+                            this.finish_external_drag(cx);
                         } else {
                             this.fail_card_drag(tr(this.language,
                                 "拖放尚未就绪，请按住卡片移出窗口后再松开",
@@ -309,7 +317,7 @@ impl ClipboardView {
                         }
                         return None;
                     }
-                    let payload = if outside {
+                    let payload = if outside && drag.history().is_some() {
                         this.drag_preparation.as_ref().filter(|prepared| prepared.token == token)
                             .and_then(|prepared| prepared.result.clone())
                     } else { None };

@@ -81,6 +81,37 @@ pub fn configure_drag_preview(handle: isize) -> Result<()> {
     Ok(())
 }
 
+pub fn window_screen_origin(handle: isize) -> Result<(i32, i32)> {
+    let window = cocoa::window(handle)?;
+    let frame: NSRect = unsafe { msg_send![&window, frame] };
+    let top = cocoa::screen_height() - (frame.origin.y + frame.size.height);
+    Ok((frame.origin.x as i32, top as i32))
+}
+
+/// Place and show a regular window without changing its level or taking focus.
+pub fn show_window_at(
+    handle: isize,
+    x: i32,
+    y: i32,
+    client_size: Option<(f32, f32)>,
+) -> Result<()> {
+    let window = cocoa::window(handle)?;
+    unsafe {
+        let minimized: bool = msg_send![&window, isMiniaturized];
+        if minimized {
+            let _: () =
+                msg_send![&window, deminiaturize: std::ptr::null::<objc2::runtime::AnyObject>()];
+        }
+        if let Some((width, height)) = client_size {
+            let size = NSSize::new(f64::from(width), f64::from(height));
+            let _: () = msg_send![&window, setContentSize: size];
+        }
+        let _: () = msg_send![&window, setFrameTopLeftPoint: cocoa::cocoa_point(x, y)];
+        let _: () = msg_send![&window, orderFrontRegardless];
+    }
+    Ok(())
+}
+
 pub fn move_drag_preview(handle: isize, x: i32, y: i32) -> Result<()> {
     let window = cocoa::window(handle)?;
     unsafe {

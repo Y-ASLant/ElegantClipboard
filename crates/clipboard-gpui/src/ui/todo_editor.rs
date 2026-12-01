@@ -10,11 +10,33 @@ pub(super) struct TodoEditorSaved(pub(super) i64);
 
 impl gpui_kit::EventEmitter<TodoEditorSaved> for ClipboardView {}
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct TodoEditorSource {
     pub(super) title: SharedString,
     pub(super) text: SharedString,
     pub(super) reminder_at: Option<i64>,
+}
+
+impl TodoEditorSource {
+    pub(super) fn markdown(self) -> SharedString {
+        if self.title.is_empty() {
+            return self.text;
+        }
+        // Stored titles were plain text, not Markdown.
+        let mut body = String::with_capacity(self.title.len() + self.text.len() + 4);
+        body.push_str("# ");
+        for ch in self.title.chars() {
+            if ch.is_ascii_punctuation() {
+                body.push('\\');
+            }
+            body.push(ch);
+        }
+        if !self.text.is_empty() {
+            body.push_str("\n\n");
+            body.push_str(&self.text);
+        }
+        body.into()
+    }
 }
 
 impl ClipboardView {
@@ -33,18 +55,7 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.todos_open
-            || self.todos_pending
-            || self.todo_reorder_pending
-            || self.card_drag_active(cx)
-            || window.has_active_dialog(cx)
-        {
-            return;
-        }
-        if self.todo_editor_unavailable() {
-            if let Some(message) = self.editor_draft_blocker(cx) {
-                self.reveal_editor(message, cx);
-            }
+        if !self.todos_open || !self.can_open_todo_editor(window, cx) {
             return;
         }
         let (draft, source) = if let Some(id) = id {
@@ -55,6 +66,9 @@ impl ClipboardView {
             };
             let todo = &self.todos[layout.sources[index]];
             self.selected_todo = Some(id);
+            if self.edit_open_todo_desk_note(id, cx) {
+                return;
+            }
             (
                 TodoDraft::Edit(id),
                 TodoEditorSource {
@@ -66,6 +80,30 @@ impl ClipboardView {
         } else {
             (TodoDraft::New, TodoEditorSource::default())
         };
+        self.start_todo_editor(draft, source, window, cx);
+    }
+
+    pub(super) fn can_open_todo_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.todo_mutation_pending() || self.card_drag_active(cx) || window.has_active_dialog(cx)
+        {
+            return false;
+        }
+        if self.todo_editor_unavailable() {
+            if let Some(message) = self.editor_draft_blocker(cx) {
+                self.reveal_editor(message, cx);
+            }
+            return false;
+        }
+        true
+    }
+
+    fn start_todo_editor(
+        &mut self,
+        draft: TodoDraft,
+        source: TodoEditorSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_history_menu(cx);
         self.todo_draft = Some(draft);
         self.todo_details_dirty = false;
@@ -76,7 +114,6 @@ impl ClipboardView {
 
     pub(super) fn save_todo_editor(
         &mut self,
-        title: String,
         text: String,
         reminder_at: Option<i64>,
         cx: &mut Context<Self>,
@@ -91,15 +128,21 @@ impl ClipboardView {
         let Some(draft) = self.todo_draft else {
             return;
         };
+        if text.trim().is_empty() {
+            self.editor_error =
+                Some(tr(self.language, "请填写待办内容", "Enter TODO content").into());
+            cx.notify();
+            return;
+        }
         let command = match draft {
             TodoDraft::New => Command::AddTodo {
-                title,
+                title: String::new(),
                 text,
                 reminder_at,
             },
             TodoDraft::Edit(id) => Command::UpdateTodo {
                 id,
-                title,
+                title: String::new(),
                 text,
                 reminder_at,
             },
@@ -126,9 +169,6 @@ impl ClipboardView {
         self.todo_details_dirty = false;
         if let Some((editor, original)) = &mut self.editor_input {
             *original = editor.read(cx).text().clone();
-        }
-        if let Some((title, original)) = &mut self.todo_title_input {
-            *original = title.read(cx).text().clone();
         }
         cx.emit(TodoEditorSaved(id));
         true

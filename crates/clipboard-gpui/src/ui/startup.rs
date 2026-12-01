@@ -2,7 +2,7 @@ use super::*;
 use clipboard_core::preferences::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 use clipboard_platform::InstanceBusy;
 
-gpui_kit::assets::icon_assets!(ActionIcons, [Trash, ArrowUpToLine, Pin, PinOff]);
+gpui_kit::assets::icon_assets!(ActionIcons, [Trash, ArrowUpToLine, Pin, PinOff, AlarmClock]);
 gpui_kit::assets::icon_assets!(
     EmptyStateIcons,
     [Clipboard, ClipboardList, SearchX, Type, Image, Link]
@@ -41,6 +41,10 @@ impl AssetSource for AppAssets {
         }
         Ok(paths)
     }
+}
+
+pub(super) fn apply_component_locale(language: LanguagePreference) {
+    gpui_kit::component::set_locale(tr(language, "zh-CN", "en"));
 }
 
 pub fn run(
@@ -109,6 +113,7 @@ pub fn run(
         .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            apply_component_locale(service.initial_preferences.language);
             crate::design_system::apply(cx);
             for monitor in cx.displays() {
                 tracing::info!(

@@ -103,6 +103,40 @@ pub fn configure_drag_preview(window: isize) -> Result<()> {
     Ok(())
 }
 
+pub fn window_screen_origin(window: isize) -> Result<(i32, i32)> {
+    let x = X11::connect()?;
+    let translated = x
+        .connection
+        .translate_coordinates(window as u32, x.root, 0, 0)?
+        .reply()?;
+    Ok((i32::from(translated.dst_x), i32::from(translated.dst_y)))
+}
+
+/// Place and map a regular X11 window without forcing its stacking level.
+pub fn show_window_at(
+    window: isize,
+    x: i32,
+    y: i32,
+    client_size: Option<(f32, f32)>,
+) -> Result<()> {
+    let display = X11::connect()?;
+    let window = window as u32;
+    let mut geometry = ConfigureWindowAux::new().x(x).y(y);
+    if let Some((width, height)) = client_size {
+        let scale = x11_scale(&display)?;
+        geometry = geometry
+            .width((width * scale).round().max(1.) as u32)
+            .height((height * scale).round().max(1.) as u32);
+    }
+    display
+        .connection
+        .configure_window(window, &geometry)?
+        .check()?;
+    display.connection.map_window(window)?.check()?;
+    display.connection.flush()?;
+    Ok(())
+}
+
 pub fn move_drag_preview(window: isize, left: i32, top: i32) -> Result<()> {
     let x = X11::connect()?;
     x.connection
@@ -135,6 +169,10 @@ pub fn hide_drag_preview(window: isize) -> Result<()> {
 pub fn drag_preview_scale(window: isize) -> Result<f32> {
     let x = X11::connect()?;
     x.connection.get_geometry(window as u32)?.reply()?;
+    x11_scale(&x)
+}
+
+fn x11_scale(x: &X11) -> Result<f32> {
     // GPUI's X11 scale follows Xft.dpi; absent a resource, X11 uses 96 dpi.
     let resource = x
         .connection

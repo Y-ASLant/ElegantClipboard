@@ -284,6 +284,7 @@ impl ClipboardView {
                 self.start_todo_slide(positions, cx);
             }
         }
+        self.sync_todo_desk_content(cx);
         true
     }
 

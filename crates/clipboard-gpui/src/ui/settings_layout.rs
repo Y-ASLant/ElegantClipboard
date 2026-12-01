@@ -319,13 +319,6 @@ impl Render for SettingsWindowView {
             .sync(card_size, fonts_pending, window, cx);
         self.preview_font_size
             .sync(preview_size, fonts_pending, window, cx);
-        let locale = match language {
-            LanguagePreference::Chinese => "zh-CN",
-            LanguagePreference::English => "en",
-        };
-        if &*gpui_kit::component::locale() != locale {
-            gpui_kit::component::set_locale(locale);
-        }
         window.set_window_title(tr(language, "设置", "Settings"));
         let settings = cx.entity().downgrade();
         let pages = SettingsPage::ALL.map(|page| {

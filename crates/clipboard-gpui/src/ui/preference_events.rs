@@ -185,6 +185,7 @@ impl ClipboardView {
                 self.close_hover_preview("theme_changed", cx);
                 self.theme = theme;
                 apply_theme(theme, window, cx);
+                self.refresh_todo_desk(cx);
                 self.is_error = false;
             }
             Err(error) => {
@@ -209,6 +210,8 @@ impl ClipboardView {
             Ok(language) => {
                 self.close_hover_preview("language_changed", cx);
                 self.language = language;
+                super::startup::apply_component_locale(language);
+                self.refresh_todo_desk(cx);
                 self.sync_search_prompt(window, cx);
                 self.group_name_input.update(cx, |input, cx| {
                     input.set_placeholder(tr(language, "分组名称", "Group name"), window, cx);

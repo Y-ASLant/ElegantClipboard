@@ -30,10 +30,11 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             GWL_EXSTYLE, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent,
-            GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow,
-            LWA_ALPHA, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-            SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WS_EX_LAYERED,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
+            GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsIconic,
+            IsWindow, IsZoomed, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
         },
     },
 };
@@ -207,8 +208,53 @@ pub fn configure_drag_preview(hwnd: isize) -> Result<()> {
     Ok(())
 }
 
-/// Move without showing or activating. Coordinates are physical screen pixels.
-/// Call on the owning UI thread, outside every GPUI borrow.
+/// Current outer origin in physical screen pixels.
+pub fn window_screen_origin(hwnd: isize) -> Result<(i32, i32)> {
+    validate_window_thread(hwnd)?;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut rect) }?;
+    Ok((rect.left, rect.top))
+}
+
+/// Place and show a regular window without changing its stacking level or activation.
+/// Call on the owning UI thread, outside GPUI borrows.
+pub fn show_window_at(
+    handle: isize,
+    x: i32,
+    y: i32,
+    client_size: Option<(f32, f32)>,
+) -> Result<()> {
+    let hwnd = HWND(handle as *mut _);
+    // Hidden GPUI windows have not applied their initial placement yet.
+    let (width, height, size_flags) = if let Some((width, height)) = client_size {
+        let scale = drag_preview_scale(handle)?;
+        let (width, height) = outer_size_for_client(
+            hwnd,
+            (width * scale).round() as i32,
+            (height * scale).round() as i32,
+        )?;
+        (width, height, Default::default())
+    } else {
+        validate_window_thread(handle)?;
+        (0, 0, SWP_NOSIZE)
+    };
+    unsafe {
+        if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | size_flags,
+        )
+    }?;
+    Ok(())
+}
+
 pub fn move_drag_preview(hwnd: isize, x: i32, y: i32) -> Result<()> {
     validate_window_thread(hwnd)?;
     unsafe {
@@ -276,24 +322,32 @@ pub fn resize_drag_preview(hwnd: isize, width: i32, height: i32) -> Result<()> {
         bail!("拖放预览窗口尺寸无效");
     }
     let hwnd = HWND(hwnd as *mut _);
+    let (width, height) = outer_size_for_client(hwnd, width, height)?;
     unsafe {
-        let mut outer = RECT::default();
-        let mut client = RECT::default();
-        GetWindowRect(hwnd, &mut outer)?;
-        GetClientRect(hwnd, &mut client)?;
-        let frame_width = (outer.right - outer.left) - (client.right - client.left);
-        let frame_height = (outer.bottom - outer.top) - (client.bottom - client.top);
         SetWindowPos(
             hwnd,
             Some(HWND_TOPMOST),
             0,
             0,
-            width + frame_width,
-            height + frame_height,
+            width,
+            height,
             SWP_NOACTIVATE | SWP_NOMOVE,
         )?;
     }
     Ok(())
+}
+
+fn outer_size_for_client(hwnd: HWND, width: i32, height: i32) -> Result<(i32, i32)> {
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut outer)?;
+        GetClientRect(hwnd, &mut client)?;
+    }
+    Ok((
+        width + (outer.right - outer.left) - (client.right - client.left),
+        height + (outer.bottom - outer.top) - (client.bottom - client.top),
+    ))
 }
 
 fn validate_window_thread(hwnd: isize) -> Result<()> {

@@ -421,12 +421,23 @@ fn cursor_client_point(hwnd: HWND) -> Option<POINT> {
     converted.then_some(point)
 }
 
+fn allow_panel_click_activation(panel: HWND, foreground: HWND) -> bool {
+    if foreground == panel {
+        return true;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(foreground, Some(&mut pid)) };
+    // A card press must not drop the summoned panel below a pinned sibling.
+    pid == std::process::id()
+        && unsafe { GetWindowLongPtrW(foreground, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0
+}
+
 fn handle_mouse_activate(
     hwnd: HWND,
     client_point: Option<POINT>,
     live_scale: Option<f32>,
     is_self_foreground: bool,
-    ours_is_foreground: bool,
+    allow_activation: bool,
 ) -> Option<LRESULT> {
     if !is_self_foreground
         && let Some(point) = client_point
@@ -436,7 +447,7 @@ fn handle_mouse_activate(
         set_noactivate_style(hwnd, false);
         return Some(LRESULT(MA_ACTIVATE as isize));
     }
-    if !ours_is_foreground {
+    if !allow_activation {
         set_noactivate_style(hwnd, true);
         return Some(LRESULT(MA_NOACTIVATE as isize));
     }
@@ -477,8 +488,8 @@ unsafe extern "system" fn click_proc(
     unsafe {
         match msg {
             WM_MOUSEACTIVATE => {
-                let is_self_foreground = GetForegroundWindow() == hwnd;
-                let ours_is_foreground = is_self_foreground || super::foreground_window_is_ours();
+                let foreground = GetForegroundWindow();
+                let is_self_foreground = foreground == hwnd;
                 let client_point = (!is_self_foreground)
                     .then(|| cursor_client_point(hwnd))
                     .flatten();
@@ -488,7 +499,7 @@ unsafe extern "system" fn click_proc(
                     client_point,
                     live_scale,
                     is_self_foreground,
-                    ours_is_foreground,
+                    allow_panel_click_activation(hwnd, foreground),
                 ) {
                     result
                 } else {

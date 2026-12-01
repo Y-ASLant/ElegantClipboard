@@ -35,6 +35,19 @@ pub struct TodoReminder {
     pub text: String,
 }
 
+/// A TODO shown in a detached window at the saved screen origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TodoDeskNote {
+    pub todo_id: i64,
+    pub x: i32,
+    pub y: i32,
+    pub title: String,
+    pub text: String,
+    pub status: TodoStatus,
+    /// Reminder time in UTC Unix seconds.
+    pub reminder_at: Option<i64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Todo {
     pub id: i64,
@@ -91,7 +104,8 @@ impl History {
 
     pub fn set_todo_status(&self, id: i64, status: TodoStatus) -> Result<()> {
         let connection = self.db.write_connection();
-        let changed = connection.lock().execute(
+        let connection = connection.lock();
+        let changed = connection.execute(
             "UPDATE todos SET status = ?1, updated_at = datetime('now', 'localtime') WHERE id = ?2",
             params![status.as_i64(), id],
         )?;
@@ -100,10 +114,55 @@ impl History {
 
     pub fn delete_todo(&self, id: i64) -> Result<()> {
         let connection = self.db.write_connection();
-        let changed = connection
-            .lock()
-            .execute("DELETE FROM todos WHERE id = ?1", [id])?;
+        let connection = connection.lock();
+        connection.execute("DELETE FROM todo_desk_notes WHERE todo_id = ?1", [id])?;
+        let changed = connection.execute("DELETE FROM todos WHERE id = ?1", [id])?;
         check_row_changed(changed)
+    }
+
+    pub fn list_todo_desk_notes(&self) -> Result<Vec<TodoDeskNote>> {
+        let connection = self.db.read_connection();
+        let connection = connection.lock();
+        let mut query = connection.prepare(
+            "SELECT n.todo_id, n.x, n.y, t.title, t.text, t.reminder_at, t.status
+             FROM todo_desk_notes n
+             JOIN todos t ON t.id = n.todo_id
+             ORDER BY n.todo_id",
+        )?;
+        let notes = query
+            .query_map([], |row| {
+                Ok(TodoDeskNote {
+                    todo_id: row.get(0)?,
+                    x: row.get(1)?,
+                    y: row.get(2)?,
+                    title: row.get(3)?,
+                    text: row.get(4)?,
+                    reminder_at: row.get(5)?,
+                    status: TodoStatus::from_i64(row.get(6)?).unwrap_or_default(),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(notes)
+    }
+
+    pub fn place_todo_desk_note(&self, id: i64, x: i32, y: i32) -> Result<()> {
+        let connection = self.db.write_connection();
+        let connection = connection.lock();
+        let changed = connection.execute(
+            "INSERT INTO todo_desk_notes (todo_id, x, y)
+             SELECT id, ?2, ?3 FROM todos WHERE id = ?1
+             ON CONFLICT(todo_id) DO UPDATE SET x = excluded.x, y = excluded.y",
+            params![id, x, y],
+        )?;
+        check_row_changed(changed)
+    }
+
+    pub fn remove_todo_desk_note(&self, id: i64) -> Result<()> {
+        let connection = self.db.write_connection();
+        connection
+            .lock()
+            .execute("DELETE FROM todo_desk_notes WHERE todo_id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn update_todo(

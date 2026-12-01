@@ -1,7 +1,7 @@
 use super::{
-    WindowShowRequest, activate_hwnd_for_input, bounds_to_physical_rect, handle_mouse_activate,
-    is_click_suppression_enabled, point_in_rect, set_click_activate_region, set_noactivate_style,
-    suppress_click_activation,
+    WindowShowRequest, activate_hwnd_for_input, allow_panel_click_activation,
+    bounds_to_physical_rect, handle_mouse_activate, is_click_suppression_enabled, point_in_rect,
+    set_click_activate_region, set_noactivate_style, suppress_click_activation,
 };
 use gpui_kit::{Bounds, point, px, size};
 use windows::{
@@ -217,6 +217,34 @@ fn mouse_activate_toggles_noactivate_only_inside_registered_search_rect() -> any
     assert_eq!(
         handle_mouse_activate(window.0, None, None, true, true),
         None
+    );
+    Ok(())
+}
+
+#[test]
+fn card_press_does_not_activate_under_a_pinned_sibling() -> anyhow::Result<()> {
+    let panel = HiddenWindow::new(w!("Isolated panel below pinned note test"))?;
+    let note = HiddenWindow::with_style(w!("Isolated pinned note test"), WS_EX_TOPMOST)?;
+    let handle = panel.0.0 as isize;
+    suppress_click_activation(handle)?;
+    set_click_activate_region(
+        handle,
+        Some(Bounds::new(
+            point(px(12.), px(30.)),
+            size(px(168.), px(36.)),
+        )),
+        1.0,
+    );
+
+    assert_eq!(
+        handle_mouse_activate(
+            panel.0,
+            Some(POINT { x: 40, y: 120 }),
+            Some(1.0),
+            false,
+            allow_panel_click_activation(panel.0, note.0),
+        ),
+        Some(LRESULT(MA_NOACTIVATE as isize))
     );
     Ok(())
 }

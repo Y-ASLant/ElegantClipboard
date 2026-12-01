@@ -73,7 +73,11 @@ pub(super) fn request_standalone_editor_close(
 ) {
     if owner
         .update(cx, |owner, cx| {
-            owner.request_editor_close(false, window, cx)
+            if owner.editor_window == Some(window.window_handle()) {
+                owner.request_editor_close(false, window, cx)
+            } else {
+                !owner.request_close_todo_desk_note(window.window_handle(), cx)
+            }
         })
         .unwrap_or(true)
     {
@@ -85,6 +89,21 @@ impl ClipboardView {
     pub(super) fn lower_main_for_editor(&mut self, window: &Window) {
         if let Some(level) = native_window::lower_for_editor(window) {
             self.editor_main_level = Some(level);
+        }
+    }
+
+    pub(super) fn yield_panel_to_active_editor(&mut self, editor: &Window, cx: &mut Context<Self>) {
+        if self.editor_main_level.is_some() || self.editor_window != Some(editor.window_handle()) {
+            return;
+        }
+        let _ = self.main_window.update(cx, |_, main, _| {
+            if native_window::is_window_shown(main) && !native_window::is_window_minimized(main) {
+                self.lower_main_for_editor(main);
+            }
+        });
+        if self.editor_main_level.is_some() {
+            // Removing TOPMOST can put the panel first in the normal band.
+            native_window::raise_front(editor);
         }
     }
 
@@ -123,7 +142,7 @@ impl ClipboardView {
         let generation = self.editor.generation;
         let title = editor_title(language, todo);
         let window_effect = self.window_effect.value;
-        let main_window = window.window_handle();
+        let main_window = self.main_window;
         let owner = cx.weak_entity();
         cx.defer(move |cx| {
             let Some(owner_entity) = owner.upgrade() else {
@@ -154,18 +173,19 @@ impl ClipboardView {
                 app_id: Some("com.aslant.ElegantClipboard.editor".into()),
                 ..TitleBar::window_options()
             };
-            let editor_owner = owner.clone();
-            let close_owner = owner.clone();
+            let editor_owner = owner_entity.clone();
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 apply_theme(theme, window, cx);
                 acrylic::init_window_effect(window_effect, window, cx);
                 window.set_window_title(title);
-                window.on_window_should_close(cx, move |window, cx| {
-                    request_standalone_editor_close(&close_owner, window, cx);
-                    false
-                });
                 cx.new(|cx| {
-                    content_editor::ContentEditorWindow::new(editor_owner, todo_source, window, cx)
+                    content_editor::ContentEditorWindow::new(
+                        &editor_owner,
+                        todo.zip(todo_source),
+                        false,
+                        window,
+                        cx,
+                    )
                 })
             });
             let handle = owner_entity.update(cx, |owner, cx| {
@@ -192,8 +212,15 @@ impl ClipboardView {
         });
     }
 
-    pub(super) fn close_content_editor_from_window(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn close_content_editor_from_window(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.editor_pending() || self.todo_edit_saving {
+            return false;
+        }
+        if self.request_close_todo_desk_note(window.window_handle(), cx) {
             return false;
         }
         let focus = self.list_focus.clone();

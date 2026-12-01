@@ -246,6 +246,9 @@ impl ClipboardView {
         if show_legacy_migration || !startup.hidden || tray.is_err() {
             cx.defer_in(window, |this, window, cx| this.show_window(window, cx));
         }
+        cx.defer_in(window, |this, _, cx| {
+            let _ = this.send(Command::ListTodoDeskNotes, cx);
+        });
         #[cfg(windows)]
         if let Some(hwnd) = native_window::window_id(window)
             && let Err(error) = crate::native::preview::hide_from_taskbar(hwnd)
@@ -354,7 +357,6 @@ impl ClipboardView {
             todo_revision: 0,
             memo_preview: None,
             todo_draft: None,
-            todo_title_input: None,
             todo_details_dirty: false,
             todo_edit_saving: false,
             todo_layout: Rc::new(RefCell::new(todo_layout::TodoListLayout::default())),
@@ -366,6 +368,7 @@ impl ClipboardView {
             todo_scroll: VirtualListScrollHandle::new(),
             todo_reorder_pending: false,
             todo_drop_target: None,
+            todo_desk: todo_desk::TodoDesk::default(),
             group_name_input: cx.new(|cx| {
                 InputState::new(window, cx).placeholder(tr(language, "分组名称", "Group name"))
             }),

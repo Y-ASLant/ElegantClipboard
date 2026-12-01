@@ -1,6 +1,5 @@
 use super::*;
 use gpui_kit::component::kbd::Kbd;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 
 impl ClipboardView {
@@ -21,41 +20,15 @@ impl ClipboardView {
         if !std::mem::take(&mut self.feedback_pending) || self.message.is_empty() {
             return;
         }
-        if let Some(handle) = self.settings_window {
-            let notification = feedback_notification(self.message.clone(), self.is_error);
-            if handle
-                .update(cx, |_, window, cx| {
-                    window.push_notification(notification.id::<ClipboardView>(), cx);
-                })
-                .is_ok()
-            {
-                return;
-            }
-        }
+        Self::show_desktop_notice(self.message.clone(), cx);
+    }
 
-        if !self.onboarding_visible()
-            && self
-                .main_window
-                .update(cx, |_, window, cx| {
-                    if !native_window::is_window_shown(window)
-                        || native_window::is_window_minimized(window)
-                    {
-                        return false;
-                    }
-                    window.push_notification(
-                        feedback_notification(self.message.clone(), self.is_error)
-                            .id::<ClipboardView>()
-                            .placement(gpui_kit::Anchor::BottomCenter),
-                        cx,
-                    );
-                    true
-                })
-                .unwrap_or(false)
-        {
+    /// Desktop toast only. Never mount a notification inside a clipboard window.
+    pub(super) fn show_desktop_notice(message: impl Into<String>, cx: &App) {
+        let message = message.into();
+        if message.is_empty() {
             return;
         }
-
-        let message = self.message.clone();
         cx.background_executor()
             .spawn(async move {
                 if let Err(error) =
@@ -157,29 +130,6 @@ impl ClipboardView {
             tr(self.language, "仅复制", "Copy only").to_owned()
         }
     }
-}
-
-// A typed Notification pins its icon at top: 18px, so the mark and the line
-// box stop sharing a center. Build the row here instead.
-fn feedback_notification(message: impl Into<SharedString>, error: bool) -> Notification {
-    let message = message.into();
-    Notification::new().content(move |_, _, cx| {
-        let (icon, color) = if error {
-            (IconName::CircleX, cx.theme().danger)
-        } else {
-            (IconName::CircleCheck, cx.theme().success)
-        };
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .line_height(relative(1.))
-            .child(Icon::new(icon).size_4().flex_shrink_0().text_color(color))
-            .child(div().min_w_0().child(message.clone()))
-            .into_any_element()
-    })
 }
 
 impl Render for ClipboardView {

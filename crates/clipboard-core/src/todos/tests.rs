@@ -381,3 +381,42 @@ fn reminder_can_be_claimed_by_only_one_database_handle() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn desk_note_survives_status_changes_until_the_todo_is_deleted() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let history = History::open(dir.path().join("history.db"))?;
+    let reminder_at = Some(2_000_000_000);
+    let id = history.add_todo("Call", "bring the notes", reminder_at)?;
+    assert!(history.place_todo_desk_note(id + 10, 1, 2).is_err());
+    history.place_todo_desk_note(id, -40, 80)?;
+    history.place_todo_desk_note(id, 12, 24)?;
+    let mut expected = TodoDeskNote {
+        todo_id: id,
+        x: 12,
+        y: 24,
+        title: "Call".into(),
+        text: "bring the notes".into(),
+        status: TodoStatus::Pending,
+        reminder_at,
+    };
+    assert_eq!(
+        history.list_todo_desk_notes()?.as_slice(),
+        std::slice::from_ref(&expected)
+    );
+    history.set_todo_status(id, TodoStatus::Done)?;
+    expected.status = TodoStatus::Done;
+    assert_eq!(
+        history.list_todo_desk_notes()?.as_slice(),
+        std::slice::from_ref(&expected)
+    );
+    history.place_todo_desk_note(id, 3, 4)?;
+    history.set_todo_status(id, TodoStatus::Pending)?;
+    expected.x = 3;
+    expected.y = 4;
+    expected.status = TodoStatus::Pending;
+    assert_eq!(history.list_todo_desk_notes()?, [expected]);
+    history.delete_todo(id)?;
+    assert!(history.list_todo_desk_notes()?.is_empty());
+    Ok(())
+}
