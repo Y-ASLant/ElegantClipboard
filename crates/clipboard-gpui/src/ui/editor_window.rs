@@ -41,31 +41,6 @@ pub(super) fn save_shortcut_label() -> &'static str {
     }
 }
 
-pub(super) fn markdown_preview_source(text: &str) -> String {
-    let text = text.replace("\r\n", "\n");
-    let mut out = String::with_capacity(text.len() + text.matches('\n').count() * 2);
-    let mut in_fence = false;
-    let mut lines = text.split('\n').peekable();
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim_start();
-        let fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
-        out.push_str(line);
-        if lines.peek().is_none() {
-            break;
-        }
-        let paragraph = line.is_empty() || lines.peek().is_some_and(|next| next.is_empty());
-        if paragraph || in_fence || fence {
-            out.push('\n');
-        } else {
-            out.push_str("  \n");
-        }
-        if fence {
-            in_fence = !in_fence;
-        }
-    }
-    out
-}
-
 pub(super) fn request_standalone_editor_close(
     owner: &WeakEntity<ClipboardView>,
     window: &mut Window,

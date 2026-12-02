@@ -229,7 +229,7 @@ impl TodoForm {
                     return;
                 };
                 form.open = *open;
-                this.release_clean_desk_preview(window, cx);
+                this.release_idle_desk_session(window, cx);
                 cx.notify();
             }))
             .trigger(
@@ -321,7 +321,7 @@ impl ContentEditorWindow {
         let (true, Some(TodoDraft::Edit(id))) = (self.detached, self.todo_draft()) else {
             return true;
         };
-        // A restored or freshly detached preview does not reserve the editor session.
+        // Restored notes share one edit session; only claim it on interaction.
         let handle = window.window_handle();
         self.owner
             .update(cx, |view, cx| {
@@ -331,11 +331,9 @@ impl ContentEditorWindow {
                 if !view.can_open_todo_editor(window, cx) {
                     return false;
                 }
-                let input = self.editor.clone();
-                let original = input.read(cx).text().clone();
                 view.todo_draft = Some(TodoDraft::Edit(id));
                 view.editor_window = Some(handle);
-                view.editor_input = Some((input, original));
+                view.editor_input = Some(self.editor.clone());
                 view.yield_panel_to_active_editor(window, cx);
                 cx.notify();
                 true
@@ -343,9 +341,9 @@ impl ContentEditorWindow {
             .unwrap_or(false)
     }
 
-    pub(super) fn release_clean_desk_preview(&self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn release_idle_desk_session(&self, window: &Window, cx: &mut Context<Self>) {
         if !self.detached
-            || !self.markdown_preview
+            || window.is_window_active()
             || self.todo.as_ref().is_some_and(|form| form.open)
         {
             return;

@@ -14,7 +14,7 @@ impl ClipboardView {
             || self
                 .editor_input
                 .as_ref()
-                .is_some_and(|(input, original)| input.read(cx).text() != original)
+                .is_some_and(|document| document.read(cx).is_dirty(cx))
     }
 
     pub(super) fn editor_draft_blocker(&self, cx: &App) -> Option<&'static str> {

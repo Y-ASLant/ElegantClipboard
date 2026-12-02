@@ -113,6 +113,7 @@ pub fn run(
         .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            markdown_editor::init(cx);
             apply_component_locale(service.initial_preferences.language);
             crate::design_system::apply(cx);
             for monitor in cx.displays() {

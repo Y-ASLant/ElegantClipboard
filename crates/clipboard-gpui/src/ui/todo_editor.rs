@@ -167,8 +167,8 @@ impl ClipboardView {
         }
         self.todo_draft = Some(TodoDraft::Edit(id));
         self.todo_details_dirty = false;
-        if let Some((editor, original)) = &mut self.editor_input {
-            *original = editor.read(cx).text().clone();
+        if let Some(document) = &self.editor_input {
+            document.update(cx, |document, cx| document.mark_todo_saved(cx));
         }
         cx.emit(TodoEditorSaved(id));
         true
