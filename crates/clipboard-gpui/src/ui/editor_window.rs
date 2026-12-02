@@ -154,8 +154,8 @@ impl ClipboardView {
                     ..TitleBar::title_bar_options()
                 }),
                 window_min_size: Some(size(px(EDITOR_MIN_WIDTH), px(EDITOR_MIN_HEIGHT))),
-                focus: true,
-                show: true,
+                focus: !cfg!(target_os = "macos"),
+                show: !cfg!(target_os = "macos"),
                 app_id: Some("com.aslant.ElegantClipboard.editor".into()),
                 ..TitleBar::window_options()
             };
@@ -190,6 +190,16 @@ impl ClipboardView {
                 handle
             });
             if let Some(handle) = handle {
+                #[cfg(target_os = "macos")]
+                cx.spawn(async move |cx| {
+                    let native =
+                        handle.update(cx, |_, editor, _| native_window::retain_window(editor));
+                    if let Ok(Some(native)) = native {
+                        native_window::show_editor(&native);
+                    }
+                })
+                .detach();
+                #[cfg(not(target_os = "macos"))]
                 let _ = handle.update(cx, |_, editor, _| {
                     native_window::raise_front(editor);
                     native_window::activate_for_input(editor);

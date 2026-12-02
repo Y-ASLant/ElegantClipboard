@@ -1,7 +1,9 @@
 use anyhow::Result;
 use clipboard_core::preferences::WindowPositionPreference;
+#[cfg(target_os = "linux")]
 use gpui_kit::Window;
 
+#[cfg(target_os = "linux")]
 pub fn position_window(window: &Window, mode: WindowPositionPreference) -> Result<bool> {
     if mode == WindowPositionPreference::FixedPosition
         || window.is_maximized()
@@ -86,12 +88,16 @@ fn position_native(window: &Window, mode: WindowPositionPreference) -> Result<bo
 }
 
 #[cfg(target_os = "macos")]
-fn position_native(window: &Window, mode: WindowPositionPreference) -> Result<bool> {
+pub(crate) fn prepare_window_position(
+    native: &objc2::runtime::AnyObject,
+    mode: WindowPositionPreference,
+) -> Result<Option<(objc2_foundation::NSRect, bool)>> {
     use anyhow::Context;
     use objc2::{class, msg_send, runtime::AnyObject};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
-    let native =
-        super::window::window_id(window).context("无法取得 AppKit 窗口")? as *mut AnyObject;
+    if mode == WindowPositionPreference::FixedPosition {
+        return Ok(None);
+    }
     unsafe {
         let cursor: NSPoint = msg_send![class!(NSEvent), mouseLocation];
         let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
@@ -138,7 +144,16 @@ fn position_native(window: &Window, mode: WindowPositionPreference) -> Result<bo
             y.clamp(work.origin.y, (top - fitted_h).max(work.origin.y)),
         );
         let rect = NSRect::new(origin, NSSize::new(fitted_w, fitted_h));
-        let _: () = msg_send![native, setFrame: rect, display: false];
-        Ok(resized)
+        Ok((rect != frame).then_some((rect, resized)))
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn apply_window_position(
+    native: &objc2::runtime::AnyObject,
+    rect: objc2_foundation::NSRect,
+) {
+    unsafe {
+        let _: () = objc2::msg_send![native, setFrame: rect, display: false];
     }
 }

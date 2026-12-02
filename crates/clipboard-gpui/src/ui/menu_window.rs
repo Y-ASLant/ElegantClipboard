@@ -20,6 +20,8 @@ pub(super) struct HistoryMenuWindow {
     menu: Option<Entity<PopupMenu>>,
     build: Option<MenuBuild>,
     armed: bool,
+    #[cfg(target_os = "macos")]
+    closing: bool,
     shown: Rc<Cell<bool>>,
     flyout: Rc<Cell<bool>>,
     rows: Rc<RefCell<Vec<RowKind>>>,
@@ -41,7 +43,7 @@ impl HistoryMenuWindow {
         owner.update(cx, |view, cx| {
             view.close_hover_preview("history_menu_opening", cx);
             if let Some(existing) = view.history_menu_window.take() {
-                let _ = existing.update(cx, |_, window, _| window.remove_window());
+                dismiss_history_menu(existing, cx);
             }
         });
         let cursor = window.bounds().origin + position;
@@ -88,11 +90,12 @@ impl HistoryMenuWindow {
                         let armed = window.is_window_active();
                         let _activation = cx.observe_window_activation(
                             window,
-                            |this: &mut HistoryMenuWindow, window, _| {
+                            |this: &mut HistoryMenuWindow, window, cx| {
                                 if window.is_window_active() {
                                     this.armed = true;
                                 } else if this.armed {
-                                    window.remove_window();
+                                    this.armed = false;
+                                    dismiss_menu(window, cx);
                                 }
                             },
                         );
@@ -101,6 +104,8 @@ impl HistoryMenuWindow {
                             menu: None,
                             build: Some(Box::new(build)),
                             armed,
+                            #[cfg(target_os = "macos")]
+                            closing: false,
                             shown: Rc::new(Cell::new(false)),
                             flyout: Rc::new(Cell::new(false)),
                             rows: Rc::new(RefCell::new(Vec::new())),
@@ -115,16 +120,19 @@ impl HistoryMenuWindow {
             },
         );
         if let Ok(opened) = opened {
-            let bounds = Bounds::new(point(origin_x, origin_y), size(width, height));
-            let scale = window.scale_factor();
-            let native = opened
-                .update(cx, |_, menu_window, _| {
-                    native_window::window_id(menu_window)
-                })
-                .ok()
-                .flatten();
-            if let Some(native) = native {
-                place_menu_window(native, bounds, scale);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let bounds = Bounds::new(point(origin_x, origin_y), size(width, height));
+                let scale = window.scale_factor();
+                let native = opened
+                    .update(cx, |_, menu_window, _| {
+                        native_window::window_id(menu_window)
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(native) = native {
+                    place_menu_window(native, bounds, scale);
+                }
             }
             if let Some(owner) = weak.upgrade() {
                 owner.update(cx, |view, _| view.history_menu_window = Some(opened.into()));
@@ -134,8 +142,30 @@ impl HistoryMenuWindow {
 }
 
 #[cfg(target_os = "macos")]
-fn place_menu_window(native: isize, bounds: Bounds<Pixels>, _scale: f32) {
-    native_window::prepare_menu_window(native);
+fn schedule_menu_placement(window: &Window, cx: &App, bounds: Bounds<Pixels>, reveal: bool) {
+    let handle = window.window_handle();
+    // AppKit's synchronous move and resize callbacks must be able to borrow GPUI.
+    cx.spawn(async move |cx| {
+        let Ok(Some(native)) =
+            handle.update(cx, |_, window, _| native_window::retain_window(window))
+        else {
+            return;
+        };
+        let id = (&*native as *const objc2::runtime::AnyObject) as isize;
+        if reveal {
+            native_window::prepare_menu_window(id);
+        }
+        place_menu_window(id, bounds);
+        if reveal {
+            let _ = clipboard_platform::external_drag::show_drag_preview(id);
+        }
+        let _ = handle.update(cx, |_, window, cx| window.bounds_changed(cx));
+    })
+    .detach();
+}
+
+#[cfg(target_os = "macos")]
+fn place_menu_window(native: isize, bounds: Bounds<Pixels>) {
     // AppKit takes logical points, including on Retina displays. Resize first
     // because setContentSize can move the top edge of the native window.
     let result = clipboard_platform::external_drag::resize_drag_preview(
@@ -178,7 +208,55 @@ fn place_menu_window(native: isize, bounds: Bounds<Pixels>, scale: f32) {
 
 fn close_menu_window(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
     cx.stop_propagation();
+    dismiss_menu(window, cx);
+}
+
+pub(super) fn dismiss_history_menu(handle: AnyWindowHandle, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    schedule_menu_dismissal(handle, cx);
+    #[cfg(not(target_os = "macos"))]
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dismiss_menu(window: &mut Window, _: &App) {
     window.remove_window();
+}
+
+#[cfg(target_os = "macos")]
+fn dismiss_menu(window: &mut Window, cx: &App) {
+    schedule_menu_dismissal(window.window_handle(), cx);
+}
+
+#[cfg(target_os = "macos")]
+fn schedule_menu_dismissal(handle: AnyWindowHandle, cx: &App) {
+    let Some(handle) = handle.downcast::<HistoryMenuWindow>() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let Ok(Some(native)) = handle.update(cx, |menu, window, _| {
+            if std::mem::replace(&mut menu.closing, true) {
+                return None;
+            }
+            let native = native_window::retain_window(window);
+            if native.is_none() {
+                window.remove_window();
+            }
+            native
+        }) else {
+            return;
+        };
+        // AppKit reports loss of key status after orderOut. Give those queued
+        // callbacks a live window before destroying it on the next turn.
+        native_window::hide_native_window(&native);
+        let mut cleanup = cx.clone();
+        cx.foreground_executor()
+            .spawn(async move {
+                let _ = handle.update(&mut cleanup, |_, window, _| window.remove_window());
+            })
+            .detach();
+    })
+    .detach();
 }
 
 // PopupMenu reads theme.radius while it renders, which is after this function
@@ -313,14 +391,19 @@ impl HistoryMenuWindow {
         if wants == self.flyout.get() {
             return;
         }
-        let Some(native) = native_window::window_id(window) else {
-            return;
-        };
         let placed = fitted_menu_bounds(self.anchor, self.screen, menu.size, wants);
-        place_menu_window(native, placed, window.scale_factor());
-        window.bounds_changed(cx);
-        // This layout needs the new viewport, but GPUI drops refreshes during a draw.
-        window.defer(cx, Window::bounds_changed);
+        #[cfg(target_os = "macos")]
+        schedule_menu_placement(window, cx, placed, false);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let Some(native) = native_window::window_id(window) else {
+                return;
+            };
+            place_menu_window(native, placed, window.scale_factor());
+            window.bounds_changed(cx);
+            // This layout needs the new viewport, but GPUI drops refreshes during a draw.
+            window.defer(cx, Window::bounds_changed);
+        }
         self.fitted.set(Some(placed_key(placed)));
         self.flyout.set(wants);
     }
@@ -343,8 +426,8 @@ impl Render for HistoryMenuWindow {
             let menu = PopupMenu::build(window, cx, build);
             MENU_ROWS.with(|current| current.set(None));
             window
-                .subscribe(&menu, cx, |_, _: &DismissEvent, window, _| {
-                    window.remove_window()
+                .subscribe(&menu, cx, |_, _: &DismissEvent, window, cx| {
+                    dismiss_menu(window, cx);
                 })
                 .detach();
             self.menu = Some(menu);
@@ -377,26 +460,25 @@ impl Render for HistoryMenuWindow {
                                 menu_bounds.set(Some(bounds));
                                 let placed =
                                     fitted_menu_bounds(anchor, screen, bounds.size, flyout.get());
-                                let Some(native) = native_window::window_id(window) else {
-                                    return;
-                                };
                                 let key = placed_key(placed);
                                 if fitted.get() == Some(key) {
                                     return;
                                 }
                                 fitted.set(Some(key));
-                                let scale = window.scale_factor();
                                 let reveal = !shown.get();
                                 shown.set(true);
-                                cx.defer(move |_| {
-                                    place_menu_window(native, placed, scale);
-                                    if reveal {
-                                        let _ =
-                                            clipboard_platform::external_drag::show_drag_preview(
-                                                native,
-                                            );
-                                    }
-                                });
+                                #[cfg(target_os = "macos")]
+                                schedule_menu_placement(window, cx, placed, reveal);
+                                #[cfg(not(target_os = "macos"))]
+                                if let Some(native) = native_window::window_id(window) {
+                                    let scale = window.scale_factor();
+                                    cx.defer(move |_| {
+                                        place_menu_window(native, placed, scale);
+                                        if reveal {
+                                            let _ = clipboard_platform::external_drag::show_drag_preview(native);
+                                        }
+                                    });
+                                }
                             },
                             |_, _, _, _| {},
                         )

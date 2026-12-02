@@ -1,5 +1,5 @@
 use gpui_kit::{Bounds, Pixels, Window};
-use objc2::{class, msg_send, runtime::AnyObject};
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub fn window_id(window: &Window) -> Option<isize> {
@@ -10,6 +10,45 @@ pub fn window_id(window: &Window) -> Option<isize> {
     let view = handle.ns_view.as_ptr().cast::<AnyObject>();
     let native: *mut AnyObject = unsafe { msg_send![view, window] };
     (!native.is_null()).then_some(native as isize)
+}
+
+/// Retain the AppKit window across a GPUI update on the main thread.
+pub(crate) fn retain_window(window: &Window) -> Option<Retained<AnyObject>> {
+    let native = window_id(window)? as *mut AnyObject;
+    // SAFETY: GPUI still owns the NSWindow while its Window is borrowed.
+    unsafe { Retained::retain(native) }
+}
+
+pub(crate) fn restore_if_minimized(native: &AnyObject) {
+    // AppKit can call back into GPUI synchronously. Call outside App updates.
+    unsafe {
+        let minimized: bool = msg_send![native, isMiniaturized];
+        if minimized {
+            let _: () = msg_send![native, deminiaturize: std::ptr::null::<AnyObject>()];
+        }
+    }
+}
+
+pub(crate) fn make_key_and_order_front(native: &AnyObject) {
+    unsafe {
+        let _: () = msg_send![native, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+    }
+}
+
+pub(crate) fn show_editor(native: &AnyObject) {
+    // Opening an editor is an explicit request for keyboard focus. An ordinary
+    // NSWindow cannot take it while the application is still inactive.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, activateIgnoringOtherApps: true];
+    }
+    make_key_and_order_front(native);
+}
+
+pub(crate) fn hide_native_window(native: &AnyObject) {
+    unsafe {
+        let _: () = msg_send![native, orderOut: std::ptr::null::<AnyObject>()];
+    }
 }
 
 /// Configure only the menu host, outside GPUI borrows and before it is shown.
@@ -35,7 +74,7 @@ pub fn set_window_visible(window: &Window, visible: bool) {
                 let _: () = msg_send![native, deminiaturize: std::ptr::null::<AnyObject>()];
                 let _: () = msg_send![native, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
             } else {
-                let _: () = msg_send![native, orderOut: std::ptr::null::<AnyObject>()];
+                hide_native_window(&*native);
             }
         }
         if visible {
@@ -117,8 +156,12 @@ pub fn raise_front(window: &Window) {
 
 fn set_level(window: &Window, level: isize) {
     if let Some(native) = window_id(window) {
+        let native = native as *mut AnyObject;
         unsafe {
-            let _: () = msg_send![native as *mut AnyObject, setLevel: level];
+            let current: isize = msg_send![native, level];
+            if current != level {
+                let _: () = msg_send![native, setLevel: level];
+            }
         }
     }
 }
