@@ -64,14 +64,55 @@ impl ClipboardView {
             }));
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            // Preserve native restore handling on Unix; Windows updates the hidden
-            // window's restore placement before restoring it instead.
+            let main = window.window_handle();
+            let Some(native) = native_window::retain_window(window) else {
+                self.finish_show_window(
+                    Err(anyhow::anyhow!("AppKit window unavailable")),
+                    window,
+                    cx,
+                );
+                return;
+            };
+            let mode = self.window_position.value;
+            let keep_position = window.is_maximized() || window.is_fullscreen();
+            self.window_show_task = Some(cx.spawn(async move |view, cx| {
+                // AppKit's move and key-window callbacks can synchronously enter GPUI.
+                native_window::restore_if_minimized(&native);
+                let placement = if keep_position {
+                    Ok(None)
+                } else {
+                    position::prepare_window_position(&native, mode)
+                };
+                let positioning = match placement {
+                    Ok(Some((rect, resized))) => {
+                        if resized
+                            && view
+                                .update(cx, |this, _| {
+                                    this.suppress_window_size_persist = true;
+                                })
+                                .is_err()
+                        {
+                            return;
+                        }
+                        position::apply_window_position(&native, rect);
+                        Ok(resized)
+                    }
+                    Ok(None) => Ok(false),
+                    Err(error) => Err(error),
+                };
+                native_window::make_key_and_order_front(&native);
+                let _ = update_clipboard_window(&view, main, cx, |this, window, cx| {
+                    this.window_show_task = None;
+                    this.finish_show_window(positioning, window, cx);
+                });
+            }));
+        }
+
+        #[cfg(target_os = "linux")]
+        {
             if native_window::is_window_minimized(window) {
-                #[cfg(target_os = "macos")]
-                native_window::set_window_visible(window, true);
-                #[cfg(target_os = "linux")]
                 native_window::show_without_activation(window);
             }
             let result = position::position_window(window, self.window_position.value);
@@ -108,8 +149,6 @@ impl ClipboardView {
                 }));
             }
         }
-        #[cfg(target_os = "macos")]
-        native_window::set_window_visible(window, true);
         #[cfg(target_os = "linux")]
         native_window::show_without_activation(window);
         self.stack_shown_panel(window, cx);

@@ -272,7 +272,7 @@ impl ClipboardView {
             return false;
         };
         cx.defer(move |cx| {
-            let _ = menu.update(cx, |_, window, _| window.remove_window());
+            menu_window::dismiss_history_menu(menu, cx);
         });
         true
     }
