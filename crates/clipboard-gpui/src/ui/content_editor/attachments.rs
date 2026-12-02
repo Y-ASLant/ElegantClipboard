@@ -75,14 +75,10 @@ impl ContentEditorWindow {
     ) {
         self.editor.update(cx, |doc, _| doc.set_importing(false));
         let save = std::mem::take(&mut self.save_after_import);
-        let editable = self.owner.upgrade().is_some_and(|owner| {
-            let view = owner.read(cx);
-            self.loaded
-                && self.editing_here(view, window)
-                && !view.editor_discard_open
-                && !view.todo_edit_saving
-                && !view.editor_pending()
-        });
+        let editable = self
+            .owner
+            .upgrade()
+            .is_some_and(|owner| self.edit_session_ready(owner.read(cx), window));
         self.set_readonly(!editable, cx);
         let current = input.update(cx, |state, cx| state.apply_paste(request, None, cx));
         let inserted = imported.and_then(|images| {
@@ -135,6 +131,58 @@ impl ContentEditorWindow {
         }
         self.release_idle_desk_session(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let EditorDocument::Markdown { input, .. } = self.editor.read(cx) else {
+            return;
+        };
+        let input = input.clone();
+        let state = input.read(cx);
+        let target = (state.revision(), state.selection().clone());
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr(self.language, "选择图片", "Select images").into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let picked = picker.await;
+            let _ = view.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) => {
+                    let state = input.read(cx);
+                    if state.revision() != target.0 || state.selection() != &target.1 {
+                        ClipboardView::show_desktop_notice(
+                            tr(
+                                this.language,
+                                "编辑位置已变化，请重新选择图片",
+                                "The editing position changed; select the images again",
+                            ),
+                            cx,
+                        );
+                        return;
+                    }
+                    this.drop_files(&ExternalPaths(paths.into_iter().collect()), window, cx);
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => ClipboardView::show_desktop_notice(
+                    format!(
+                        "{}: {error}",
+                        tr(this.language, "无法选择图片", "Could not select images")
+                    ),
+                    cx,
+                ),
+                Err(_) => ClipboardView::show_desktop_notice(
+                    tr(
+                        this.language,
+                        "图片选择已中断",
+                        "Image picker was interrupted",
+                    ),
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
     pub(super) fn drop_files(

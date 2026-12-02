@@ -279,7 +279,7 @@ impl ClipboardView {
             Event::CaptureFormatsSaved(result) => self.apply_capture_formats_saved(result),
             Event::AppFilterSaved(result) => self.apply_app_filter_saved(result),
             Event::Todos(todos) => self.apply_todos(todos, window, cx),
-            Event::TodoDeskNotes(notes) => self.apply_todo_desk_notes(notes, cx),
+            Event::TodoDeskNotes { notes, placed } => self.apply_todo_desk_notes(notes, placed, cx),
             Event::TodoSaved(id) => self.apply_todo_saved(id, cx),
             Event::TodoDayChanged => {
                 if self.todos_open {

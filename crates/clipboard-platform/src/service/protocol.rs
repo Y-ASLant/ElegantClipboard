@@ -560,8 +560,11 @@ pub enum Event {
     ClipboardRestored(Result<bool, String>),
     RunningApps(Vec<source_app::RunningApp>),
     Todos(Vec<Todo>),
-    /// Saved desktop placements sorted by TODO ID.
-    TodoDeskNotes(Vec<TodoDeskNote>),
+    /// 按待办 ID 排序的便签位置。`placed` 标记刚保存的显式摆放。
+    TodoDeskNotes {
+        notes: Vec<TodoDeskNote>,
+        placed: Option<i64>,
+    },
     /// 已写入的待办 ID；列表刷新另发 `Todos`。
     TodoSaved(i64),
     TodoDayChanged,

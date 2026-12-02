@@ -43,7 +43,6 @@ pub struct TodoDeskNote {
     pub y: i32,
     pub title: String,
     pub text: String,
-    pub status: TodoStatus,
     /// Reminder time in UTC Unix seconds.
     pub reminder_at: Option<i64>,
 }
@@ -123,7 +122,7 @@ impl History {
         let connection = self.db.read_connection();
         let connection = connection.lock();
         let mut query = connection.prepare(
-            "SELECT n.todo_id, n.x, n.y, t.title, t.text, t.reminder_at, t.status
+            "SELECT n.todo_id, n.x, n.y, t.title, t.text, t.reminder_at
              FROM todo_desk_notes n
              JOIN todos t ON t.id = n.todo_id
              ORDER BY n.todo_id",
@@ -137,7 +136,6 @@ impl History {
                     title: row.get(3)?,
                     text: row.get(4)?,
                     reminder_at: row.get(5)?,
-                    status: TodoStatus::from_i64(row.get(6)?).unwrap_or_default(),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

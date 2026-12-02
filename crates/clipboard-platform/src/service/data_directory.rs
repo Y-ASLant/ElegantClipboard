@@ -133,14 +133,7 @@ pub fn queue_pending_import(data_dir: &Path, source: &Path, kind: &str) -> Resul
 pub fn queue_pending_relocate(to: &Path) -> Result<()> {
     let root = control_root()?;
     fs::create_dir_all(&root).context("无法创建数据控制目录")?;
-    let from = resolve(None)?;
-    fs::create_dir_all(to).context("无法创建目标数据目录")?;
-    let to = fs::canonicalize(to).context("无法解析目标数据目录")?;
-    if same_path(&from, &to) {
-        bail!("目标与当前保存位置相同，请选择其他空目录");
-    }
-    check_relocation_target(&fs::canonicalize(from)?, &to)?;
-    directory_is_usable_target(&to)?;
+    let to = prepare_relocation_target(&resolve(None)?, to)?;
     let job = PendingRelocate { to };
     fs::write(
         root.join(PENDING_RELOCATE_FILE),
@@ -150,12 +143,52 @@ pub fn queue_pending_relocate(to: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prepare_relocation_target(from: &Path, to: &Path) -> Result<PathBuf> {
+    let from = from.canonicalize().context("无法解析当前数据目录")?;
+    let to = create_relocation_target(&from, to)?;
+    if same_path(&from, &to) {
+        bail!("目标与当前保存位置相同，请选择其他空目录");
+    }
+    directory_is_usable_target(&to)?;
+    Ok(to)
+}
+
+fn create_relocation_target(from: &Path, to: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(to).context("无法解析目标数据目录")?;
+    let mut ancestor = absolute.as_path();
+    let mut to = loop {
+        match ancestor.canonicalize() {
+            Ok(path) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                ancestor = ancestor.parent().context("找不到目标目录的父目录")?;
+            }
+            Err(error) => return Err(error).context("无法解析目标数据目录"),
+        }
+    };
+    check_relocation_target(from, &to)?;
+    // 创建每一级目录前都使用已解析的父路径，包括符号链接和目录联接。
+    for component in absolute.strip_prefix(ancestor)?.components() {
+        to.push(component);
+        check_relocation_target(from, &to)?;
+        fs::create_dir_all(&to).context("无法创建目标数据目录")?;
+        to = to.canonicalize().context("无法解析目标数据目录")?;
+        check_relocation_target(from, &to)?;
+    }
+    Ok(to)
+}
+
 fn check_relocation_target(from: &Path, to: &Path) -> Result<()> {
-    if PROFILE_ENTRIES
-        .iter()
-        .copied()
-        .chain(["logs"])
-        .any(|name| to.starts_with(from.join(name)))
+    #[cfg(windows)]
+    let (from, to) = (path_key(from), path_key(to));
+    #[cfg(windows)]
+    let (from, to) = (Path::new(&from), Path::new(&to));
+    if let Ok(relative) = to.strip_prefix(from)
+        && let Some(std::path::Component::Normal(name)) = relative.components().next()
+        && PROFILE_ENTRIES
+            .iter()
+            .copied()
+            .chain(["logs"])
+            .any(|entry| name == entry)
     {
         bail!("不能迁移到剪贴板自身的媒体或日志目录内");
     }
@@ -311,8 +344,15 @@ fn apply_pending_relocate() -> Result<()> {
     }
     // The target must still be unused after the previous instance releases its lock.
     let _from_lock = wait_for_instance_lock(&from)?;
-    let _to_lock = lock_instance(&to)?;
     let from = fs::canonicalize(&from)?;
+    let to = match create_relocation_target(&from, &to) {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = fs::remove_file(&job_path);
+            return Err(error);
+        }
+    };
+    let _to_lock = lock_instance(&to)?;
     let to = fs::canonicalize(&to)?;
     if let Err(error) =
         check_relocation_target(&from, &to).and_then(|_| directory_is_usable_target(&to))
@@ -320,22 +360,21 @@ fn apply_pending_relocate() -> Result<()> {
         let _ = fs::remove_file(&job_path);
         return Err(error);
     }
-    let assets = from.join(clipboard_core::todo_assets::DIRECTORY);
-    match fs::symlink_metadata(&assets) {
-        Ok(_) => {
-            regular_metadata(&assets)?;
-            for entry in fs::read_dir(&assets)? {
-                let entry = entry?;
-                if !regular_metadata(&entry.path())?.is_file() {
-                    bail!("待办附件目录包含非普通文件");
-                }
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
     let mut transfers = Vec::new();
     let result = (|| -> Result<()> {
+        let assets = from.join(clipboard_core::todo_assets::DIRECTORY);
+        match fs::symlink_metadata(&assets) {
+            Ok(_) => {
+                regular_metadata(&assets)?;
+                for entry in fs::read_dir(&assets)? {
+                    if !regular_metadata(&entry?.path())?.is_file() {
+                        bail!("待办附件目录包含非普通文件");
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         for name in PROFILE_ENTRIES {
             let source = from.join(name);
             if fs::symlink_metadata(&source)
@@ -452,6 +491,22 @@ pub(super) fn show_existing(data_dir: Option<PathBuf>) -> Result<bool> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn rejected_relocation_leaves_the_todo_asset_tree_untouched() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let from = temporary.path();
+        let assets = from.join(clipboard_core::todo_assets::DIRECTORY);
+        fs::create_dir(&assets)?;
+        let attachment = assets.join("attachment.png");
+        fs::write(&attachment, b"existing attachment")?;
+
+        let target = assets.join("missing").join("nested");
+        assert!(prepare_relocation_target(from, &target).is_err());
+        assert_eq!(fs::read_dir(&assets)?.count(), 1);
+        assert_eq!(fs::read(attachment)?, b"existing attachment");
+        Ok(())
+    }
 
     #[test]
     fn empty_target_allows_desktop_ini() -> Result<()> {

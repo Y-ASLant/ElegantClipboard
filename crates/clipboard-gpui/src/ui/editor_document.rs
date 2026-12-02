@@ -1,3 +1,4 @@
+mod heading_hint;
 mod task_paste;
 
 use super::content_editor::ContentEditorWindow;
@@ -6,6 +7,8 @@ use gpui_kit::component::input::Editor;
 use markdown_editor::{
     BlockEditor, BlockEditorEvent, BlockEditorState, ClipboardPolicy, SubmitPolicy,
 };
+
+pub(super) const HEADING_LABELS: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
 
 pub(super) enum EditorDocument {
     Plain {
@@ -39,7 +42,9 @@ impl EditorDocument {
                     &input,
                     window,
                     |view, input, event, window, cx| match event {
-                        BlockEditorEvent::Changed { .. } => cx.notify(),
+                        BlockEditorEvent::Changed { .. } | BlockEditorEvent::SelectionChanged => {
+                            cx.notify()
+                        }
                         BlockEditorEvent::SubmitRequested => view.save(window, cx),
                         BlockEditorEvent::PasteRequested { item, request } => {
                             view.paste_into_todo(input, request, item, window, cx);
@@ -201,7 +206,7 @@ impl EditorDocument {
                     .scroll_handle()
                     .expect("block editor owns its scroll handle");
                 let paste_input = input.clone();
-                div()
+                let surface = div()
                     .id("todo-document")
                     .size_full()
                     .overflow_y_scroll()
@@ -216,11 +221,12 @@ impl EditorDocument {
                         BlockEditor::new(input)
                             .image_source(todo_asset_images::resolver(cx))
                             .min_h_full()
-                            .px(px(visual::SPACE_4))
+                            .pl(heading_hint::gutter(cx))
+                            .pr(px(visual::SPACE_4))
                             .py(px(visual::SPACE_3)),
                     )
-                    .vertical_scrollbar(&scroll)
-                    .into_any_element()
+                    .vertical_scrollbar(&scroll);
+                heading_hint::viewport(input, editable, surface)
             }
         }
     }

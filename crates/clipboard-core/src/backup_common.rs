@@ -209,24 +209,21 @@ fn install_staged_files(
     db_context: &'static str,
 ) -> Result<()> {
     let mut installed = Vec::new();
-    for category in ["images", "icons", "blobs", crate::todo_assets::DIRECTORY] {
-        let source = stage_path.join(category);
-        if source.exists() {
-            let final_path = data_dir.join(category);
-            if let Err(error) = std::fs::rename(&source, &final_path) {
-                for (installed_path, original_path) in installed.into_iter().rev() {
-                    let _ = std::fs::rename(installed_path, original_path);
-                }
-                return Err(error).context(media_context);
+    let result = (|| {
+        for category in ["images", "icons", "blobs", crate::todo_assets::DIRECTORY] {
+            let source = stage_path.join(category);
+            if source.exists() {
+                let final_path = data_dir.join(category);
+                std::fs::rename(&source, &final_path).context(media_context)?;
+                installed.push((final_path, source));
             }
-            installed.push((final_path, source));
         }
-    }
-    if let Err(error) = std::fs::rename(staged_db, data_dir.join("clipboard.db")) {
+        std::fs::rename(staged_db, data_dir.join("clipboard.db")).context(db_context)
+    })();
+    if result.is_err() {
         for (installed_path, original_path) in installed.into_iter().rev() {
             let _ = std::fs::rename(installed_path, original_path);
         }
-        return Err(error).context(db_context);
     }
-    Ok(())
+    result
 }

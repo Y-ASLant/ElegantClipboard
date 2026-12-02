@@ -439,10 +439,7 @@ impl Worker {
                 self.send_event(Event::NoteSaved(result))?;
                 return Ok(());
             }
-            Command::ListTodos => {
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
-            }
+            Command::ListTodos => return self.emit_todos(),
             Command::AddTodo {
                 title,
                 text,
@@ -450,13 +447,11 @@ impl Worker {
             } => {
                 let id = self.history.add_todo(&title, &text, reminder_at)?;
                 self.send_event(Event::TodoSaved(id))?;
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
+                return self.emit_todos();
             }
             Command::SetTodoStatus { id, status } => {
                 self.history.set_todo_status(id, status)?;
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
+                return self.emit_todos();
             }
             Command::UpdateTodo {
                 id,
@@ -466,35 +461,32 @@ impl Worker {
             } => {
                 self.history.update_todo(id, &title, &text, reminder_at)?;
                 self.send_event(Event::TodoSaved(id))?;
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
+                return self.emit_todos();
             }
             Command::SetTodoPinned { id, pinned } => {
                 self.history.set_todo_pinned(id, pinned)?;
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
+                return self.emit_todos();
             }
             Command::DeleteTodo(id) => {
                 self.history.delete_todo(id)?;
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return self.emit_todo_desk_notes();
+                self.emit_todos()?;
+                return self.emit_todo_desk_notes(None);
             }
-            Command::ListTodoDeskNotes => return self.emit_todo_desk_notes(),
+            Command::ListTodoDeskNotes => return self.emit_todo_desk_notes(None),
             Command::PlaceTodoDeskNote { id, x, y } => {
                 self.history.place_todo_desk_note(id, x, y)?;
-                return self.emit_todo_desk_notes();
+                return self.emit_todo_desk_notes(Some(id));
             }
             Command::MoveTodoDeskNote { id, x, y } => {
                 return self.history.move_todo_desk_note(id, x, y);
             }
             Command::RemoveTodoDeskNote(id) => {
                 self.history.remove_todo_desk_note(id)?;
-                return self.emit_todo_desk_notes();
+                return self.emit_todo_desk_notes(None);
             }
             Command::ReorderTodo { from, to, after } => {
                 self.history.reorder_todo(from, to, after)?;
-                self.send_event(Event::Todos(self.history.list_todos()?))?;
-                return Ok(());
+                return self.emit_todos();
             }
             Command::ListRunningApps => {
                 let apps = source_app::running_apps(&self.icons_dir);

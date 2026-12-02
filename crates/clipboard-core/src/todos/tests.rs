@@ -398,7 +398,6 @@ fn desk_note_survives_status_changes_until_the_todo_is_deleted() -> Result<()> {
         y: 24,
         title: "Call".into(),
         text: "bring the notes".into(),
-        status: TodoStatus::Pending,
         reminder_at,
     };
     assert_eq!(
@@ -406,7 +405,7 @@ fn desk_note_survives_status_changes_until_the_todo_is_deleted() -> Result<()> {
         std::slice::from_ref(&expected)
     );
     history.set_todo_status(id, TodoStatus::Done)?;
-    expected.status = TodoStatus::Done;
+    assert_eq!(history.list_todos()?[0].status, TodoStatus::Done);
     assert_eq!(
         history.list_todo_desk_notes()?.as_slice(),
         std::slice::from_ref(&expected)
@@ -415,7 +414,7 @@ fn desk_note_survives_status_changes_until_the_todo_is_deleted() -> Result<()> {
     history.set_todo_status(id, TodoStatus::Pending)?;
     expected.x = 3;
     expected.y = 4;
-    expected.status = TodoStatus::Pending;
+    assert_eq!(history.list_todos()?[0].status, TodoStatus::Pending);
     assert_eq!(history.list_todo_desk_notes()?, [expected]);
     history.delete_todo(id)?;
     let placement_remains: bool = Connection::open(path)?.query_row(

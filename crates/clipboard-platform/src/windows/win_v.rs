@@ -16,12 +16,12 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, WAIT_OBJECT_0},
+        Foundation::{HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
         System::{
             SystemInformation::GetWindowsDirectoryW,
             Threading::{
-                OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
-                PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
+                CreateMutexW, OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, ReleaseMutex,
                 TerminateProcess, WaitForSingleObject,
             },
         },
@@ -48,6 +48,32 @@ pub fn is_replaced() -> Result<bool> {
     }
 }
 
+// 各数据目录共享 Explorer 配置。切换期间，其他实例不能写入设置或抢先注册 Win+V。
+pub(crate) struct SwitchGuard(Owned<HANDLE>);
+
+impl SwitchGuard {
+    pub(crate) fn acquire() -> Result<Self> {
+        let handle = unsafe {
+            Owned::new(CreateMutexW(
+                None,
+                false,
+                w!("Local\\ElegantClipboard.WinVSwitch"),
+            )?)
+        };
+        match unsafe { WaitForSingleObject(*handle, 0) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(handle)),
+            WAIT_TIMEOUT => anyhow::bail!("另一个实例正在切换 Win+V，请稍后重试"),
+            _ => Err(windows::core::Error::from_thread()).context("无法锁定 Win+V 设置"),
+        }
+    }
+}
+
+impl Drop for SwitchGuard {
+    fn drop(&mut self) {
+        let _ = unsafe { ReleaseMutex(*self.0) };
+    }
+}
+
 /// Return the persisted mode, the live shortcut, and any operation or recovery error.
 pub fn set_replacement(
     enabled: bool,
@@ -56,11 +82,36 @@ pub fn set_replacement(
     events: Sender<(isize, u32)>,
     mut hotkey: Option<Hotkey>,
 ) -> (bool, Option<Hotkey>, Result<()>) {
-    let changed = (|| {
+    let _switch = match SwitchGuard::acquire() {
+        Ok(guard) => guard,
+        Err(error) => return (was_replaced, hotkey, Err(error)),
+    };
+    let settings = (|| {
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey_with_flags(EXPLORER_ADVANCED, KEY_QUERY_VALUE | KEY_SET_VALUE)
             .context("打开 Explorer 快捷键设置")?;
         let original = read_disabled(&key)?;
+        Ok((key, original))
+    })();
+    let (key, original) = match settings {
+        Ok(settings) => settings,
+        Err(error) => return (was_replaced, hotkey, Err(error)),
+    };
+    if original.as_deref().is_some_and(contains_v)
+        && !hotkey.as_ref().is_some_and(Hotkey::holds_win_v)
+    {
+        match Hotkey::start(shortcut(), events.clone()) {
+            Ok(registered) => hotkey = Some(registered),
+            Err(error) => {
+                return (
+                    true,
+                    hotkey,
+                    Err(error.context("无法取得 Win+V，请关闭占用该快捷键的应用后重试")),
+                );
+            }
+        }
+    }
+    let changed = (|| {
         let next = disabled_with_win_v(original.as_deref(), enabled);
         let shell = Explorer::current()?;
         let registry_changed = next.as_deref() != original.as_deref();

@@ -2,7 +2,22 @@ use super::*;
 use clipboard_core::preferences::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 use clipboard_platform::InstanceBusy;
 
-gpui_kit::assets::icon_assets!(ActionIcons, [Trash, ArrowUpToLine, Pin, PinOff, AlarmClock]);
+gpui_kit::assets::icon_assets!(
+    ActionIcons,
+    [
+        Trash,
+        ArrowUpToLine,
+        Pin,
+        PinOff,
+        AlarmClock,
+        Bold,
+        Italic,
+        Strikethrough,
+        Code,
+        Save,
+        ListTodo
+    ]
+);
 gpui_kit::assets::icon_assets!(
     EmptyStateIcons,
     [Clipboard, ClipboardList, SearchX, Type, Image, Link]

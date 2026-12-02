@@ -8,7 +8,8 @@ use windows::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+            GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_NOREPEAT, MOD_WIN, RegisterHotKey,
+            UnregisterHotKey,
         },
         WindowsAndMessaging::{
             GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, MSG, PM_NOREMOVE,
@@ -103,12 +104,19 @@ fn pump_messages(message: &mut MSG, mut dispatch: impl FnMut(&MSG)) {
 
 pub struct Hotkey {
     thread: MessageThread,
+    win_v: bool,
 }
 
 impl Hotkey {
+    pub(crate) fn holds_win_v(&self) -> bool {
+        self.win_v
+    }
+
     pub fn start(choice: &HotkeyPreference, events: Sender<(isize, u32)>) -> Result<Self> {
         let (modifiers, key) =
             main_hotkey_binding(choice)?.ok_or_else(|| anyhow!("快捷键已关闭"))?;
+        let win_v = modifiers == MOD_WIN && key == u32::from(b'V');
+        let _switch = win_v.then(crate::win_v::SwitchGuard::acquire).transpose()?;
         let (mut thread, registration) = MessageThread::spawn(
             "history-hotkey",
             "快捷键线程未响应",
@@ -131,7 +139,7 @@ impl Hotkey {
             },
         )?;
         match registration {
-            Ok(()) => Ok(Self { thread }),
+            Ok(()) => Ok(Self { thread, win_v }),
             Err(error) => {
                 thread.join_worker();
                 Err(anyhow!("{} 注册失败：{error}", choice.label()))

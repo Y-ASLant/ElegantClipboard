@@ -12,46 +12,22 @@ const NOTE_HEIGHT: f32 = 340.;
 #[derive(Default)]
 pub(super) struct TodoDesk {
     windows: HashMap<i64, OpenDeskNote>,
-    focus_on_open: Option<i64>,
 }
 
 struct OpenDeskNote {
     window: AnyWindowHandle,
     editor: Entity<ContentEditorWindow>,
     source: TodoEditorSource,
-    status: TodoStatus,
     origin: (i32, i32),
     move_save: Option<Task<()>>,
 }
 
-impl TodoDesk {
-    pub(super) fn status(&self, id: i64) -> Option<TodoStatus> {
-        self.windows.get(&id).map(|note| note.status)
-    }
-}
-
 impl ClipboardView {
     pub(super) fn place_todo_desk_note(&mut self, id: i64, x: i32, y: i32, cx: &mut Context<Self>) {
-        if !self.send(Command::PlaceTodoDeskNote { id, x, y }, cx) {
-            return;
-        }
-        if let Some(open) = self.todo_desk.windows.get_mut(&id) {
+        if self.send(Command::PlaceTodoDeskNote { id, x, y }, cx)
+            && let Some(open) = self.todo_desk.windows.get_mut(&id)
+        {
             open.move_save = None;
-            let window = open.window;
-            let owner = cx.weak_entity();
-            cx.defer(move |cx| {
-                let Some(origin) = place_desk_window(window, x, y, None, true, cx) else {
-                    return;
-                };
-                let _ = owner.update(cx, |view, _| {
-                    if let Some(note) = view.todo_desk.windows.get_mut(&id) {
-                        note.origin = origin;
-                        note.move_save = None;
-                    }
-                });
-            });
-        } else {
-            self.todo_desk.focus_on_open = Some(id);
         }
     }
 
@@ -137,6 +113,7 @@ impl ClipboardView {
     pub(super) fn apply_todo_desk_notes(
         &mut self,
         mut notes: Vec<TodoDeskNote>,
+        placed: Option<i64>,
         cx: &mut Context<Self>,
     ) -> bool {
         self.todo_desk.windows.retain(|id, open| {
@@ -148,15 +125,12 @@ impl ClipboardView {
             }
             keep
         });
-        notes.retain(|note| !self.todo_desk.windows.contains_key(&note.todo_id));
+        notes.retain(|note| {
+            placed == Some(note.todo_id) || !self.todo_desk.windows.contains_key(&note.todo_id)
+        });
         if notes.is_empty() {
             return true;
         }
-        // Only a drop takes focus; startup restoration leaves the foreground alone.
-        let focus = self
-            .todo_desk
-            .focus_on_open
-            .take_if(|id| notes.binary_search_by_key(id, |note| note.todo_id).is_ok());
         let theme = self.theme;
         let owner = cx.weak_entity();
         cx.defer(move |cx| {
@@ -164,8 +138,8 @@ impl ClipboardView {
                 return;
             };
             for note in notes {
-                let focus = focus == Some(note.todo_id);
-                open_todo_desk_note(&owner, note, theme, focus, cx);
+                let focus = placed == Some(note.todo_id);
+                show_todo_desk_note(&owner, note, theme, focus, cx);
             }
         });
         true
@@ -179,7 +153,6 @@ impl ClipboardView {
             let Some(open) = self.todo_desk.windows.get_mut(&todo.id) else {
                 continue;
             };
-            open.status = todo.status;
             if open.source.title.as_ref() == todo.title
                 && open.source.text.as_ref() == todo.text
                 && open.source.reminder_at == todo.reminder_at
@@ -215,7 +188,7 @@ impl ClipboardView {
     }
 }
 
-fn open_todo_desk_note(
+fn show_todo_desk_note(
     owner: &Entity<ClipboardView>,
     note: TodoDeskNote,
     theme: clipboard_core::preferences::ThemePreference,
@@ -223,10 +196,22 @@ fn open_todo_desk_note(
     cx: &mut App,
 ) {
     let id = note.todo_id;
-    if owner.read(cx).todo_desk.windows.contains_key(&id) {
+    let (x, y) = (note.x, note.y);
+    if let Some(open) = owner.read(cx).todo_desk.windows.get(&id) {
+        // 摆放回执到达前，用户可能又移动了窗口。保留这次更新的坐标。
+        if focus
+            && open.move_save.is_none()
+            && let Some(origin) = place_desk_window(open.window, x, y, None, true, cx)
+        {
+            owner.update(cx, |view, _| {
+                if let Some(open) = view.todo_desk.windows.get_mut(&id) {
+                    open.origin = origin;
+                    open.move_save = None;
+                }
+            });
+        }
         return;
     }
-    let (x, y) = (note.x, note.y);
     let draft = TodoDraft::Edit(id);
     let title = editor_title(owner.read(cx).language, Some(draft));
     let source = TodoEditorSource {
@@ -293,7 +278,6 @@ fn open_todo_desk_note(
                 window: handle,
                 editor,
                 source,
-                status: note.status,
                 origin,
                 move_save: None,
             },

@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::todo_layout::TodoSection;
 use chrono::{Local, LocalResult, NaiveDate, TimeZone};
 use gpui_kit::component::badge::Badge;
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState};
@@ -281,42 +280,6 @@ impl TodoForm {
 }
 
 impl ContentEditorWindow {
-    pub(super) fn desk_status_segments(
-        &self,
-        view: &ClipboardView,
-        pending: bool,
-        cx: &Context<Self>,
-    ) -> Option<TabBar> {
-        let (true, Some(TodoDraft::Edit(id))) = (self.detached, self.todo_draft()) else {
-            return None;
-        };
-        let current = view.todo_desk.status(id)?;
-        let disabled = pending || view.todo_mutation_pending() || view.editor_discard_open;
-        let choices = [
-            (TodoStatus::Pending, TodoSection::Incomplete),
-            (TodoStatus::Done, TodoSection::Completed),
-        ];
-        let language = view.language;
-        Some(
-            TabBar::new("desk-todo-status")
-                .segmented()
-                .h(px(visual::CONTROL_HEIGHT))
-                .selected_index(usize::from(current.is_finished()))
-                .children(choices.map(|(_, section)| {
-                    Tab::new().label(section.label(language)).disabled(disabled)
-                }))
-                .on_click(cx.listener(move |this, index: &usize, _, cx| {
-                    if let Some(&(status, _)) = choices.get(*index)
-                        && status != current
-                    {
-                        let _ = this.owner.update(cx, |view, cx| {
-                            view.set_todo_status(id, status, cx);
-                        });
-                    }
-                })),
-        )
-    }
-
     pub(super) fn begin_desk_edit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (true, Some(TodoDraft::Edit(id))) = (self.detached, self.todo_draft()) else {
             return true;

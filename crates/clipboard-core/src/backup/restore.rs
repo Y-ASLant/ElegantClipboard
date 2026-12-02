@@ -202,12 +202,8 @@ fn restore(
         // v1 and v2 predate managed TODO images. Only v3 promises their objects.
         if manifest.version >= 3 {
             let expected = todo_assets::referenced_keys(&staged.read_connection().lock())?;
-            let actual = extracted.get(todo_assets::DIRECTORY);
-            if expected.len() != actual.map_or(0, HashSet::len)
-                || expected
-                    .iter()
-                    .any(|key| !actual.is_some_and(|set| set.contains(key)))
-            {
+            let actual = extracted.remove(todo_assets::DIRECTORY).unwrap_or_default();
+            if expected != actual {
                 bail!("备份中的待办图片与数据库引用不一致");
             }
         }

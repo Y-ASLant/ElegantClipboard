@@ -9,6 +9,7 @@ use gpui_kit::component::input::Escape as EditorEscape;
 
 mod attachments;
 mod footer;
+mod formatting;
 mod image_import;
 mod image_markup;
 #[path = "todo_editor_form.rs"]
@@ -52,12 +53,8 @@ impl ContentEditorWindow {
         let subscription = cx.observe_in(entity, window, |this, owner, window, cx| {
             let view = owner.read(cx);
             let language = view.language;
-            let readonly = !this.loaded
-                || this.editor.read(cx).importing()
-                || !this.editing_here(view, window)
-                || view.editor_pending()
-                || view.todo_edit_saving
-                || view.editor_discard_open;
+            let readonly =
+                !this.edit_session_ready(view, window) || this.editor.read(cx).importing();
             if language != this.language {
                 this.language = language;
                 window.set_window_title(editor_title(language, this.todo_draft()));
@@ -157,6 +154,14 @@ impl ContentEditorWindow {
         !self.detached || view.editor_window == Some(window.window_handle())
     }
 
+    fn edit_session_ready(&self, view: &ClipboardView, window: &Window) -> bool {
+        self.loaded
+            && self.editing_here(view, window)
+            && !view.editor_pending()
+            && !view.todo_edit_saving
+            && !view.editor_discard_open
+    }
+
     pub(super) fn load_desk_source(
         &mut self,
         source: TodoEditorSource,
@@ -208,11 +213,7 @@ impl ContentEditorWindow {
             return;
         };
         let view = owner.read(cx);
-        if !self.loaded
-            || !self.editing_here(view, window)
-            || view.editor_pending()
-            || view.todo_edit_saving
-            || view.editor_discard_open
+        if !self.edit_session_ready(view, window)
             || (self.todo.is_some() && view.todo_mutation_pending())
         {
             return;
@@ -344,7 +345,6 @@ impl Render for ContentEditorWindow {
                     view.todo_editor_unavailable()
                 });
         let pending = here && (view.editor_pending() || view.todo_edit_saving);
-        let status_segments = self.desk_status_segments(view, pending, cx);
         let (ready, loading, rich, error, initial_text) = {
             let initial_text = match view.editor.result.as_ref() {
                 Some(Ok(PreviewContent::Text(text) | PreviewContent::RichText(text)))
@@ -402,6 +402,7 @@ impl Render for ContentEditorWindow {
                 this.save(window, cx);
             }))
             .child(self.title_bar(language, todo, save_status, todo_busy || pending, cx))
+            .children(self.note_toolbar(here && self.loaded, todo_busy || pending, cx))
             .child(
                 div()
                     .flex_1()
@@ -470,7 +471,7 @@ impl Render for ContentEditorWindow {
                         )
                     }),
             )
-            .child(self.footer(status_segments, editable, pending, todo_busy, cx))
+            .when(todo.is_none(), |shell| shell.child(self.plain_text_footer(editable, pending, cx)))
     }
 }
 

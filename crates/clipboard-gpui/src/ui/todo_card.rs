@@ -9,8 +9,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 
 #[derive(Clone)]
 pub(super) struct TodoDragSnapshot {
-    pub(super) title: SharedString,
-    pub(super) text: SharedString,
+    title: SharedString,
     markdown: SharedString,
     pub(super) layout: MemoCardLayout,
     todo_status: TodoStatus,
@@ -321,7 +320,6 @@ impl ClipboardView {
         let document = source.document.as_ref();
         let snapshot = TodoDragSnapshot {
             title: source.title.clone(),
-            text: source.text.clone(),
             markdown: source.markdown.clone(),
             layout: card_layout,
             todo_status: todo.status,
@@ -402,8 +400,6 @@ impl ClipboardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = todo.id;
-        let text = snapshot.text.clone();
-        let title = snapshot.title.clone();
         let layout = snapshot.layout;
         let pending = self.todo_mutation_pending();
         let entity = cx.entity();
@@ -444,7 +440,7 @@ impl ClipboardView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.prepare_memo_drag(id, &title, &text, cx);
+                    this.prepare_memo_drag(id, cx);
                 }),
             )
             .when_some(document, |row, document| {

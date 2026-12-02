@@ -86,7 +86,12 @@ impl ClipboardView {
                     Ok(()) if replaced => {
                         tr(view.language, "已替换系统 Win+V", "System Win+V replaced").into()
                     }
-                    Ok(()) => tr(view.language, "已恢复系统 Win+V", "System Win+V restored").into(),
+                    Ok(()) => tr(
+                        view.language,
+                        "已关闭 Win+V 替换",
+                        "Win+V replacement turned off",
+                    )
+                    .into(),
                     Err(error) => format!("Win+V: {error:#}"),
                 });
                 cx.notify();

@@ -140,31 +140,7 @@ impl ClipboardView {
             .is_some_and(|session| session.native_active)
     }
 
-    pub(super) fn prepare_memo_drag(
-        &mut self,
-        id: i64,
-        title: &str,
-        text: &str,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        self.drag_token = self.drag_token.wrapping_add(1);
-        let token = self.drag_token;
-        let result = match (title.is_empty(), text.is_empty()) {
-            (true, _) => native::prepare_plain_text(text),
-            (_, true) => native::prepare_plain_text(title),
-            (false, false) => native::prepare_plain_text(&format!("{title}\n\n{text}")),
-        }
-        .map_err(|error| error.to_string());
-        self.drag_preparation = Some(DragPreparation {
-            id,
-            token,
-            result: Some(result),
-        });
-        cx.notify();
-        token
-    }
-
-    pub(super) fn prepare_card_drag(&mut self, id: i64, cx: &mut Context<Self>) -> u64 {
+    fn reset_drag_preparation(&mut self, id: i64) -> u64 {
         self.drag_token = self.drag_token.wrapping_add(1);
         let token = self.drag_token;
         self.drag_preparation = Some(DragPreparation {
@@ -172,6 +148,17 @@ impl ClipboardView {
             token,
             result: None,
         });
+        token
+    }
+
+    pub(super) fn prepare_memo_drag(&mut self, id: i64, cx: &mut Context<Self>) -> u64 {
+        let token = self.reset_drag_preparation(id);
+        cx.notify();
+        token
+    }
+
+    pub(super) fn prepare_card_drag(&mut self, id: i64, cx: &mut Context<Self>) -> u64 {
+        let token = self.reset_drag_preparation(id);
         self.send(Command::PrepareExternalDrag { id, token }, cx);
         token
     }
@@ -210,9 +197,7 @@ impl ClipboardView {
             Some(prepared) => prepared.token,
             None => match &drag {
                 CardDrag::History(_) => self.prepare_card_drag(id, cx),
-                CardDrag::Todo(todo) => {
-                    self.prepare_memo_drag(id, &todo.snapshot.title, &todo.snapshot.text, cx)
-                }
+                CardDrag::Todo(_) => self.prepare_memo_drag(id, cx),
             },
         };
         self.external_drag = Some(CardDragSession {
