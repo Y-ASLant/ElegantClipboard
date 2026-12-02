@@ -7,6 +7,10 @@ use super::todo_editor::{TodoDraft, TodoEditorSaved, TodoEditorSource};
 use super::*;
 use gpui_kit::component::input::Escape as EditorEscape;
 
+mod attachments;
+mod footer;
+mod image_import;
+mod image_markup;
 #[path = "todo_editor_form.rs"]
 mod todo_editor_form;
 use todo_editor_form::{TodoForm, todo_save_status};
@@ -19,6 +23,7 @@ pub(super) struct ContentEditorWindow {
     loaded: bool,
     pinned: bool,
     load_error: Option<SharedString>,
+    save_after_import: bool,
     detached: bool,
     window_focus: FocusHandle,
     todo: Option<TodoForm>,
@@ -48,6 +53,7 @@ impl ContentEditorWindow {
             let view = owner.read(cx);
             let language = view.language;
             let readonly = !this.loaded
+                || this.editor.read(cx).importing()
                 || !this.editing_here(view, window)
                 || view.editor_pending()
                 || view.todo_edit_saving
@@ -95,6 +101,7 @@ impl ContentEditorWindow {
             language,
             loaded: false,
             pinned: false,
+            save_after_import: false,
             load_error: None,
             detached,
             window_focus: cx.focus_handle(),
@@ -208,6 +215,10 @@ impl ContentEditorWindow {
             || view.editor_discard_open
             || (self.todo.is_some() && view.todo_mutation_pending())
         {
+            return;
+        }
+        if self.editor.read(cx).importing() {
+            self.save_after_import = true;
             return;
         }
         let saving = if let Some(todo) = &mut self.todo {
@@ -377,9 +388,6 @@ impl Render for ContentEditorWindow {
             .map(SharedString::from)
             .or_else(|| self.load_error.clone())
             .or_else(|| error.map(SharedString::from));
-        let this = cx.weak_entity();
-        let cancel = this.clone();
-        let save = this.clone();
         window_shell(cx)
             .key_context(CONTEXT)
             .track_focus(&self.window_focus)
@@ -407,6 +415,9 @@ impl Render for ContentEditorWindow {
                             .min_h_0()
                             .min_w_0()
                             .when(todo.is_none(), |area| area.min_h(px(120.)))
+                            .when(todo.is_some() && !pending && !todo_busy, |area| {
+                                area.on_drop(cx.listener(Self::drop_files))
+                            })
                             .when(self.detached && !here && self.loaded, |area| {
                                 area.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                     if event.button == MouseButton::Left {
@@ -459,49 +470,7 @@ impl Render for ContentEditorWindow {
                         )
                     }),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(visual::SPACE_3))
-                    .items_center()
-                    .flex_shrink_0()
-                    .px(px(visual::SPACE_4))
-                    .py(px(visual::SPACE_3))
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .children(status_segments)
-                    .child(
-                        div()
-                            .ml_auto()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(visual::SPACE_2))
-                            .child(
-                                Button::new("editor-cancel")
-                                    .outline()
-                                    .label(tr(language, "取消", "Cancel"))
-                                    .disabled(pending)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = cancel.update(cx, |view, cx| view.cancel(window, cx));
-                                    }),
-                            )
-                            .child(
-                                Button::new("editor-save")
-                                    .primary()
-                                    .label(if pending && todo.is_none() {
-                                        tr(language, "保存中", "Saving")
-                                    } else {
-                                        tr(language, "保存", "Save")
-                                    })
-                                    .disabled(!editable || todo_busy)
-                                    .tooltip(save_shortcut_label())
-                                    .on_click(move |_, window, cx| {
-                                        let _ = save.update(cx, |view, cx| view.save(window, cx));
-                                    }),
-                            ),
-                    ),
-            )
+            .child(self.footer(status_segments, editable, pending, todo_busy, cx))
     }
 }
 

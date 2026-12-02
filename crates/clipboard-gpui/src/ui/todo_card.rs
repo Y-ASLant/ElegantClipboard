@@ -11,6 +11,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 pub(super) struct TodoDragSnapshot {
     pub(super) title: SharedString,
     pub(super) text: SharedString,
+    markdown: SharedString,
     pub(super) layout: MemoCardLayout,
     todo_status: TodoStatus,
     details: TodoCardDetails,
@@ -20,8 +21,8 @@ impl TodoDragSnapshot {
     pub(super) fn drag_surface(&self, id: i64, cx: &App) -> Div {
         self.surface(
             id,
-            (!self.text.is_empty()).then(|| {
-                TextView::markdown(("memo-drag-document", id as usize), self.text.clone())
+            (!self.markdown.is_empty()).then(|| {
+                TextView::markdown(("memo-drag-document", id as usize), self.markdown.clone())
             }),
             None,
             false,
@@ -47,6 +48,7 @@ impl TodoDragSnapshot {
         let spacing = px(visual::card_spacing(layout.density));
         let body = text.map(|text| {
             let text = text
+                .image_source(todo_asset_images::resolver(cx))
                 .font_family(family.clone())
                 .text_size(px(font_size))
                 .line_height(relative(visual::COPY_LINE_HEIGHT))
@@ -143,11 +145,28 @@ impl TodoDragSnapshot {
     }
 }
 
+#[derive(Default)]
 struct MemoSource {
     revision: u64,
     title: SharedString,
     text: SharedString,
+    markdown: SharedString,
     document: Option<Entity<TextViewState>>,
+}
+
+impl MemoSource {
+    fn set_body(&mut self, text: &str, cx: &mut App) {
+        self.text = text.into();
+        self.markdown = todo_checklist::parser_source(text)
+            .map_or_else(|| self.text.clone(), SharedString::from);
+        if text.is_empty() {
+            self.document = None;
+        } else if let Some(document) = &self.document {
+            document.update(cx, |document, cx| document.set_text(&self.markdown, cx));
+        } else {
+            self.document = Some(cx.new(|cx| TextViewState::markdown(&self.markdown, cx)));
+        }
+    }
 }
 
 pub(super) fn todo_empty(message: &str, cx: &App) -> Div {
@@ -279,14 +298,13 @@ impl ClipboardView {
 
         let revision = self.todo_revision;
         let source = window.use_keyed_state(("memo-source", id as usize), cx, |_, cx| {
-            let text = todo.text.as_str();
-            MemoSource {
+            let mut source = MemoSource {
                 revision,
                 title: todo.title.as_str().into(),
-                text: text.into(),
-                document: (!text.is_empty())
-                    .then(|| cx.new(|cx| TextViewState::markdown(text, cx))),
-            }
+                ..Default::default()
+            };
+            source.set_body(&todo.text, cx);
+            source
         });
         if source.read(cx).revision != revision {
             source.update(cx, |source, cx| {
@@ -295,15 +313,7 @@ impl ClipboardView {
                     source.title = todo.title.as_str().into();
                 }
                 if source.text.as_ref() != todo.text.as_str() {
-                    let text = todo.text.as_str();
-                    source.text = text.into();
-                    if text.is_empty() {
-                        source.document = None;
-                    } else if let Some(document) = &source.document {
-                        document.update(cx, |document, cx| document.set_text(text, cx));
-                    } else {
-                        source.document = Some(cx.new(|cx| TextViewState::markdown(text, cx)));
-                    }
+                    source.set_body(&todo.text, cx);
                 }
             });
         }
@@ -312,6 +322,7 @@ impl ClipboardView {
         let snapshot = TodoDragSnapshot {
             title: source.title.clone(),
             text: source.text.clone(),
+            markdown: source.markdown.clone(),
             layout: card_layout,
             todo_status: todo.status,
             details: TodoCardDetails::new(self, todo, now),
@@ -322,7 +333,13 @@ impl ClipboardView {
         let completion = self.render_todo_completion(id, todo.status, cx);
         let surface = snapshot.surface(
             id,
-            document.map(TextView::new),
+            document.map(|doc| {
+                TextView::new(doc).on_link_click(|url, _, _, cx| {
+                    if url.starts_with("https://") || url.starts_with("http://") {
+                        cx.open_url(url);
+                    }
+                })
+            }),
             expanded.then(|| card_layout.body_height(row_height, !snapshot.title.is_empty())),
             self.selected_todo == Some(id),
             Some((completion, preview)),

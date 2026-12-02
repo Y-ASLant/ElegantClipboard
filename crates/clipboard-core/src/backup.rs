@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, backup::Backup, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -14,9 +14,10 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 mod restore;
 
-pub use restore::{restore_backup, restore_backup_with_progress};
+pub use crate::backup_common::PROFILE_ENTRIES;
+pub use restore::{replace_backup_with_progress, restore_backup, restore_backup_with_progress};
 
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Manifest {
@@ -169,6 +170,8 @@ impl History {
                 missing_blobs += 1;
             }
         }
+        let todo_keys = crate::todo_assets::referenced_keys(&tx)?;
+        let data_dir = self.db.path().parent().context("数据库路径缺少父目录")?;
         tx.commit()?;
         let total_items = verify_staged_database(&snapshot, "备份副本校验失败")?;
         crate::import::checkpoint_staged_database(&snapshot)?;
@@ -187,6 +190,7 @@ impl History {
             &snapshot_path,
             parent,
             [("images", &images), ("icons", &icons), ("blobs", &blobs)],
+            (data_dir, &todo_keys),
             destination,
         )?;
         Ok(BackupReport {
@@ -207,6 +211,7 @@ fn write_backup_zip(
     snapshot_path: &Path,
     parent: &Path,
     categories: [(&str, &AssetMap); 3],
+    todo_assets: (&Path, &HashSet<String>),
     destination: &Path,
 ) -> Result<()> {
     let mut output = tempfile::Builder::new()
@@ -228,6 +233,13 @@ fn write_backup_zip(
                 io::copy(&mut File::open(path)?, &mut zip)
                     .with_context(|| format!("读取媒体文件失败：{}", path.display()))?;
             }
+        }
+        let (data_dir, keys) = todo_assets;
+        for key in keys {
+            let source = crate::todo_assets::open_asset(data_dir, key)
+                .with_context(|| format!("无法读取待办附件：{key}"))?;
+            zip.start_file(format!("{}/{key}", crate::todo_assets::DIRECTORY), options)?;
+            crate::todo_assets::copy_verified(source, &mut zip, key)?;
         }
         zip.finish()?;
     }

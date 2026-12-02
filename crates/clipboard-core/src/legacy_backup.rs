@@ -50,9 +50,28 @@ pub fn import_legacy_backup_with_progress(
     data_dir: &Path,
     progress: &mut dyn FnMut(f32, &str),
 ) -> Result<LegacyBackupReport> {
+    ensure_destination_unused(data_dir, "导入")?;
+    import(archive_path, data_dir, false, progress)
+}
+
+/// Install a legacy profile only after validation; preserve the current TODOs
+/// and their managed attachments if extraction or conversion fails.
+pub fn replace_with_legacy_backup(
+    archive_path: &Path,
+    data_dir: &Path,
+    progress: &mut dyn FnMut(f32, &str),
+) -> Result<LegacyBackupReport> {
+    import(archive_path, data_dir, true, progress)
+}
+
+fn import(
+    archive_path: &Path,
+    data_dir: &Path,
+    replace_existing: bool,
+    progress: &mut dyn FnMut(f32, &str),
+) -> Result<LegacyBackupReport> {
     progress(0.0, "准备导入");
     let data_dir = fs::canonicalize(data_dir).context("无法解析目标数据目录")?;
-    ensure_destination_unused(&data_dir, "导入")?;
     let source = File::open(archive_path).context("无法打开旧版备份")?;
     let mut raw_source = source.try_clone()?;
     let mut archive = ZipArchive::new(source).context("所选文件不是有效的 ZIP 备份")?;
@@ -183,6 +202,7 @@ pub fn import_legacy_backup_with_progress(
         stage.path(),
         &staged_db,
         &data_dir,
+        replace_existing,
         "无法安装旧版媒体文件",
         "无法安装旧版数据库",
     )?;

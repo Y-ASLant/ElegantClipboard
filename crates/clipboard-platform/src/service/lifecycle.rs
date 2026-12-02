@@ -55,7 +55,7 @@ impl Service {
         let db = Database::new(data_dir.join("clipboard.db"))?;
         let history = History::new(&db);
         let migration = history.legacy_migration_status(&data_dir)?;
-        let (initial_legacy_migration, initial_data_warning) = if migration.pending {
+        let (initial_legacy_migration, mut initial_data_warning) = if migration.pending {
             (
                 Some(LegacyMigrationStatus {
                     pending: true,
@@ -73,6 +73,14 @@ impl Service {
                 .map(|error| format!("清理旧文件副本未完成，将在下次启动重试：{error:#}"));
             (None, warning)
         };
+        // The instance lock is held and no editor can have an unsaved draft yet.
+        if let Err(error) = history.sweep_todo_assets_on_startup(&data_dir) {
+            let warning = format!("清理待办附件未完成，将在下次启动重试：{error:#}");
+            initial_data_warning = Some(match initial_data_warning {
+                Some(previous) => format!("{previous}\n{warning}"),
+                None => warning,
+            });
+        }
         let preferences = Preferences::new(&db);
         let mut initial_preferences = preferences.snapshot()?;
         if !initial_preferences.onboarding_completed

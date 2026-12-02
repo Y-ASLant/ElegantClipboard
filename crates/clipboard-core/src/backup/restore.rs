@@ -4,6 +4,7 @@ use crate::backup_common::{
     check_central_directory_names, ensure_destination_unused, install_staged_tree,
     remap_media_rows, verify_staged_database,
 };
+use crate::todo_assets;
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use std::{
@@ -25,8 +26,27 @@ pub fn restore_backup_with_progress(
     data_dir: &Path,
     progress: &mut dyn FnMut(f32, &str),
 ) -> Result<RestoreReport> {
-    progress(0.0, "准备恢复");
     ensure_destination_unused(data_dir, "恢复")?;
+    restore(archive_path, data_dir, false, progress)
+}
+
+/// Replace a closed profile only after the entire staged backup is validated.
+/// As with a fresh restore, the caller must hold the instance lock.
+pub fn replace_backup_with_progress(
+    archive_path: &Path,
+    data_dir: &Path,
+    progress: &mut dyn FnMut(f32, &str),
+) -> Result<RestoreReport> {
+    restore(archive_path, data_dir, true, progress)
+}
+
+fn restore(
+    archive_path: &Path,
+    data_dir: &Path,
+    replace_existing: bool,
+    progress: &mut dyn FnMut(f32, &str),
+) -> Result<RestoreReport> {
+    progress(0.0, "准备恢复");
     let source = File::open(archive_path).context("无法打开备份文件")?;
     let mut raw_source = source.try_clone()?;
     let mut archive = ZipArchive::new(source).context("所选文件不是有效的 ZIP 备份")?;
@@ -46,7 +66,8 @@ pub fn restore_backup_with_progress(
         }
         serde_json::from_reader(&mut entry).context("备份格式说明无效")?
     };
-    if manifest.format != "elegantclipboard-gpui" || !matches!(manifest.version, 1 | FORMAT_VERSION)
+    if manifest.format != "elegantclipboard-gpui"
+        || !(1..=FORMAT_VERSION).contains(&manifest.version)
     {
         bail!("不支持的备份格式或版本");
     }
@@ -75,9 +96,14 @@ pub fn restore_backup_with_progress(
         if name == "clipboard.db" || name == "manifest.json" {
             continue;
         }
+        if entry.is_symlink() {
+            bail!("备份包含符号链接：{name}");
+        }
         if entry.is_dir() {
-            if matches!(name.as_str(), "images/" | "icons/" | "staged/" | "blobs/")
-                || name.starts_with("staged/")
+            if matches!(
+                name.as_str(),
+                "images/" | "icons/" | "staged/" | "blobs/" | "todo-assets/"
+            ) || name.starts_with("staged/")
             {
                 continue;
             }
@@ -86,7 +112,10 @@ pub fn restore_backup_with_progress(
         let Some((category, filename)) = name.split_once('/') else {
             bail!("备份包含未知文件：{name}");
         };
-        if !matches!(category, "images" | "icons" | "staged" | "blobs")
+        if !matches!(
+            category,
+            "images" | "icons" | "staged" | "blobs" | todo_assets::DIRECTORY
+        ) || (category == todo_assets::DIRECTORY && manifest.version < 3)
             || (manifest.version == 1 && category != "images")
         {
             bail!("备份包含未知文件：{name}");
@@ -110,6 +139,10 @@ pub fn restore_backup_with_progress(
             continue;
         }
         if filename.is_empty()
+            || matches!(filename, "." | "..")
+            || (category == todo_assets::DIRECTORY
+                && (!todo_assets::valid_key(filename)
+                    || entry.size() > crate::MAX_IMAGE_BYTES as u64))
             || !filename
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
@@ -123,8 +156,10 @@ pub fn restore_backup_with_progress(
         }
         let media_path = stage.path().join(category).join(filename);
         fs::create_dir_all(media_path.parent().context("备份媒体路径无父目录")?)?;
-        let copied = io::copy(&mut entry, &mut File::create(media_path)?)?;
-        if copied != entry.size() {
+        let mut dest = File::create(media_path)?;
+        if category == todo_assets::DIRECTORY {
+            todo_assets::copy_verified(&mut entry, &mut dest, filename)?;
+        } else if io::copy(&mut entry, &mut dest)? != entry.size() {
             bail!("备份媒体条目长度不一致：{name}");
         }
         let extract_pct = ((index + 1) as f32 / entry_count as f32) * 100.0;
@@ -164,6 +199,18 @@ pub fn restore_backup_with_progress(
             crate::database::Database::new(staged_db.clone()).context("无法打开已恢复的数据库")?;
         // 备份未带 gpui_retention 时，禁止回落采集默认 10000 条上限。
         crate::History::new(&staged).preserve_imported_history_limits()?;
+        // v1 and v2 predate managed TODO images. Only v3 promises their objects.
+        if manifest.version >= 3 {
+            let expected = todo_assets::referenced_keys(&staged.read_connection().lock())?;
+            let actual = extracted.get(todo_assets::DIRECTORY);
+            if expected.len() != actual.map_or(0, HashSet::len)
+                || expected
+                    .iter()
+                    .any(|key| !actual.is_some_and(|set| set.contains(key)))
+            {
+                bail!("备份中的待办图片与数据库引用不一致");
+            }
+        }
         crate::import::checkpoint_staged_database(&staged.write_connection().lock())?;
     }
 
@@ -172,6 +219,7 @@ pub fn restore_backup_with_progress(
         stage.path(),
         &staged_db,
         data_dir,
+        replace_existing,
         "无法安装备份媒体文件",
         "无法安装备份数据库",
     )?;

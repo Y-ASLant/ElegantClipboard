@@ -17,7 +17,18 @@ pub(crate) const MAX_ASSET_BYTES: u64 = 1024 * 1024 * 1024;
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 50 * 1024 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 100_000;
 
-const MANAGED_ENTRY_NAMES: [&str; 4] = ["clipboard.db", "images", "icons", "staged"];
+/// Top-level entries owned by a profile. Clipboard-history clearing deliberately
+/// does not use this list: that operation preserves TODOs and their attachments.
+pub const PROFILE_ENTRIES: &[&str] = &[
+    "clipboard.db",
+    "clipboard.db-wal",
+    "clipboard.db-shm",
+    "images",
+    "icons",
+    "staged",
+    "blobs",
+    crate::todo_assets::DIRECTORY,
+];
 
 pub(crate) struct MediaRow {
     pub id: i64,
@@ -67,11 +78,12 @@ pub(crate) fn check_central_directory_names(
 /// Rejects data directories that already hold a database or managed media.
 /// `action` is the human-readable verb ("恢复" / "导入") used in the message.
 pub(crate) fn ensure_destination_unused(data_dir: &Path, action: &str) -> Result<()> {
-    if MANAGED_ENTRY_NAMES
-        .into_iter()
-        .any(|name| data_dir.join(name).exists())
-    {
-        bail!("目标数据目录已有数据库或媒体文件，{action}不会覆盖现有数据");
+    for name in PROFILE_ENTRIES {
+        match std::fs::symlink_metadata(data_dir.join(name)) {
+            Ok(_) => bail!("目标数据目录已有数据库或媒体文件，{action}不会覆盖现有数据"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(())
 }
@@ -146,11 +158,58 @@ pub(crate) fn install_staged_tree(
     stage_path: &Path,
     staged_db: &Path,
     data_dir: &Path,
+    replace_existing: bool,
+    media_context: &'static str,
+    db_context: &'static str,
+) -> Result<()> {
+    install(data_dir, replace_existing, || {
+        install_staged_files(stage_path, staged_db, data_dir, media_context, db_context)
+    })
+}
+
+fn install(
+    data_dir: &Path,
+    replace_existing: bool,
+    install_files: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !replace_existing {
+        return install_files();
+    }
+    let previous = tempfile::Builder::new()
+        .prefix(".pre-restore-")
+        .tempdir_in(data_dir)?;
+    let mut moved = Vec::new();
+    let result = (|| {
+        for &name in PROFILE_ENTRIES {
+            match std::fs::rename(data_dir.join(name), previous.path().join(name)) {
+                Ok(()) => moved.push(name),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).context("无法暂存原有数据"),
+            }
+        }
+        install_files()
+    })();
+    if result.is_err() {
+        for name in moved.into_iter().rev() {
+            if let Err(e) = std::fs::rename(previous.path().join(name), data_dir.join(name)) {
+                return Err(e).with_context(|| {
+                    format!("无法恢复原有数据，副本位于 {}", previous.keep().display())
+                });
+            }
+        }
+    }
+    result
+}
+
+fn install_staged_files(
+    stage_path: &Path,
+    staged_db: &Path,
+    data_dir: &Path,
     media_context: &'static str,
     db_context: &'static str,
 ) -> Result<()> {
     let mut installed = Vec::new();
-    for category in ["images", "icons", "blobs"] {
+    for category in ["images", "icons", "blobs", crate::todo_assets::DIRECTORY] {
         let source = stage_path.join(category);
         if source.exists() {
             let final_path = data_dir.join(category);

@@ -24,6 +24,7 @@ pub mod rich;
 pub(crate) mod same_text;
 pub mod search;
 pub mod text_transform;
+pub mod todo_assets;
 mod todos;
 pub use blob_store::sweep_pending_at;
 pub use files::{

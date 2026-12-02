@@ -1,7 +1,11 @@
+mod task_paste;
+
 use super::content_editor::ContentEditorWindow;
 use super::*;
 use gpui_kit::component::input::Editor;
-use markdown_editor::{BlockEditor, BlockEditorEvent, BlockEditorState, ImagePolicy, SubmitPolicy};
+use markdown_editor::{
+    BlockEditor, BlockEditorEvent, BlockEditorState, ClipboardPolicy, SubmitPolicy,
+};
 
 pub(super) enum EditorDocument {
     Plain {
@@ -10,6 +14,7 @@ pub(super) enum EditorDocument {
     },
     Markdown {
         input: Entity<BlockEditorState>,
+        importing: bool,
         // Markdown serialization can normalize whitespace and list markers. Opening a note,
         // undoing an edit or changing only its reminder must not rewrite its original bytes.
         original: SharedString,
@@ -26,18 +31,26 @@ impl EditorDocument {
         let (document, subscription) = if todo {
             let input = cx.new(|cx| {
                 BlockEditorState::new(window, cx)
-                    .with_image_policy(ImagePolicy::Placeholder)
+                    .with_clipboard_policy(ClipboardPolicy::Host)
                     .with_submit_policy(SubmitPolicy::ModifiedEnter)
             });
             let subscription =
-                cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
-                    BlockEditorEvent::Changed { .. } => cx.notify(),
-                    BlockEditorEvent::SubmitRequested => view.save(window, cx),
-                    _ => {}
-                });
+                cx.subscribe_in(
+                    &input,
+                    window,
+                    |view, input, event, window, cx| match event {
+                        BlockEditorEvent::Changed { .. } => cx.notify(),
+                        BlockEditorEvent::SubmitRequested => view.save(window, cx),
+                        BlockEditorEvent::PasteRequested { item, request } => {
+                            view.paste_into_todo(input, request, item, window, cx);
+                        }
+                        _ => {}
+                    },
+                );
             (
                 Self::Markdown {
                     input,
+                    importing: false,
                     original: SharedString::default(),
                     canonical: SharedString::default(),
                 },
@@ -71,8 +84,12 @@ impl EditorDocument {
                 input,
                 original,
                 canonical,
+                ..
             } => {
-                input.update(cx, |input, cx| input.set_source(&text, cx))?;
+                let prepared = todo_checklist::parser_source(&text);
+                input.update(cx, |input, cx| {
+                    input.set_source(prepared.as_deref().unwrap_or(&text), cx)
+                })?;
                 *original = text;
                 *canonical = input.read(cx).source_snapshot().text().clone();
             }
@@ -80,12 +97,31 @@ impl EditorDocument {
         Ok(())
     }
 
+    pub(super) fn importing(&self) -> bool {
+        matches!(
+            self,
+            Self::Markdown {
+                importing: true,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn set_importing(&mut self, pending: bool) {
+        if let Self::Markdown { importing, .. } = self {
+            *importing = pending;
+        }
+    }
+
     pub(super) fn is_dirty(&self, cx: &App) -> bool {
         match self {
             Self::Plain { input, original } => input.read(cx).text() != original,
             Self::Markdown {
-                input, canonical, ..
-            } => input.read(cx).source_snapshot().text() != canonical,
+                input,
+                canonical,
+                importing,
+                ..
+            } => *importing || input.read(cx).source_snapshot().text() != canonical,
         }
     }
 
@@ -96,6 +132,7 @@ impl EditorDocument {
                 input,
                 canonical,
                 original,
+                ..
             } => {
                 let current = input.read(cx).source_snapshot();
                 if current.text() == canonical {
@@ -113,6 +150,7 @@ impl EditorDocument {
             input,
             original,
             canonical,
+            ..
         } = self
         {
             let saved = input.read(cx).source_snapshot();
@@ -162,15 +200,21 @@ impl EditorDocument {
                     .read(cx)
                     .scroll_handle()
                     .expect("block editor owns its scroll handle");
+                let paste_input = input.clone();
                 div()
                     .id("todo-document")
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
+                    .capture_action(move |_: &gpui_kit::component::input::Paste, _, cx| {
+                        cx.stop_propagation();
+                        task_paste::paste(&paste_input, cx);
+                    })
                     .font_family(cx.theme().font_family.clone())
                     .text_size(cx.theme().font_size)
                     .child(
                         BlockEditor::new(input)
+                            .image_source(todo_asset_images::resolver(cx))
                             .min_h_full()
                             .px(px(visual::SPACE_4))
                             .py(px(visual::SPACE_3)),

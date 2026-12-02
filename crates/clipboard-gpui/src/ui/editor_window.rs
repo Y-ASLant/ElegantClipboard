@@ -10,6 +10,17 @@ const EDITOR_MIN_HEIGHT: f32 = 280.;
 actions!(content_editor, [SaveContentEditor, CancelContentEditor]);
 
 pub(super) fn bind_keys(cx: &mut App) {
+    // Route ordinary keyboard paste through the same action as the native paste menu.
+    // Keep BlockEditor's explicit paste-as-plain-text shortcut independent.
+    cx.bind_keys([KeyBinding::new(
+        if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        },
+        gpui_kit::component::input::Paste,
+        Some("BlockEditor"),
+    )]);
     cx.bind_keys([
         KeyBinding::new("escape", CancelContentEditor, Some(CONTEXT)),
         KeyBinding::new("ctrl-enter", SaveContentEditor, Some(CONTEXT)),

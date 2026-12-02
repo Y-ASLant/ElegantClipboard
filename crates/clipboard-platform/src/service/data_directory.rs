@@ -1,6 +1,7 @@
 use super::data::lock_instance;
 use crate::instance;
 use anyhow::{Context, Result, bail};
+use clipboard_core::backup::PROFILE_ENTRIES;
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -35,15 +36,9 @@ fn path_key(path: &Path) -> String {
 pub fn display_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let normalized = raw.replace('/', "\\");
-    if let Some(rest) = normalized
-        .strip_prefix(r"\\?\UNC\")
-        .or_else(|| normalized.strip_prefix(r"//?/UNC/"))
-    {
+    if let Some(rest) = normalized.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
-    } else if let Some(rest) = normalized
-        .strip_prefix(r"\\?\")
-        .or_else(|| normalized.strip_prefix(r"//?/"))
-    {
+    } else if let Some(rest) = normalized.strip_prefix(r"\\?\") {
         rest.to_string()
     } else {
         raw.into_owned()
@@ -144,6 +139,7 @@ pub fn queue_pending_relocate(to: &Path) -> Result<()> {
     if same_path(&from, &to) {
         bail!("目标与当前保存位置相同，请选择其他空目录");
     }
+    check_relocation_target(&fs::canonicalize(from)?, &to)?;
     directory_is_usable_target(&to)?;
     let job = PendingRelocate { to };
     fs::write(
@@ -154,59 +150,14 @@ pub fn queue_pending_relocate(to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn managed_names() -> &'static [&'static str] {
-    &[
-        "clipboard.db",
-        "clipboard.db-wal",
-        "clipboard.db-shm",
-        "images",
-        "icons",
-        "staged",
-        "blobs",
-    ]
-}
-
-fn remove_managed_with_retry(data_dir: &Path, progress: &mut dyn FnMut(f32, &str)) -> Result<()> {
-    use std::{thread, time::Duration};
-    for name in managed_names() {
-        let path = data_dir.join(name);
-        if !path.exists() {
-            continue;
-        }
-        let mut last_error = None::<std::io::Error>;
-        for attempt in 0..40 {
-            let result = if path.is_dir() {
-                fs::remove_dir_all(&path)
-            } else {
-                fs::remove_file(&path)
-            };
-            match result {
-                Ok(()) => {
-                    last_error = None;
-                    break;
-                }
-                Err(_) if !path.exists() => {
-                    // 竞态下目标已消失
-                    last_error = None;
-                    break;
-                }
-                Err(error) => {
-                    last_error = Some(error);
-                    if attempt % 5 == 0 {
-                        progress(3.0, "数据文件仍被占用，正在重试");
-                    }
-                    thread::sleep(Duration::from_millis(150));
-                }
-            }
-        }
-        if let Some(error) = last_error {
-            return Err(error).with_context(|| {
-                format!(
-                    "无法删除旧数据：{}（请先完全退出 ElegantClipboard 及其他打开该库的程序）",
-                    path.display()
-                )
-            });
-        }
+fn check_relocation_target(from: &Path, to: &Path) -> Result<()> {
+    if PROFILE_ENTRIES
+        .iter()
+        .copied()
+        .chain(["logs"])
+        .any(|name| to.starts_with(from.join(name)))
+    {
+        bail!("不能迁移到剪贴板自身的媒体或日志目录内");
     }
     Ok(())
 }
@@ -237,7 +188,7 @@ fn directory_is_usable_target(path: &Path) -> Result<()> {
         if is_ignorable_target_entry(name.as_ref()) {
             continue;
         }
-        if managed_names().iter().any(|managed| *managed == name) {
+        if PROFILE_ENTRIES.iter().any(|managed| *managed == name) {
             bail!("目标目录已有剪贴板数据，请选择空目录或先清空");
         }
         bail!("目标目录非空，请选择空目录");
@@ -246,22 +197,21 @@ fn directory_is_usable_target(path: &Path) -> Result<()> {
 }
 
 /// 等旧实例释放 instance.lock（进程退出后 SQLite 句柄也会关掉，才能搬库）。
-fn wait_until_instance_released(data_dir: &Path) -> Result<()> {
+fn wait_for_instance_lock(data_dir: &Path) -> Result<File> {
     use std::{fs::OpenOptions, thread, time::Duration};
     fs::create_dir_all(data_dir).context("无法创建数据目录")?;
     let lock_path = data_dir.join("instance.lock");
     for attempt in 0..100 {
-        let released = OpenOptions::new()
+        let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(&lock_path)
             .ok()
-            .and_then(|file| file.try_lock().ok().map(|_| file))
-            .is_some();
-        if released {
-            return Ok(());
+            .and_then(|file| file.try_lock().ok().map(|_| file));
+        if let Some(lock) = lock {
+            return Ok(lock);
         }
         if attempt + 1 == 100 {
             break;
@@ -271,39 +221,62 @@ fn wait_until_instance_released(data_dir: &Path) -> Result<()> {
     bail!("等待旧进程退出超时，请关闭已运行的实例后重试")
 }
 
-fn move_entry(source: &Path, destination: &Path) -> Result<()> {
+fn regular_metadata(path: &Path) -> Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    #[cfg(windows)]
+    let link = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let link = meta.is_symlink();
+    if link || !(meta.is_file() || meta.is_dir()) {
+        bail!("不能迁移链接或特殊文件：{}", path.display());
+    }
+    Ok(meta)
+}
+
+/// On the same volume move atomically. Across volumes leave the source intact
+/// until *every* profile entry has arrived and the location pointer is saved.
+fn transfer_entry(source: &Path, destination: &Path) -> Result<bool> {
+    let meta = regular_metadata(source)?;
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("无法创建目标父目录：{}", parent.display()))?;
     }
     match fs::rename(source, destination) {
-        Ok(()) => Ok(()),
-        Err(rename_error) => {
-            // 跨盘符时 rename 会失败：退化为复制再删。
-            if source.is_dir() {
-                copy_dir_recursive(source, destination).with_context(|| {
-                    format!(
-                        "无法复制目录 {} → {}（rename: {rename_error})",
-                        source.display(),
-                        destination.display()
-                    )
-                })?;
-                fs::remove_dir_all(source)
-                    .with_context(|| format!("已复制但无法删除源目录：{}", source.display()))?;
+        Ok(()) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            let stage = tempfile::Builder::new()
+                .prefix(".relocate-")
+                .tempdir_in(destination.parent().context("迁移目标缺少父目录")?)?;
+            let path = stage.path().join("entry");
+            if meta.is_dir() {
+                copy_dir_recursive(source, &path)?;
             } else {
-                fs::copy(source, destination).with_context(|| {
-                    format!(
-                        "无法复制文件 {} → {}（rename: {rename_error})",
-                        source.display(),
-                        destination.display()
-                    )
-                })?;
-                fs::remove_file(source)
-                    .with_context(|| format!("已复制但无法删除源文件：{}", source.display()))?;
+                fs::copy(source, &path)?;
             }
-            Ok(())
+            fs::rename(path, destination)?;
+            Ok(true)
         }
+        Err(error) => Err(error.into()),
     }
+}
+
+fn remove_entry(path: &Path) -> Result<()> {
+    if regular_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)?;
+    } else {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn move_entry(source: &Path, destination: &Path) -> Result<()> {
+    if transfer_entry(source, destination)? {
+        remove_entry(source)?;
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<()> {
@@ -312,23 +285,20 @@ fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<()> {
         let entry = entry?;
         let from = entry.path();
         let to = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if regular_metadata(&from)?.is_dir() {
             copy_dir_recursive(&from, &to)?;
         } else {
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent)?;
-            }
             fs::copy(&from, &to)?;
         }
     }
     Ok(())
 }
 
-fn apply_pending_relocate() -> Result<Option<PathBuf>> {
+fn apply_pending_relocate() -> Result<()> {
     let root = control_root()?;
     let job_path = root.join(PENDING_RELOCATE_FILE);
     if !job_path.is_file() {
-        return Ok(None);
+        return Ok(());
     }
     let job: PendingRelocate =
         serde_json::from_slice(&fs::read(&job_path).context("无法读取迁移任务")?)
@@ -337,31 +307,71 @@ fn apply_pending_relocate() -> Result<Option<PathBuf>> {
     let to = job.to;
     if same_path(&from, &to) {
         let _ = fs::remove_file(&job_path);
-        set_data_location(&to)?;
-        return Ok(Some(to));
+        return set_data_location(&to);
     }
-    // 永久错误（非空等）：清任务，避免每次启动都失败。
-    if let Err(error) = directory_is_usable_target(&to) {
+    // The target must still be unused after the previous instance releases its lock.
+    let _from_lock = wait_for_instance_lock(&from)?;
+    let _to_lock = lock_instance(&to)?;
+    let from = fs::canonicalize(&from)?;
+    let to = fs::canonicalize(&to)?;
+    if let Err(error) =
+        check_relocation_target(&from, &to).and_then(|_| directory_is_usable_target(&to))
+    {
         let _ = fs::remove_file(&job_path);
         return Err(error);
     }
-    wait_until_instance_released(&from)?;
-    for name in managed_names() {
-        let source = from.join(name);
-        if !source.exists() {
-            continue;
+    let assets = from.join(clipboard_core::todo_assets::DIRECTORY);
+    match fs::symlink_metadata(&assets) {
+        Ok(_) => {
+            regular_metadata(&assets)?;
+            for entry in fs::read_dir(&assets)? {
+                let entry = entry?;
+                if !regular_metadata(&entry.path())?.is_file() {
+                    bail!("待办附件目录包含非普通文件");
+                }
+            }
         }
-        let destination = to.join(name);
-        move_entry(&source, &destination)
-            .with_context(|| format!("无法移动 {name} 到新数据目录"))?;
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let mut transfers = Vec::new();
+    let result = (|| -> Result<()> {
+        for name in PROFILE_ENTRIES {
+            let source = from.join(name);
+            if fs::symlink_metadata(&source)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                continue;
+            }
+            let destination = to.join(name);
+            let copied = transfer_entry(&source, &destination)
+                .with_context(|| format!("无法移动 {name} 到新数据目录"))?;
+            transfers.push((source, destination, copied));
+        }
+        set_data_location(&to)
+    })();
+    if let Err(error) = result {
+        for (source, destination, copied) in transfers.into_iter().rev() {
+            if copied {
+                remove_entry(&destination)?;
+            } else {
+                fs::rename(&destination, &source).context("迁移失败，无法还原原数据目录")?;
+            }
+        }
+        let _ = fs::remove_file(job_path);
+        return Err(error);
+    }
+    let _ = fs::remove_file(&job_path);
+    for (source, _, copied) in transfers {
+        if copied {
+            remove_entry(&source).context("已迁移到新目录，但无法清理源副本")?;
+        }
     }
     let logs = from.join("logs");
     if logs.is_dir() && !to.join("logs").exists() {
         let _ = move_entry(&logs, &to.join("logs"));
     }
-    set_data_location(&to)?;
-    let _ = fs::remove_file(&job_path);
-    Ok(Some(to))
+    Ok(())
 }
 
 pub fn has_pending_import(data_dir: &Path) -> bool {
@@ -391,19 +401,17 @@ pub fn apply_pending_import_with_progress(
 
     progress(1.0, "等待其他实例释放数据目录");
     // 旧进程占着 clipboard.db 时删除会 os error 32。
-    if let Err(error) = wait_until_instance_released(data_dir) {
-        clear_job();
-        return Err(error);
-    }
-    progress(3.0, "清理当前数据");
-    if let Err(error) = remove_managed_with_retry(data_dir, progress) {
-        clear_job();
-        return Err(error);
-    }
+    let _lock = match wait_for_instance_lock(data_dir) {
+        Ok(lock) => lock,
+        Err(error) => {
+            clear_job();
+            return Err(error);
+        }
+    };
 
     let result = match job.kind.as_str() {
         "legacy" => {
-            let report = clipboard_core::legacy_backup::import_legacy_backup_with_progress(
+            let report = clipboard_core::legacy_backup::replace_with_legacy_backup(
                 &job.source,
                 data_dir,
                 progress,
@@ -411,7 +419,7 @@ pub fn apply_pending_import_with_progress(
             report.map(|report| Some(format!("已导入旧版数据 {} 条", report.items.total_items)))
         }
         "gpui" => {
-            let report = clipboard_core::backup::restore_backup_with_progress(
+            let report = clipboard_core::backup::replace_backup_with_progress(
                 &job.source,
                 data_dir,
                 progress,
@@ -426,7 +434,7 @@ pub fn apply_pending_import_with_progress(
 
 /// 启动前只处理目录迁移；导入改在可见进度窗执行。
 pub fn apply_startup_jobs(explicit: Option<&Path>) -> Result<PathBuf> {
-    let _ = apply_pending_relocate()?;
+    apply_pending_relocate()?;
     resolve(explicit)
 }
 
@@ -444,22 +452,6 @@ pub(super) fn show_existing(data_dir: Option<PathBuf>) -> Result<bool> {
 mod tests {
     use super::*;
     use std::fs;
-
-    #[test]
-    fn custom_location_round_trip() -> Result<()> {
-        let temporary = tempfile::tempdir()?;
-        let root = temporary.path().join("ElegantClipboard");
-        fs::create_dir_all(&root)?;
-        let custom = temporary.path().join("custom-data");
-        fs::create_dir_all(&custom)?;
-        fs::write(
-            root.join(LOCATION_FILE),
-            custom.to_string_lossy().as_bytes(),
-        )?;
-        let raw = fs::read_to_string(root.join(LOCATION_FILE))?;
-        assert_eq!(PathBuf::from(raw.trim()), custom);
-        Ok(())
-    }
 
     #[test]
     fn empty_target_allows_desktop_ini() -> Result<()> {

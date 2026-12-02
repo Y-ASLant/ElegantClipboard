@@ -340,10 +340,14 @@ impl Render for HistoryMenuWindow {
         {
             let rows = self.rows.clone();
             MENU_ROWS.with(|current| current.set(Some(rows)));
-            self.menu = Some(PopupMenu::build(window, cx, move |menu, window, cx| {
-                build(menu, window, cx)
-            }));
+            let menu = PopupMenu::build(window, cx, build);
             MENU_ROWS.with(|current| current.set(None));
+            window
+                .subscribe(&menu, cx, |_, _: &DismissEvent, window, _| {
+                    window.remove_window()
+                })
+                .detach();
+            self.menu = Some(menu);
         }
         self.sync_flyout(window, cx);
         let menu = self.menu.clone();

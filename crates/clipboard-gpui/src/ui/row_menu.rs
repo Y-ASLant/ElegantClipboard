@@ -31,8 +31,8 @@ pub(super) fn history_menu_item(
     PopupMenuItem::new(label)
         .icon(Icon::new(icon).size(px(visual::ICON_SIZE)))
         .disabled(disabled)
-        .on_click(move |_, window, cx| {
-            run_history_menu_action(&view, id, &action, window, cx);
+        .on_click(move |_, _, cx| {
+            run_history_menu_action(&view, id, &action, cx);
         })
 }
 
@@ -45,7 +45,6 @@ fn run_history_menu_action(
     view: &Entity<ClipboardView>,
     id: i64,
     action: &HistoryMenuAction,
-    menu_window: &mut Window,
     cx: &mut App,
 ) {
     let main = view.read(cx).main_window;
@@ -54,7 +53,6 @@ fn run_history_menu_action(
             this.perform_history_menu_action(id, action, main_window, cx);
         });
     });
-    menu_window.remove_window();
 }
 
 /// 「粘贴为/复制为」子菜单的公共构造：逐项列出 (标签, 动作)，
@@ -84,8 +82,8 @@ fn transform_submenu(
             .disabled(paste_pending)
             .on_click({
                 let entity = entity.clone();
-                move |_, window, cx| {
-                    run_history_menu_action(&entity, id, &action, window, cx);
+                move |_, _, cx| {
+                    run_history_menu_action(&entity, id, &action, cx);
                 }
             }),
         );

@@ -180,7 +180,6 @@ impl ClipboardView {
                                 let entity = entity.clone();
                                 move |_, _, cx| {
                                     entity.update(cx, |view, cx| {
-                                        view.close_history_menu(cx);
                                         view.set_todo_pinned(id, !pinned, cx);
                                     });
                                 }

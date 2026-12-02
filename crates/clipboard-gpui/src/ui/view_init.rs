@@ -13,6 +13,9 @@ impl ClipboardView {
     ) -> Self {
         #[cfg(target_os = "linux")]
         Self::watch_native_listeners(cx);
+        cx.set_global(todo_asset_images::TodoAssetRoot(
+            service.data_dir.as_path().into(),
+        ));
         let language = service.initial_preferences.language;
         let window_position = service.initial_preferences.window_position;
         let hover_preference = service.initial_preferences.hover_preview;
