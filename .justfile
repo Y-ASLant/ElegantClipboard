@@ -29,12 +29,13 @@ run:
     cargo run -p ElegantClipboard --locked
 
 # 检查模块行数、rustfmt、cargo check 与 Clippy
+# Windows 的 rust-analyzer 会占用默认 target 中的过程宏 DLL；检查使用独立缓存。
 [windows]
 check:
     powershell.exe -NoProfile -File scripts/check-source-size.ps1
     cargo fmt --all -- --check
-    cargo check --workspace --all-targets --locked
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo check --workspace --all-targets --locked --target-dir "{{env('CARGO_TARGET_DIR', 'target') / 'check'}}"
+    cargo clippy --workspace --all-targets --locked --target-dir "{{env('CARGO_TARGET_DIR', 'target') / 'check'}}" -- -D warnings
 
 [unix]
 check:
