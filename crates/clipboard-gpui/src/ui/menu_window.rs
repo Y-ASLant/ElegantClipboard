@@ -28,6 +28,7 @@ pub(super) struct HistoryMenuWindow {
     dismiss_bound: bool,
     submenu_dismiss_bound: bool,
     anchor: Point<Pixels>,
+    flip_x: Option<Pixels>,
     screen: Bounds<Pixels>,
     fitted: Rc<Cell<Option<PlacedKey>>>,
     _activation: Subscription,
@@ -66,6 +67,7 @@ impl HistoryMenuWindow {
                             cursor,
                             screen,
                             false,
+                            None,
                             Some(release_owner),
                             window,
                             cx,
@@ -93,6 +95,7 @@ impl HistoryMenuWindow {
 
     fn open_submenu(
         anchor: Point<Pixels>,
+        flip_x: Pixels,
         screen: Bounds<Pixels>,
         display_id: Option<DisplayId>,
         scale: f32,
@@ -103,7 +106,19 @@ impl HistoryMenuWindow {
         let opened = cx.open_window(
             menu_window_options(initial, display_id, "com.aslant.ElegantClipboard.submenu"),
             move |window, cx| {
-                cx.new(|cx| Self::new(Some(menu), None, anchor, screen, true, None, window, cx))
+                cx.new(|cx| {
+                    Self::new(
+                        Some(menu),
+                        None,
+                        anchor,
+                        screen,
+                        true,
+                        Some(flip_x),
+                        None,
+                        window,
+                        cx,
+                    )
+                })
             },
         )?;
         let native = opened
@@ -125,6 +140,7 @@ impl HistoryMenuWindow {
         anchor: Point<Pixels>,
         screen: Bounds<Pixels>,
         is_submenu: bool,
+        flip_x: Option<Pixels>,
         release_owner: Option<WeakEntity<ClipboardView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -161,6 +177,7 @@ impl HistoryMenuWindow {
             dismiss_bound: false,
             submenu_dismiss_bound: false,
             anchor,
+            flip_x,
             screen,
             fitted: Rc::new(Cell::new(None)),
             _activation,
@@ -243,11 +260,6 @@ fn place_menu_window(native: isize, bounds: Bounds<Pixels>, scale: f32, _submenu
     }
 }
 
-fn close_menu_window(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    cx.stop_propagation();
-    window.remove_window();
-}
-
 // global_mut avoids Theme::update redrawing every window; restore after this update.
 fn use_card_radius(cx: &mut Context<HistoryMenuWindow>) {
     let radius = crate::card_radius::card_radius(cx);
@@ -262,6 +274,7 @@ fn use_card_radius(cx: &mut Context<HistoryMenuWindow>) {
 }
 fn fitted_menu_bounds(
     anchor: Point<Pixels>,
+    flip_x: Option<Pixels>,
     screen: Bounds<Pixels>,
     menu: Extent<Pixels>,
 ) -> Bounds<Pixels> {
@@ -274,7 +287,7 @@ fn fitted_menu_bounds(
         origin_y = anchor.y - height + pad;
     }
     if origin_x + width > screen.right() {
-        origin_x = screen.right() - width;
+        origin_x = flip_x.map_or(screen.right() - width, |flip_x| flip_x - width);
     }
     origin_x = origin_x.max(screen.left());
     origin_y = origin_y.max(screen.top());
@@ -291,6 +304,16 @@ fn placed_key(bounds: Bounds<Pixels>) -> PlacedKey {
 }
 
 impl HistoryMenuWindow {
+    fn close_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.is_submenu
+            && let Some(menu) = &self.menu
+        {
+            menu.update(cx, |_, cx| cx.emit(DismissEvent));
+        }
+        window.remove_window();
+    }
+
     fn close_submenu_window(&mut self, cx: &mut Context<Self>) {
         if let Some(submenu) = self.submenu_window.take() {
             cx.defer(move |cx| {
@@ -365,6 +388,8 @@ impl HistoryMenuWindow {
                 )
             };
         let _ = submenu_row;
+        let pad = rems(MENU_PAD_REM).to_pixels(rem);
+        let flip_x = window.bounds().origin.x + menu_bounds.left() + pad + rems(0.5).to_pixels(rem);
         let screen = self.screen;
         cx.spawn(async move |parent, cx| {
             let Some(parent) = parent.upgrade() else {
@@ -377,7 +402,9 @@ impl HistoryMenuWindow {
                 return;
             }
             let opened = cx.update(|cx| {
-                HistoryMenuWindow::open_submenu(anchor, screen, display_id, scale, submenu, cx)
+                HistoryMenuWindow::open_submenu(
+                    anchor, flip_x, screen, display_id, scale, submenu, cx,
+                )
             });
             let Ok(opened) = opened else {
                 return;
@@ -465,6 +492,7 @@ impl Render for HistoryMenuWindow {
         let menu_bounds = self.menu_bounds.clone();
         let shown = self.shown.clone();
         let submenu = self.is_submenu;
+        let flip_x = self.flip_x;
         div()
             .size_full()
             .occlude()
@@ -472,8 +500,14 @@ impl Render for HistoryMenuWindow {
             .flex_col()
             .items_start()
             .font_family(cx.theme().font_family.clone())
-            .on_mouse_down(MouseButton::Left, close_menu_window)
-            .on_mouse_down(MouseButton::Right, close_menu_window)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_from_input(window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.close_from_input(window, cx)),
+            )
             .when_some(menu, |layer, menu| {
                 layer.child(
                     div().m(px(MENU_SHADOW)).max_w(px(320.)).child(menu).child(
@@ -483,7 +517,8 @@ impl Render for HistoryMenuWindow {
                                     return;
                                 }
                                 menu_bounds.set(Some(bounds));
-                                let placed = fitted_menu_bounds(anchor, screen, bounds.size);
+                                let placed =
+                                    fitted_menu_bounds(anchor, flip_x, screen, bounds.size);
                                 let Some(native) = native_window::window_id(window) else {
                                     return;
                                 };
@@ -530,16 +565,24 @@ mod tests {
     fn closed_menu_window_matches_the_menu_not_a_fixed_slot() {
         let menu = size(px(240.), px(300.));
         let anchor = point(px(400.), px(200.));
-        let bounds = fitted_menu_bounds(anchor, screen(), menu);
+        let bounds = fitted_menu_bounds(anchor, None, screen(), menu);
         assert_eq!(bounds.size, size(px(240.), px(300.)));
         assert_eq!(bounds.origin, point(px(400.), px(200.)));
+    }
+
+    #[test]
+    fn submenu_near_the_right_edge_flips_left_of_the_parent() {
+        let menu = size(px(240.), px(120.));
+        let anchor = point(px(1120.), px(200.));
+        let bounds = fitted_menu_bounds(anchor, Some(px(500.)), screen(), menu);
+        assert_eq!(bounds.right(), px(500.));
     }
 
     #[test]
     fn menu_near_the_bottom_flips_above_the_cursor() {
         let menu = size(px(240.), px(120.));
         let anchor = point(px(100.), px(760.));
-        let bounds = fitted_menu_bounds(anchor, screen(), menu);
+        let bounds = fitted_menu_bounds(anchor, None, screen(), menu);
         assert_eq!(bounds.bottom(), anchor.y + px(MENU_SHADOW));
     }
 }
