@@ -13,8 +13,10 @@ use windows::Win32::{
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F, VK_LEFT, VK_LWIN,
-            VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_UP,
+            GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_A,
+            VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F, VK_HOME,
+            VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+            VK_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow,
@@ -27,16 +29,21 @@ use windows::Win32::{
 };
 
 type Target = (isize, u32);
-const MAX_QUEUED_SHORTCUTS: usize = 32;
+const MAX_QUEUED_INPUTS: usize = 32;
 
 pub enum PanelInputEvent {
+    Input { session: u64, input: PanelInput },
+    Dismiss(u64),
+}
+
+pub enum PanelInput {
     Shortcut {
-        session: u64,
         key: &'static str,
         control: bool,
         shift: bool,
+        search_only: bool,
     },
-    Dismiss(u64),
+    SearchText(String),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -54,6 +61,7 @@ struct Session {
     id: u64,
     started: u32,
     focus: Focus,
+    search_selected: bool,
 }
 
 impl Session {
@@ -72,17 +80,21 @@ impl Session {
         matches!(self.focus, Focus::Left)
     }
 
-    fn can_forward(&self, panel: isize) -> bool {
+    fn forwarding_thread(&self, panel: isize) -> Option<u32> {
         let Focus::Passive((origin, pid)) = self.focus else {
-            return false;
+            return None;
         };
         let foreground = unsafe { GetForegroundWindow() };
         let panel = HWND(panel as *mut _);
-        // WinEvents are queued; don't swallow a key for the next foreground
-        // window while its dismissal event is still in flight.
-        foreground.0 as isize == origin
-            && window_target(foreground) == Some((origin, pid))
-            && unsafe { IsWindowVisible(panel).as_bool() && !IsIconic(panel).as_bool() }
+        // WinEvents can lag. Check the live foreground before routing each key.
+        if foreground.0 as isize != origin
+            || !unsafe { IsWindowVisible(panel).as_bool() && !IsIconic(panel).as_bool() }
+        {
+            return None;
+        }
+        let mut current_pid = 0;
+        let thread = unsafe { GetWindowThreadProcessId(foreground, Some(&mut current_pid)) };
+        (thread != 0 && current_pid == pid).then_some(thread)
     }
 }
 
@@ -111,29 +123,80 @@ fn window_target(hwnd: HWND) -> Option<Target> {
     (pid != 0).then_some((hwnd.0 as isize, pid))
 }
 
-fn classify(vk: u32) -> Option<(&'static str, bool, bool)> {
-    let key = match VIRTUAL_KEY(u16::try_from(vk).ok()?) {
-        VK_UP => "up",
-        VK_DOWN => "down",
-        VK_LEFT => "left",
-        VK_RIGHT => "right",
-        VK_RETURN => "enter",
-        VK_ESCAPE => "escape",
-        VK_F => "f",
+fn classify_shortcut(
+    vk: VIRTUAL_KEY,
+    control: bool,
+    shift: bool,
+    search_selected: bool,
+) -> Option<PanelInput> {
+    let (key, search_only) = match vk {
+        VK_UP if !control && !shift => ("up", false),
+        VK_DOWN if !control && !shift => ("down", false),
+        VK_LEFT if !shift => ("left", false),
+        VK_RIGHT if !shift => ("right", false),
+        VK_HOME if !control && !shift => ("home", false),
+        VK_END if !control && !shift => ("end", false),
+        VK_PRIOR if !search_selected && !control && !shift => ("pageup", false),
+        VK_NEXT if !search_selected && !control && !shift => ("pagedown", false),
+        VK_RETURN if !(control && shift) => ("enter", false),
+        VK_ESCAPE if !control && !shift => ("escape", false),
+        VK_F if control => ("f", false),
+        VK_BACK if search_selected && !shift => ("backspace", true),
+        VK_DELETE if search_selected && !control && !shift => ("delete", true),
+        VK_A if search_selected && control && !shift => ("a", true),
         _ => return None,
     };
+    Some(PanelInput::Shortcut {
+        key,
+        control,
+        shift,
+        search_only,
+    })
+}
+
+fn search_text(key: &KBDLLHOOKSTRUCT, thread: u32, shift: bool) -> Option<PanelInput> {
+    let mut state = [0; 256];
+    state[usize::from(VK_SHIFT.0)] = if shift { 0x80 } else { 0 };
+    state[usize::from(VK_CAPITAL.0)] = (unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) } & 1) as u8;
+    let layout = unsafe { GetKeyboardLayout(thread) };
+    let mut units = [0; 8];
+    // Bit 2 prevents ToUnicodeEx from changing the OS dead-key state.
+    let count = unsafe {
+        ToUnicodeEx(
+            key.vkCode,
+            key.scanCode,
+            &state,
+            &mut units,
+            4,
+            Some(layout),
+        )
+    };
+    if count <= 0 {
+        return None;
+    }
+    let text = String::from_utf16(units.get(..count as usize)?).ok()?;
+    (!text.chars().any(char::is_control)).then_some(PanelInput::SearchText(text))
+}
+
+fn classify_input(
+    info: &KBDLLHOOKSTRUCT,
+    thread: u32,
+    search_selected: bool,
+) -> Option<PanelInput> {
     if key_down(VK_MENU) || key_down(VK_LWIN) || key_down(VK_RWIN) {
         return None;
     }
+    let vk = VIRTUAL_KEY(u16::try_from(info.vkCode).ok()?);
     let control = key_down(VK_CONTROL);
     let shift = key_down(VK_SHIFT);
-    let supported = match key {
-        "left" | "right" => !shift,
-        "enter" => !(control && shift),
-        "f" => control && !shift,
-        _ => !control && !shift,
-    };
-    supported.then_some((key, control, shift))
+    if let Some(shortcut) = classify_shortcut(vk, control, shift, search_selected) {
+        return Some(shortcut);
+    }
+    if search_selected && !control {
+        search_text(info, thread, shift)
+    } else {
+        None
+    }
 }
 
 unsafe extern "system" fn foreground_changed(
@@ -183,23 +246,21 @@ unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM
                     swallow = std::mem::take(previous);
                     return;
                 }
-                let Some((key, control, shift)) = classify(info.vkCode) else {
-                    *previous = false;
-                    return;
-                };
                 let session = target.session.lock().unwrap_or_else(|e| e.into_inner());
-                swallow = session.can_forward(target.hwnd)
-                    && target.sender.len() < MAX_QUEUED_SHORTCUTS
-                    && target
-                        .sender
-                        .try_send(PanelInputEvent::Shortcut {
-                            session: session.id,
-                            key,
-                            control,
-                            shift,
-                        })
-                        .is_ok();
-                *previous = swallow;
+                *previous = target.sender.len() < MAX_QUEUED_INPUTS
+                    && session
+                        .forwarding_thread(target.hwnd)
+                        .and_then(|thread| classify_input(&info, thread, session.search_selected))
+                        .is_some_and(|input| {
+                            target
+                                .sender
+                                .try_send(PanelInputEvent::Input {
+                                    session: session.id,
+                                    input,
+                                })
+                                .is_ok()
+                        });
+                swallow = *previous;
             });
         }
     }
@@ -297,6 +358,7 @@ impl KeyInterceptor {
         let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         session.id = session.id.wrapping_add(1);
         session.started = unsafe { GetTickCount() };
+        session.search_selected = false;
         let own_pid = std::process::id();
         session.focus = match origin {
             Some((hwnd, _)) if hwnd == self.hwnd => Focus::Focused,
@@ -314,9 +376,16 @@ impl KeyInterceptor {
         self.session.lock().unwrap_or_else(|e| e.into_inner()).focus = Focus::Off;
     }
 
-    pub fn accepts_shortcut(&self, id: u64) -> bool {
+    pub fn set_search_selected(&self, selected: bool) {
+        self.session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .search_selected = selected;
+    }
+
+    pub fn accepts_input(&self, id: u64) -> bool {
         let session = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        session.id == id && session.can_forward(self.hwnd)
+        session.id == id && session.forwarding_thread(self.hwnd).is_some()
     }
 
     pub fn has_left(&self, id: u64) -> bool {
@@ -357,10 +426,57 @@ impl Drop for KeyInterceptor {
 
 #[cfg(test)]
 mod tests {
-    use super::{Focus, Session};
+    use super::{Focus, PanelInput, Session, classify_shortcut};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_A, VK_BACK, VK_DELETE, VK_END, VK_F, VK_HOME, VK_NEXT, VK_PRIOR, VK_V,
+    };
 
     const ORIGIN: (isize, u32) = (10, 2);
     const PANEL: (isize, u32) = (20, 3);
+
+    #[test]
+    fn search_editing_does_not_intercept_keys_from_the_list() {
+        for (vk, control) in [(VK_BACK, false), (VK_DELETE, false), (VK_A, true)] {
+            assert!(classify_shortcut(vk, control, false, false).is_none());
+            assert!(matches!(
+                classify_shortcut(vk, control, false, true),
+                Some(PanelInput::Shortcut {
+                    search_only: true,
+                    ..
+                })
+            ));
+        }
+        assert!(classify_shortcut(VK_V, true, false, true).is_none());
+        assert!(classify_shortcut(VK_F, false, false, true).is_none());
+        assert!(matches!(
+            classify_shortcut(VK_F, true, true, false),
+            Some(PanelInput::Shortcut {
+                key: "f",
+                control: true,
+                shift: true,
+                search_only: false
+            })
+        ));
+    }
+
+    #[test]
+    fn passive_list_forwards_paging_and_endpoints_without_modifiers() {
+        for (vk, expected) in [
+            (VK_PRIOR, "pageup"),
+            (VK_NEXT, "pagedown"),
+            (VK_HOME, "home"),
+            (VK_END, "end"),
+        ] {
+            assert!(matches!(
+                classify_shortcut(vk, false, false, false),
+                Some(PanelInput::Shortcut { key, search_only: false, .. }) if key == expected
+            ));
+            assert!(classify_shortcut(vk, true, false, false).is_none());
+            assert!(classify_shortcut(vk, false, true, false).is_none());
+        }
+        assert!(classify_shortcut(VK_PRIOR, false, false, true).is_none());
+        assert!(classify_shortcut(VK_NEXT, false, false, true).is_none());
+    }
 
     #[test]
     fn switching_to_another_window_of_the_same_app_ends_the_session() {

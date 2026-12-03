@@ -1,6 +1,10 @@
 use super::*;
 
 impl ClipboardView {
+    pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     pub(super) fn handle_search_input(
         &mut self,
         event: &InputEvent,

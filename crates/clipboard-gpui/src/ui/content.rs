@@ -6,6 +6,8 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(windows)]
+        self.sync_passive_search(window, cx);
         if self.legacy_migration_visible() {
             self.favorite_drop.bounds.set(None);
             native_window::set_click_activate_bounds(window, None);
@@ -35,8 +37,20 @@ impl ClipboardView {
                 this.dismiss_or_hide(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                // Keyboard navigation must not move the Windows foreground away from the paste target.
+                #[cfg(windows)]
+                this.focus_search(window, cx);
+                #[cfg(not(windows))]
                 this.focus_search_for_input(window, cx);
             }))
+            .map(|root| {
+                #[cfg(windows)]
+                let root =
+                    root.on_action(cx.listener(|this, _: &ActivateSearchInput, window, cx| {
+                        this.focus_search_for_input(window, cx);
+                    }));
+                root
+            })
             .child(if let Some(height) = height {
                 chrome
                     .cached(StyleRefinement::default().w_full().h(height))

@@ -1,8 +1,8 @@
 use super::*;
-#[cfg(windows)]
-use clipboard_platform::key_intercept::PanelInputEvent;
 #[cfg(target_os = "linux")]
 use clipboard_platform::key_intercept::{self, InterceptedKey, InterceptedText};
+#[cfg(windows)]
+use clipboard_platform::key_intercept::{PanelInput, PanelInputEvent};
 
 #[cfg(target_os = "linux")]
 const ACTIVATION_POLL: Duration = Duration::from_millis(20);
@@ -20,20 +20,38 @@ impl ClipboardView {
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
                 let delivered = match event {
-                    PanelInputEvent::Shortcut {
-                        session,
-                        key,
-                        control,
-                        shift,
-                    } => cx.update(|window, cx| {
-                        let allowed = view.upgrade().is_some_and(|view| {
-                            view.read(cx)
-                                .key_interceptor
-                                .as_ref()
-                                .is_some_and(|hook| hook.accepts_shortcut(session))
-                        });
-                        if allowed {
-                            window.dispatch_keystroke(shortcut_keystroke(key, control, shift), cx);
+                    PanelInputEvent::Input { session, input } => cx.update(|window, cx| {
+                        let Some(view) = view.upgrade() else { return };
+                        let panel = view.read(cx);
+                        if !panel
+                            .key_interceptor
+                            .as_ref()
+                            .is_some_and(|hook| hook.accepts_input(session))
+                        {
+                            return;
+                        }
+                        let search_focused = panel.passive_search_focused(window, cx);
+                        match input {
+                            PanelInput::Shortcut {
+                                key,
+                                control,
+                                shift,
+                                search_only,
+                            } => {
+                                if !search_only || search_focused {
+                                    window.dispatch_keystroke(
+                                        shortcut_keystroke(key, control, shift),
+                                        cx,
+                                    );
+                                    view.read(cx).sync_passive_search(window, cx);
+                                }
+                            }
+                            PanelInput::SearchText(text) if search_focused => {
+                                panel.search.clone().update(cx, |search, cx| {
+                                    search.replace(text, window, cx);
+                                });
+                            }
+                            PanelInput::SearchText(_) => {}
                         }
                     }),
                     PanelInputEvent::Dismiss(session) => {
@@ -55,6 +73,21 @@ impl ClipboardView {
                 }
             }
         })
+    }
+
+    #[cfg(windows)]
+    fn passive_search_focused(&self, window: &Window, cx: &App) -> bool {
+        !window.is_window_active()
+            && !self.onboarding_visible()
+            && !self.legacy_migration_visible()
+            && self.search.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn sync_passive_search(&self, window: &Window, cx: &App) {
+        if let Some(hook) = &self.key_interceptor {
+            hook.set_search_selected(self.passive_search_focused(window, cx));
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -123,7 +156,7 @@ impl ClipboardView {
     }
 
     pub(super) fn focus_search_for_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |input, cx| input.focus(window, cx));
+        self.focus_search(window, cx);
         #[cfg(target_os = "linux")]
         self.activate_for_input(window, cx);
         #[cfg(windows)]

@@ -212,6 +212,9 @@ gpui_kit::actions!(
     ]
 );
 
+#[cfg(windows)]
+gpui_kit::actions!(history, [ActivateSearchInput]);
+
 #[derive(Clone)]
 struct StartupMode {
     monitoring: bool,

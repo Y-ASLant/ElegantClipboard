@@ -464,12 +464,8 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if (!cfg!(windows) || window.is_window_active())
-            && self.history.items.id_at(0) == self.history.selected
-            && self.history.selected.is_some()
-        {
-            self.search
-                .update(cx, |search, cx| search.focus(window, cx));
+        if self.history.selected.is_some() && self.history.items.id_at(0) == self.history.selected {
+            self.focus_search(window, cx);
         } else {
             self.select(-1, ScrollStrategy::Nearest, cx);
         }

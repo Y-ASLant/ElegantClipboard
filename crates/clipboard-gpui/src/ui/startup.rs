@@ -182,6 +182,12 @@ pub fn run(
                 KeyBinding::new("delete", RemoveSelectedTodo, Some("TodoList")),
                 KeyBinding::new("backspace", RemoveSelectedTodo, Some("TodoList")),
             ]);
+            #[cfg(windows)]
+            cx.bind_keys([KeyBinding::new(
+                "ctrl-shift-f",
+                ActivateSearchInput,
+                Some("ClipboardApp"),
+            )]);
             #[cfg(target_os = "macos")]
             cx.bind_keys([
                 KeyBinding::new("cmd-left", PreviousGroup, Some("HistoryList")),
