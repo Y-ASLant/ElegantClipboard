@@ -8,10 +8,6 @@ const MENU_SLOT: f32 = 328.;
 const MENU_HEIGHT: f32 = 480.;
 const MENU_SHADOW: f32 = 8.;
 const SUBMENU_ROOM: f32 = 320.;
-// PopupMenu rows are rems(1.625), with p_1 padding and gap_y_0p5.
-const MENU_ITEM_REM: f32 = 1.625;
-const MENU_PAD_REM: f32 = 0.25;
-const MENU_GAP_REM: f32 = 0.125;
 
 type MenuBuild = Box<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 type PlacedKey = (i32, i32, i32, i32);
@@ -21,9 +17,8 @@ pub(super) struct HistoryMenuWindow {
     build: Option<MenuBuild>,
     armed: bool,
     shown: Rc<Cell<bool>>,
-    flyout: Rc<Cell<bool>>,
+    submenu_room: Rc<Cell<bool>>,
     rows: Rc<RefCell<Vec<RowKind>>>,
-    menu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     anchor: Point<Pixels>,
     screen: Bounds<Pixels>,
     fitted: Rc<Cell<Option<PlacedKey>>>,
@@ -102,9 +97,8 @@ impl HistoryMenuWindow {
                             build: Some(Box::new(build)),
                             armed,
                             shown: Rc::new(Cell::new(false)),
-                            flyout: Rc::new(Cell::new(false)),
+                            submenu_room: Rc::new(Cell::new(false)),
                             rows: Rc::new(RefCell::new(Vec::new())),
-                            menu_bounds: Rc::new(Cell::new(None)),
                             anchor: cursor,
                             screen,
                             fitted: Rc::new(Cell::new(None)),
@@ -245,47 +239,6 @@ pub(super) fn note_menu_row(kind: RowKind) {
     });
 }
 
-fn pointer_wants_flyout(
-    menu: Bounds<Pixels>,
-    pointer: Point<Pixels>,
-    rows: &[RowKind],
-    rem: Pixels,
-    open: bool,
-) -> bool {
-    let item = rem * MENU_ITEM_REM;
-    let gap = rem * MENU_GAP_REM;
-    let pad = rem * MENU_PAD_REM;
-    let mut y = menu.top() + pad;
-    let mut on_submenu = false;
-    let mut on_other = false;
-    for row in rows {
-        let advance = match row {
-            RowKind::Separator => rem * MENU_GAP_REM * 2. + px(2.) + gap,
-            RowKind::Item | RowKind::Submenu => {
-                if pointer.y >= y
-                    && pointer.y < y + item
-                    && pointer.x >= menu.left()
-                    && pointer.x <= menu.right()
-                {
-                    on_submenu |= matches!(row, RowKind::Submenu);
-                    on_other |= matches!(row, RowKind::Item);
-                }
-                item + gap
-            }
-        };
-        y += advance;
-    }
-    // The kit keeps a submenu open until another row is hovered. Shrinking
-    // before that paints the submenu back over the parent.
-    if on_submenu {
-        return true;
-    }
-    if on_other {
-        return false;
-    }
-    open
-}
-
 fn placed_key(bounds: Bounds<Pixels>) -> PlacedKey {
     (
         f32::from(bounds.origin.x).round() as i32,
@@ -293,37 +246,6 @@ fn placed_key(bounds: Bounds<Pixels>) -> PlacedKey {
         f32::from(bounds.size.width).round() as i32,
         f32::from(bounds.size.height).round() as i32,
     )
-}
-
-impl HistoryMenuWindow {
-    fn sync_flyout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.shown.get() {
-            return;
-        }
-        let Some(menu) = self.menu_bounds.get() else {
-            return;
-        };
-        let wants = pointer_wants_flyout(
-            menu,
-            window.mouse_position(),
-            &self.rows.borrow(),
-            window.rem_size(),
-            self.flyout.get(),
-        );
-        if wants == self.flyout.get() {
-            return;
-        }
-        let Some(native) = native_window::window_id(window) else {
-            return;
-        };
-        let placed = fitted_menu_bounds(self.anchor, self.screen, menu.size, wants);
-        place_menu_window(native, placed, window.scale_factor());
-        window.bounds_changed(cx);
-        // This layout needs the new viewport, but GPUI drops refreshes during a draw.
-        window.defer(cx, Window::bounds_changed);
-        self.fitted.set(Some(placed_key(placed)));
-        self.flyout.set(wants);
-    }
 }
 
 impl Render for HistoryMenuWindow {
@@ -349,13 +271,22 @@ impl Render for HistoryMenuWindow {
                 .detach();
             self.menu = Some(menu);
         }
-        self.sync_flyout(window, cx);
+        // Reserve submenu room from the first visible frame. Resizing the native
+        // window when a row is hovered makes AppKit scale the existing surface
+        // for a few frames, which is the visible menu flicker.
+        if self
+            .rows
+            .borrow()
+            .iter()
+            .any(|row| matches!(row, RowKind::Submenu))
+        {
+            self.submenu_room.set(true);
+        }
         let menu = self.menu.clone();
         let anchor = self.anchor;
         let screen = self.screen;
         let fitted = self.fitted.clone();
-        let flyout = self.flyout.clone();
-        let menu_bounds = self.menu_bounds.clone();
+        let submenu_room = self.submenu_room.clone();
         let shown = self.shown.clone();
         div()
             .size_full()
@@ -374,9 +305,12 @@ impl Render for HistoryMenuWindow {
                                 if bounds.size.width < px(1.) || bounds.size.height < px(1.) {
                                     return;
                                 }
-                                menu_bounds.set(Some(bounds));
-                                let placed =
-                                    fitted_menu_bounds(anchor, screen, bounds.size, flyout.get());
+                                let placed = fitted_menu_bounds(
+                                    anchor,
+                                    screen,
+                                    bounds.size,
+                                    submenu_room.get(),
+                                );
                                 let Some(native) = native_window::window_id(window) else {
                                     return;
                                 };
@@ -412,7 +346,7 @@ impl Render for HistoryMenuWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_SHADOW, RowKind, fitted_menu_bounds, pointer_wants_flyout};
+    use super::{MENU_SHADOW, fitted_menu_bounds};
     use gpui_kit::{Bounds, Pixels, point, px, size};
 
     fn screen() -> Bounds<Pixels> {
@@ -443,73 +377,5 @@ mod tests {
         let bounds = fitted_menu_bounds(anchor, screen(), menu, true);
         assert_eq!(bounds.size, size(px(569.), px(316.)));
         assert_eq!(bounds.origin, point(px(392.), px(192.)));
-    }
-
-    #[test]
-    fn flyout_stays_closed_until_the_pointer_is_on_its_row() {
-        let menu = Bounds::new(point(px(0.), px(0.)), size(px(240.), px(300.)));
-        let rows = [RowKind::Item, RowKind::Item, RowKind::Submenu];
-        let rem = px(16.);
-        assert!(pointer_wants_flyout(
-            menu,
-            point(px(20.), px(70.)),
-            &rows,
-            rem,
-            false,
-        ));
-        assert!(!pointer_wants_flyout(
-            menu,
-            point(px(20.), px(40.)),
-            &rows,
-            rem,
-            false,
-        ));
-        assert!(pointer_wants_flyout(
-            menu,
-            point(px(300.), px(100.)),
-            &rows,
-            rem,
-            true,
-        ));
-        assert!(!pointer_wants_flyout(
-            menu,
-            point(px(300.), px(100.)),
-            &rows,
-            rem,
-            false,
-        ));
-        assert!(!pointer_wants_flyout(
-            menu,
-            point(px(20.), px(40.)),
-            &rows,
-            rem,
-            true,
-        ));
-        assert!(pointer_wants_flyout(
-            menu,
-            point(px(20.), px(200.)),
-            &rows,
-            rem,
-            true,
-        ));
-    }
-
-    #[test]
-    fn row_after_a_separator_closes_the_flyout() {
-        let menu = Bounds::new(point(px(0.), px(0.)), size(px(240.), px(300.)));
-        let rows = [
-            RowKind::Item,
-            RowKind::Submenu,
-            RowKind::Separator,
-            RowKind::Item,
-        ];
-        let rem = px(16.);
-        assert!(!pointer_wants_flyout(
-            menu,
-            point(px(20.), px(90.)),
-            &rows,
-            rem,
-            true,
-        ));
     }
 }
