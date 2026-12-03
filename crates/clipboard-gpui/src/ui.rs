@@ -35,6 +35,7 @@ mod image_assets;
 mod key_intercept;
 mod legacy_migration;
 mod list_surface;
+mod menu_host;
 mod menu_rows;
 mod menu_window;
 mod native_health;
@@ -426,7 +427,8 @@ struct ClipboardView {
     legacy_migration_pending: bool,
     legacy_migration_error: Option<String>,
     settings_window: Option<AnyWindowHandle>,
-    history_menu_window: Option<AnyWindowHandle>,
+    pending_history_menu: Option<menu_window::PendingMenu>,
+    history_menu_window: Option<WindowHandle<menu_window::HistoryMenuWindow>>,
     settings_window_opening: bool,
     theme: ThemePreference,
     theme_pending: bool,

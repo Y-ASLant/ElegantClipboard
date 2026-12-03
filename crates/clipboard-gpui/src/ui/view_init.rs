@@ -455,6 +455,7 @@ impl ClipboardView {
             legacy_migration_pending: false,
             legacy_migration_error: None,
             settings_window: None,
+            pending_history_menu: None,
             history_menu_window: None,
             settings_window_opening: false,
             theme,

@@ -5,8 +5,9 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{
-            DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
-            DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
+            DWMNCRP_DISABLED, DWMNCRP_ENABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+            DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
         },
         Gdi::{
             ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
@@ -15,15 +16,17 @@ use windows::Win32::{
     },
     System::Threading::GetCurrentThreadId,
     UI::{
+        Controls::MARGINS,
         HiDpi::GetDpiForWindow,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect,
-            GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOPMOST, IsWindow, MA_NOACTIVATE,
-            NCCALCSIZE_PARAMS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_MOUSEACTIVATE, WM_NCCALCSIZE,
-            WM_NCDESTROY, WM_NCHITTEST, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+            GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GetClientRect, GetWindowLongPtrW,
+            GetWindowRect, GetWindowThreadProcessId, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST,
+            IsWindow, MA_NOACTIVATE, NCCALCSIZE_PARAMS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+            WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WS_CLIPSIBLINGS,
+            WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
+            WS_VISIBLE,
         },
     },
 };
@@ -99,7 +102,7 @@ pub(crate) fn configure_overlay(handle: isize) -> Result<()> {
     configure_popup(handle, false)
 }
 
-fn configure_popup(handle: isize, interactive: bool) -> Result<()> {
+fn configure_popup(handle: isize, menu: bool) -> Result<()> {
     let hwnd = checked_window(handle)?;
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -112,11 +115,18 @@ fn configure_popup(handle: isize, interactive: bool) -> Result<()> {
         );
         // Per-window subclassing never changes main/settings framing.
         ensure!(
-            SetWindowSubclass(hwnd, Some(preview_proc), 2, usize::from(interactive)).as_bool(),
+            SetWindowSubclass(hwnd, Some(preview_proc), 2, usize::from(menu)).as_bool(),
             "无法设置预览窗口消息处理"
         );
+        // DWM needs a frame for the outer shadow. The subclass keeps it all client area.
+        let (frame, nc_policy, corners) = if menu {
+            (WS_THICKFRAME.0 as isize, DWMNCRP_ENABLED, DWMWCP_ROUNDSMALL)
+        } else {
+            (0, DWMNCRP_DISABLED, DWMWCP_DONOTROUND)
+        };
         let style = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE.0 as isize)
-            | (WS_POPUP | WS_CLIPSIBLINGS).0 as isize;
+            | (WS_POPUP | WS_CLIPSIBLINGS).0 as isize
+            | frame;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
         ensure!(
             GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 == style as u32,
@@ -126,17 +136,24 @@ fn configure_popup(handle: isize, interactive: bool) -> Result<()> {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_NCRENDERING_POLICY,
-            &DWMNCRP_DISABLED as *const _ as *const _,
-            size_of_val(&DWMNCRP_DISABLED) as u32,
+            &nc_policy as *const _ as *const _,
+            size_of_val(&nc_policy) as u32,
         )?;
-        // Older Windows does not implement rounded-corner preference; no native
-        // frame remains there either, so unsupported corner hints are harmless.
+        // Border color and corner preferences are Windows 11 hints.
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            &DWMWCP_DONOTROUND as *const _ as *const _,
-            size_of_val(&DWMWCP_DONOTROUND) as u32,
+            &corners as *const _ as *const _,
+            size_of_val(&corners) as u32,
         );
+        if menu {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &DWMWA_COLOR_NONE as *const _ as *const _,
+                size_of_val(&DWMWA_COLOR_NONE) as u32,
+            );
+        }
         SetWindowPos(
             hwnd,
             Some(HWND_TOPMOST),
@@ -146,13 +163,35 @@ fn configure_popup(handle: isize, interactive: bool) -> Result<()> {
             0,
             SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
         )?;
+        if menu {
+            let margins = MARGINS {
+                cxLeftWidth: 1,
+                cxRightWidth: 1,
+                cyTopHeight: 1,
+                cyBottomHeight: 1,
+            };
+            if let Err(error) = DwmExtendFrameIntoClientArea(hwnd, &margins) {
+                tracing::warn!(%error, "failed to extend DWM menu frame");
+            }
+        }
     }
     Ok(())
 }
 
-/// Remove the host frame while retaining menu input and avoiding activation.
-pub(crate) fn suppress_activation(handle: isize) -> Result<()> {
-    configure_popup(handle, true)
+/// Keep the full menu client area and stack the nonactivating popup above its owner.
+pub(crate) fn prepare_menu(handle: isize, owner: Option<isize>) -> Result<()> {
+    configure_popup(handle, true)?;
+    if let Some(owner) = owner {
+        let hwnd = checked_window(handle)?;
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
+            ensure!(
+                GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) == owner,
+                "无法关联菜单的父窗口"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Hide a visible window from the taskbar without blocking later activation.
@@ -223,12 +262,14 @@ unsafe extern "system" fn preview_proc(
     w: WPARAM,
     l: LPARAM,
     id: usize,
-    interactive: usize,
+    menu: usize,
 ) -> LRESULT {
     unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-            WM_NCHITTEST if interactive == 0 => LRESULT(HTTRANSPARENT as isize),
+            // WS_THICKFRAME is only for composition, not an interactive resize border.
+            WM_NCHITTEST if menu != 0 => LRESULT(HTCLIENT as isize),
+            WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
             WM_NCCALCSIZE if w.0 != 0 && l.0 != 0 => {
                 let params = l.0 as *mut NCCALCSIZE_PARAMS;
                 let rect = std::ptr::addr_of_mut!((*params).rgrc[0]);

@@ -32,8 +32,11 @@ pub(super) fn update_clipboard_window<R>(
 }
 
 /// Drop an owner-held window handle when it still points at `window_id`.
-fn clear_handle_if_id(slot: &mut Option<AnyWindowHandle>, window_id: WindowId) -> bool {
-    slot.take_if(|handle| handle.window_id() == window_id)
+fn clear_handle_if_id<H: Copy + Into<AnyWindowHandle>>(
+    slot: &mut Option<H>,
+    window_id: WindowId,
+) -> bool {
+    slot.take_if(|handle| (*handle).into().window_id() == window_id)
         .is_some()
 }
 
@@ -268,11 +271,12 @@ impl ClipboardView {
     }
 
     pub(super) fn close_history_menu(&mut self, cx: &mut App) -> bool {
+        let pending = self.pending_history_menu.take().is_some();
         let Some(menu) = self.history_menu_window.take() else {
-            return false;
+            return pending;
         };
         cx.defer(move |cx| {
-            let _ = menu.update(cx, |_, window, _| window.remove_window());
+            let _ = menu.update(cx, |this, window, cx| this.close(window, cx));
         });
         true
     }

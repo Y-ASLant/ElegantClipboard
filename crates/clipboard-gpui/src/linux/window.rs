@@ -178,6 +178,32 @@ fn request_above(
         .ok()
 }
 
+/// Both menu layers are override-redirect windows. Stack the submenu directly
+/// above the parent before mapping so neither needs to be activated or moved again.
+pub fn show_menu(
+    id: isize,
+    bounds: Bounds<Pixels>,
+    scale: f32,
+    parent_menu: Option<isize>,
+) -> anyhow::Result<()> {
+    let (connection, _) = x11rb::connect(None)?;
+    let physical = |value: Pixels| f32::from(value) * scale;
+    let mut configure = ConfigureWindowAux::new()
+        .x(physical(bounds.left()).round() as i32)
+        .y(physical(bounds.top()).round() as i32)
+        .width(physical(bounds.size.width).ceil().max(1.) as u32)
+        .height(physical(bounds.size.height).ceil().max(1.) as u32)
+        .stack_mode(StackMode::ABOVE);
+    if let Some(parent) = parent_menu {
+        configure = configure.sibling(parent as u32);
+    }
+    connection
+        .configure_window(id as u32, &configure)?
+        .check()?;
+    connection.map_window(id as u32)?.check()?;
+    Ok(())
+}
+
 /// Place the window above its siblings without asking for focus.
 pub fn raise_front(window: &Window) {
     let Some(id) = window_id(window) else {

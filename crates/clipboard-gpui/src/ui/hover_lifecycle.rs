@@ -266,9 +266,10 @@ impl ClipboardView {
     /// 历史右键菜单当前是否活着；`update` 失败说明窗口已被移除。
     /// set_hover_source 的进入守卫与悬停跟踪共用同一判定，避免两处反向编码漂移。
     fn history_menu_open(&self, cx: &mut App) -> bool {
-        self.history_menu_window
-            .and_then(|menu| menu.downcast::<menu_window::HistoryMenuWindow>())
-            .is_some_and(|menu| menu.update(cx, |_, _, _| ()).is_ok())
+        self.pending_history_menu.is_some()
+            || self
+                .history_menu_window
+                .is_some_and(|menu| menu.update(cx, |_, _, _| ()).is_ok())
     }
 
     #[cfg(windows)]

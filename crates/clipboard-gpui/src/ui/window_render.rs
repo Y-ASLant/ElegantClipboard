@@ -144,6 +144,7 @@ impl Render for ClipboardView {
         }
         window_shell(cx)
             .child(pointer_press_layer(cx))
+            .children(self.history_menu_probe(cx))
             .child(
                 div()
                     .id("window-drag-handle")
