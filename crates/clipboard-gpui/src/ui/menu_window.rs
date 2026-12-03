@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 const MENU_SLOT: f32 = 328.;
 const MENU_HEIGHT: f32 = 480.;
-const MENU_SHADOW: f32 = 0.;
+const MENU_SHADOW: f32 = 2.;
 // PopupMenu uses rems(0.25) padding around its rows.
 const MENU_PAD_REM: f32 = 0.25;
 
@@ -333,7 +333,7 @@ impl HistoryMenuWindow {
         let pointer = window.mouse_position();
         let (hit, focused, row_count) = {
             let rows = self.rows.borrow();
-            let hit = hit_row(menu_bounds, pointer, &rows.kinds, rem);
+            let hit = hit_row(menu_bounds, pointer, &rows.kinds, rem, px(MENU_SHADOW));
             let focused = rows
                 .submenus
                 .iter()
@@ -460,6 +460,7 @@ impl Render for HistoryMenuWindow {
                                     window.mouse_position(),
                                     &rows.borrow().kinds,
                                     window.rem_size(),
+                                    px(MENU_SHADOW),
                                 ),
                                 Some(RowKind::Submenu(_))
                             )
@@ -566,8 +567,8 @@ mod tests {
         let menu = size(px(240.), px(300.));
         let anchor = point(px(400.), px(200.));
         let bounds = fitted_menu_bounds(anchor, None, screen(), menu);
-        assert_eq!(bounds.size, size(px(240.), px(300.)));
-        assert_eq!(bounds.origin, point(px(400.), px(200.)));
+        assert_eq!(bounds.size, size(px(244.), px(304.)));
+        assert_eq!(bounds.origin, point(px(398.), px(198.)));
     }
 
     #[test]

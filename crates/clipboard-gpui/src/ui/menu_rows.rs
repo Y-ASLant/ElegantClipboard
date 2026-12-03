@@ -83,8 +83,9 @@ pub(super) fn hit_row(
     pointer: Point<Pixels>,
     rows: &[RowKind],
     rem: Pixels,
+    edge: Pixels,
 ) -> Option<RowKind> {
-    if pointer.x < menu.left() || pointer.x > menu.right() {
+    if pointer.x < menu.left() - edge || pointer.x > menu.right() + edge {
         return None;
     }
     row_layouts(menu, rows, rem)
@@ -116,13 +117,16 @@ mod tests {
         let rows = [RowKind::Item, RowKind::Item, RowKind::Submenu(0)];
         let rem = px(16.);
         assert_eq!(
-            hit_row(menu, point(px(20.), px(70.)), &rows, rem),
+            hit_row(menu, point(px(20.), px(70.)), &rows, rem, px(8.)),
             Some(RowKind::Submenu(0))
         );
         assert_eq!(
-            hit_row(menu, point(px(20.), px(40.)), &rows, rem),
+            hit_row(menu, point(px(20.), px(40.)), &rows, rem, px(8.)),
             Some(RowKind::Item)
         );
-        assert_eq!(hit_row(menu, point(px(300.), px(70.)), &rows, rem), None);
+        assert_eq!(
+            hit_row(menu, point(px(300.), px(70.)), &rows, rem, px(8.)),
+            None
+        );
     }
 }
