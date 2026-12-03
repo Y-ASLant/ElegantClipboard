@@ -13,13 +13,21 @@ pub fn window_id(window: &Window) -> Option<isize> {
 }
 
 /// Configure only the menu host, outside GPUI borrows and before it is shown.
-pub(crate) fn prepare_menu_window(native: isize) {
+/// `NSPopUpWindowLevel` is 101: the parent menu floats above the history panel,
+/// and its independently hosted submenu floats above the parent menu.
+pub(crate) fn prepare_menu_window(native: isize, submenu: bool) {
     let native = native as *mut AnyObject;
     unsafe {
         // GPUI's titlebar: None still uses Titled | FullSizeContentView.
         // Borderless is zero; NonactivatingPanel (1 << 7) keeps popup focus behavior.
         const NONACTIVATING_PANEL: usize = 1 << 7;
+        const MENU_WINDOW_LEVEL: isize = 102;
+        const SUBMENU_WINDOW_LEVEL: isize = 103;
         let _: () = msg_send![native, setStyleMask: NONACTIVATING_PANEL];
+        let _: () = msg_send![
+            native,
+            setLevel: if submenu { SUBMENU_WINDOW_LEVEL } else { MENU_WINDOW_LEVEL }
+        ];
         let _: () = msg_send![native, setHasShadow: false];
         let _: () = msg_send![native, setOpaque: false];
         let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];

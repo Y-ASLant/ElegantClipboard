@@ -9,7 +9,7 @@ pub(super) fn history_menu_item(
     id: i64,
     action: HistoryMenuAction,
 ) -> PopupMenuItem {
-    menu_window::note_menu_row(menu_window::RowKind::Item);
+    menu_rows::note_menu_row(menu_rows::RowKind::Item);
     let label = label.into();
     let icon = match &action {
         HistoryMenuAction::Paste => IconName::Replace,
@@ -37,7 +37,7 @@ pub(super) fn history_menu_item(
 }
 
 fn separated(menu: PopupMenu) -> PopupMenu {
-    menu_window::note_menu_row(menu_window::RowKind::Separator);
+    menu_rows::note_menu_row(menu_rows::RowKind::Separator);
     menu.separator()
 }
 
@@ -104,13 +104,26 @@ fn action_submenu<const N: usize>(
     entity: Entity<ClipboardView>,
     items: [(&'static str, HistoryMenuAction); N],
 ) -> PopupMenu {
-    menu_window::note_menu_row(menu_window::RowKind::Submenu);
-    menu.item(PopupMenuItem::submenu(
-        title,
-        PopupMenu::build(window, cx, move |menu, _, _| {
-            transform_submenu(menu, language, can_paste, paste_pending, id, &entity, items)
-        }),
-    ))
+    // gpui-component always draws a real Submenu inline. Keep only the visible
+    // entity here; the parent row below is visual and the window layer hosts this menu.
+    let visible = PopupMenu::build(window, cx, move |menu, _, _| {
+        transform_submenu(menu, language, can_paste, paste_pending, id, &entity, items)
+    });
+    menu_rows::note_submenu_row(visible);
+    menu.item(PopupMenuItem::element(move |_, cx| {
+        div()
+            .id(title)
+            .flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .child(title)
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground),
+            )
+    }))
 }
 
 impl ClipboardView {

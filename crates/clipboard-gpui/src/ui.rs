@@ -35,6 +35,7 @@ mod image_assets;
 mod key_intercept;
 mod legacy_migration;
 mod list_surface;
+mod menu_rows;
 mod menu_window;
 mod native_health;
 mod navigation;
