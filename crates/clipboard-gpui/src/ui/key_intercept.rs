@@ -20,7 +20,11 @@ impl ClipboardView {
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
                 let delivered = match event {
-                    PanelInputEvent::Input { session, input } => cx.update(|window, cx| {
+                    PanelInputEvent::Input {
+                        session,
+                        input,
+                        is_held,
+                    } => cx.update(|window, cx| {
                         let Some(view) = view.upgrade() else { return };
                         let panel = view.read(cx);
                         if !panel
@@ -30,28 +34,35 @@ impl ClipboardView {
                         {
                             return;
                         }
-                        let search_focused = panel.passive_search_focused(window, cx);
                         match input {
                             PanelInput::Shortcut {
                                 key,
                                 control,
                                 shift,
-                                search_only,
                             } => {
-                                if !search_only || search_focused {
-                                    window.dispatch_keystroke(
-                                        shortcut_keystroke(key, control, shift),
+                                window.dispatch_event(
+                                    gpui_kit::PlatformInput::KeyDown(KeyDownEvent {
+                                        keystroke: shortcut_keystroke(key, control, shift),
+                                        is_held,
+                                        prefer_character_input: false,
+                                    }),
+                                    cx,
+                                );
+                            }
+                            PanelInput::Text {
+                                text,
+                                unmodified_space,
+                            } => {
+                                view.update(cx, |panel, cx| {
+                                    panel.handle_passive_text(
+                                        text,
+                                        unmodified_space,
+                                        is_held,
+                                        window,
                                         cx,
                                     );
-                                    view.read(cx).sync_passive_search(window, cx);
-                                }
-                            }
-                            PanelInput::SearchText(text) if search_focused => {
-                                panel.search.clone().update(cx, |search, cx| {
-                                    search.replace(text, window, cx);
                                 });
                             }
-                            PanelInput::SearchText(_) => {}
                         }
                     }),
                     PanelInputEvent::Dismiss(session) => {
@@ -76,17 +87,30 @@ impl ClipboardView {
     }
 
     #[cfg(windows)]
-    fn passive_search_focused(&self, window: &Window, cx: &App) -> bool {
-        !window.is_window_active()
-            && !self.onboarding_visible()
-            && !self.legacy_migration_visible()
-            && self.search.read(cx).focus_handle(cx).is_focused(window)
-    }
-
-    #[cfg(windows)]
-    pub(super) fn sync_passive_search(&self, window: &Window, cx: &App) {
-        if let Some(hook) = &self.key_interceptor {
-            hook.set_search_selected(self.passive_search_focused(window, cx));
+    fn handle_passive_text(
+        &mut self,
+        text: String,
+        unmodified_space: bool,
+        is_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from_list = self.list_focus.is_focused(window);
+        if unmodified_space && self.batch_mode && from_list {
+            if !is_held {
+                self.toggle_focused_batch_mark(window, cx);
+            }
+            return;
+        }
+        if self.onboarding_visible() || self.legacy_migration_visible() {
+            return;
+        }
+        if from_list {
+            self.focus_search(window, cx);
+        }
+        if self.search.read(cx).focus_handle(cx).is_focused(window) {
+            self.search
+                .update(cx, |search, cx| search.replace(text, window, cx));
         }
     }
 
@@ -197,7 +221,7 @@ impl ClipboardView {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn shortcut_keystroke(key: &'static str, control: bool, shift: bool) -> gpui_kit::Keystroke {
+fn shortcut_keystroke(key: impl Into<String>, control: bool, shift: bool) -> gpui_kit::Keystroke {
     gpui_kit::Keystroke {
         modifiers: gpui_kit::Modifiers {
             control,

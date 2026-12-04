@@ -27,7 +27,11 @@ impl ClipboardView {
                         .target()
                         .or_else(crate::native::foreground_target)
                 };
-                interceptor.begin_session(origin);
+                interceptor.begin_session(
+                    origin,
+                    self.hotkey.as_ref(),
+                    self.paste_hotkeys.as_ref(),
+                );
             }
             let main = window.window_handle();
             self.window_show_task = Some(cx.spawn(async move |view, cx| {

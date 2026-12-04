@@ -6,8 +6,6 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        #[cfg(windows)]
-        self.sync_passive_search(window, cx);
         if self.legacy_migration_visible() {
             self.favorite_drop.bounds.set(None);
             native_window::set_click_activate_bounds(window, None);
