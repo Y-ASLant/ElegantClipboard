@@ -304,6 +304,13 @@ impl Worker {
                     Event::SearchAutoClearSaved,
                 );
             }
+            Command::SetPanelKeyboardCapture(enabled) => {
+                return self.save_setting(
+                    enabled,
+                    Preferences::set_panel_keyboard_capture,
+                    Event::PanelKeyboardCaptureSaved,
+                );
+            }
             Command::SetPasteCloseWindow(enabled) => {
                 return self.save_setting(
                     enabled,

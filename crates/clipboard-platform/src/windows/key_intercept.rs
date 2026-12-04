@@ -1,8 +1,12 @@
 //! Keyboard forwarding is scoped to the current history panel session.
 
+#[path = "key_intercept/routing.rs"]
+mod routing;
+
 use crate::hotkey::{Hotkey, HotkeyBinding, PasteHotkeys};
 use anyhow::{Context, Result, anyhow};
 use async_channel::Sender;
+use routing::{KeyRoute, modifiers, panel_input, route_key};
 use std::{
     cell::RefCell,
     sync::{Arc, Mutex, mpsc},
@@ -13,14 +17,7 @@ use windows::Win32::{
     System::{SystemInformation::GetTickCount, Threading::GetCurrentThreadId},
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        Input::KeyboardAndMouse::{
-            GetAsyncKeyState, GetKeyState, GetKeyboardLayout, HOT_KEY_MODIFIERS, MOD_ALT,
-            MOD_CONTROL, MOD_SHIFT, MOD_WIN, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_BROWSER_BACK,
-            VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F24, VK_HOME,
-            VK_INSERT, VK_LAUNCH_APP2, VK_LEFT, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK,
-            VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SCROLL, VK_SHIFT,
-            VK_SNAPSHOT, VK_TAB, VK_UP,
-        },
+        Input::KeyboardAndMouse::VIRTUAL_KEY,
         WindowsAndMessaging::{
             CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow,
             GetMessageW, GetWindowThreadProcessId, HC_ACTION, IsIconic, IsWindowVisible,
@@ -39,6 +36,7 @@ pub enum PanelInputEvent {
         session: u64,
         input: PanelInput,
         is_held: bool,
+        search_only: bool,
     },
     Dismiss(u64),
 }
@@ -53,6 +51,15 @@ pub enum PanelInput {
         text: String,
         unmodified_space: bool,
     },
+}
+
+/// Which keys a visible but nonactive history panel receives.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum PanelKeyboardScope {
+    #[default]
+    Full,
+    Navigation,
+    Search,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -70,6 +77,7 @@ struct Session {
     id: u64,
     started: u32,
     focus: Focus,
+    keyboard_scope: PanelKeyboardScope,
     global_hotkeys: Vec<HotkeyBinding>,
 }
 
@@ -107,20 +115,102 @@ impl Session {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum KeyPress {
+    #[default]
+    Released,
+    PassedThrough,
+    Captured(u64),
+}
+
+impl KeyPress {
+    // Repeats and release belong to the side that received the first key-down.
+    fn press(&mut self, session: u64, capture: impl FnOnce(bool) -> bool) -> bool {
+        match *self {
+            Self::Released => {
+                let swallowed = capture(false);
+                *self = if swallowed {
+                    Self::Captured(session)
+                } else {
+                    Self::PassedThrough
+                };
+                swallowed
+            }
+            Self::PassedThrough => false,
+            Self::Captured(owner) => {
+                if owner == session {
+                    capture(true);
+                }
+                true
+            }
+        }
+    }
+
+    fn release(&mut self) -> bool {
+        matches!(std::mem::take(self), Self::Captured(_))
+    }
+}
+
 struct HookTarget {
     sender: Sender<PanelInputEvent>,
     hwnd: isize,
     own_pid: u32,
     session: Arc<Mutex<Session>>,
-    swallowed: [bool; 256],
+    keys: [KeyPress; 256],
+}
+
+impl HookTarget {
+    fn intercept(&mut self, info: &KBDLLHOOKSTRUCT, pressed: bool) -> bool {
+        let Some(key) = self.keys.get_mut(info.vkCode as usize) else {
+            return false;
+        };
+        if !pressed {
+            return key.release();
+        }
+        let session = self
+            .session
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        key.press(session.id, |is_held| {
+            let Some(thread) = session.forwarding_thread(self.hwnd) else {
+                return false;
+            };
+            let vk = VIRTUAL_KEY(info.vkCode as u16);
+            let modifiers = modifiers();
+            let route = route_key(
+                session.keyboard_scope,
+                vk,
+                modifiers,
+                &session.global_hotkeys,
+            );
+            if route == KeyRoute::PassThrough {
+                return false;
+            }
+            let queue_has_space = self.sender.len() < MAX_QUEUED_INPUTS;
+            let input = if queue_has_space || route == KeyRoute::SearchText {
+                panel_input(route, vk, info.scanCode, thread, modifiers)
+            } else {
+                None
+            };
+            if route == KeyRoute::SearchText && input.is_none() {
+                return false;
+            }
+            if queue_has_space && let Some(input) = input {
+                let _ = self.sender.try_send(PanelInputEvent::Input {
+                    session: session.id,
+                    input,
+                    is_held,
+                    search_only: matches!(route, KeyRoute::SearchEdit | KeyRoute::SearchText),
+                });
+            }
+            // A full queue or an unbound key must not leak through to the original editor.
+            true
+        })
+    }
 }
 
 thread_local! {
     static HOOK_TARGET: RefCell<Option<HookTarget>> = const { RefCell::new(None) };
-}
-
-fn key_down(key: VIRTUAL_KEY) -> bool {
-    (unsafe { GetAsyncKeyState(i32::from(key.0)) }) < 0
 }
 
 fn window_target(hwnd: HWND) -> Option<Target> {
@@ -130,123 +220,6 @@ fn window_target(hwnd: HWND) -> Option<Target> {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     (pid != 0).then_some((hwnd.0 as isize, pid))
-}
-
-fn shortcut_key(vk: VIRTUAL_KEY) -> Option<String> {
-    let key = match vk {
-        VK_UP => "up",
-        VK_DOWN => "down",
-        VK_LEFT => "left",
-        VK_RIGHT => "right",
-        VK_HOME => "home",
-        VK_END => "end",
-        VK_PRIOR => "pageup",
-        VK_NEXT => "pagedown",
-        VK_RETURN => "enter",
-        VK_ESCAPE => "escape",
-        VK_BACK => "backspace",
-        VK_DELETE => "delete",
-        VK_TAB => "tab",
-        VK_INSERT => "insert",
-        _ if (VK_F1.0..=VK_F24.0).contains(&vk.0) => {
-            return Some(format!("f{}", vk.0 - VK_F1.0 + 1));
-        }
-        _ => {
-            let ascii = u8::try_from(vk.0).ok()?;
-            return (ascii.is_ascii_uppercase() || ascii.is_ascii_digit())
-                .then(|| char::from(ascii.to_ascii_lowercase()).into());
-        }
-    };
-    Some(key.into())
-}
-
-fn modifiers() -> HOT_KEY_MODIFIERS {
-    let mut modifiers = HOT_KEY_MODIFIERS::default();
-    for (vk, flag) in [
-        (VK_CONTROL, MOD_CONTROL),
-        (VK_SHIFT, MOD_SHIFT),
-        (VK_MENU, MOD_ALT),
-    ] {
-        if key_down(vk) {
-            modifiers |= flag;
-        }
-    }
-    if key_down(VK_LWIN) || key_down(VK_RWIN) {
-        modifiers |= MOD_WIN;
-    }
-    modifiers
-}
-
-fn pass_to_system(
-    vk: VIRTUAL_KEY,
-    modifiers: HOT_KEY_MODIFIERS,
-    global_hotkeys: &[HotkeyBinding],
-) -> bool {
-    // Keep system navigation and actual registered shortcuts available while the panel is visible.
-    modifiers.0 & (MOD_ALT | MOD_WIN).0 != 0
-        || (vk == VK_ESCAPE && modifiers.0 & MOD_CONTROL.0 != 0)
-        || matches!(
-            vk,
-            VK_SHIFT
-                | VK_CONTROL
-                | VK_MENU
-                | VK_LWIN
-                | VK_RWIN
-                | VK_CAPITAL
-                | VK_NUMLOCK
-                | VK_SCROLL
-                | VK_SNAPSHOT
-                | VK_PAUSE
-        )
-        || (VK_LSHIFT.0..=VK_RMENU.0).contains(&vk.0)
-        || (VK_BROWSER_BACK.0..=VK_LAUNCH_APP2.0).contains(&vk.0)
-        || global_hotkeys.contains(&(modifiers, u32::from(vk.0)))
-}
-
-fn translated_text(key: &KBDLLHOOKSTRUCT, thread: u32, shift: bool) -> Option<String> {
-    let mut state = [0; 256];
-    state[usize::from(VK_SHIFT.0)] = if shift { 0x80 } else { 0 };
-    state[usize::from(VK_CAPITAL.0)] = (unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) } & 1) as u8;
-    state[usize::from(VK_NUMLOCK.0)] = (unsafe { GetKeyState(i32::from(VK_NUMLOCK.0)) } & 1) as u8;
-    let layout = unsafe { GetKeyboardLayout(thread) };
-    let mut units = [0; 8];
-    // Bit 2 prevents ToUnicodeEx from changing the OS dead-key state.
-    let count = unsafe {
-        ToUnicodeEx(
-            key.vkCode,
-            key.scanCode,
-            &state,
-            &mut units,
-            4,
-            Some(layout),
-        )
-    };
-    if count <= 0 {
-        return None;
-    }
-    let text = String::from_utf16(units.get(..count as usize)?).ok()?;
-    (!text.chars().any(char::is_control)).then_some(text)
-}
-
-fn classify_input(
-    info: &KBDLLHOOKSTRUCT,
-    vk: VIRTUAL_KEY,
-    thread: u32,
-    modifiers: HOT_KEY_MODIFIERS,
-) -> Option<PanelInput> {
-    let control = modifiers.0 & MOD_CONTROL.0 != 0;
-    let shift = modifiers.0 & MOD_SHIFT.0 != 0;
-    if !control && let Some(text) = translated_text(info, thread, shift) {
-        return Some(PanelInput::Text {
-            unmodified_space: !shift && text == " ",
-            text,
-        });
-    }
-    Some(PanelInput::Shortcut {
-        key: shortcut_key(vk)?,
-        control,
-        shift,
-    })
 }
 
 unsafe extern "system" fn foreground_changed(
@@ -279,54 +252,21 @@ unsafe extern "system" fn foreground_changed(
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
-    let mut swallow = false;
     if code == HC_ACTION as i32 {
-        let info = unsafe { *(data.0 as *const KBDLLHOOKSTRUCT) };
+        // SAFETY: WH_KEYBOARD_LL supplies this structure for the duration of HC_ACTION.
+        let info = unsafe { &*(data.0 as *const KBDLLHOOKSTRUCT) };
         let pressed = matches!(message.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        if info.flags.0 & LLKHF_LOWER_IL_INJECTED.0 == 0 {
-            HOOK_TARGET.with(|target| {
-                let mut target = target.borrow_mut();
-                let Some(target) = target.as_mut() else {
-                    return;
-                };
-                let Some(previous) = target.swallowed.get_mut(info.vkCode as usize) else {
-                    return;
-                };
-                if !pressed {
-                    swallow = std::mem::take(previous);
-                    return;
-                }
-                let is_held = *previous;
-                swallow = is_held;
-                let session = target.session.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(thread) = session.forwarding_thread(target.hwnd) else {
-                    return;
-                };
-                let vk = VIRTUAL_KEY(info.vkCode as u16);
-                let modifiers = modifiers();
-                if pass_to_system(vk, modifiers, &session.global_hotkeys) {
-                    return;
-                }
-                // A key with no panel binding must not leak into the original editor.
-                *previous = true;
-                swallow = true;
-                if target.sender.len() < MAX_QUEUED_INPUTS
-                    && let Some(input) = classify_input(&info, vk, thread, modifiers)
-                {
-                    let _ = target.sender.try_send(PanelInputEvent::Input {
-                        session: session.id,
-                        input,
-                        is_held,
-                    });
-                }
-            });
+        if info.flags.0 & LLKHF_LOWER_IL_INJECTED.0 == 0
+            && HOOK_TARGET.with(|slot| {
+                slot.borrow_mut()
+                    .as_mut()
+                    .is_some_and(|target| target.intercept(info, pressed))
+            })
+        {
+            return LRESULT(1);
         }
     }
-    if swallow {
-        LRESULT(1)
-    } else {
-        unsafe { CallNextHookEx(None, code, message, data) }
-    }
+    unsafe { CallNextHookEx(None, code, message, data) }
 }
 
 pub struct KeyInterceptor {
@@ -357,7 +297,7 @@ impl KeyInterceptor {
                         hwnd: window_handle,
                         own_pid: std::process::id(),
                         session: hook_session,
-                        swallowed: [false; 256],
+                        keys: [KeyPress::Released; 256],
                     });
                 });
                 let foreground_hook = unsafe {
@@ -415,12 +355,18 @@ impl KeyInterceptor {
     pub fn begin_session(
         &self,
         origin: Option<Target>,
+        capture_keyboard: bool,
         main: Option<&Hotkey>,
         paste: Option<&PasteHotkeys>,
     ) {
         let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         session.id = session.id.wrapping_add(1);
         session.started = unsafe { GetTickCount() };
+        session.keyboard_scope = if capture_keyboard {
+            PanelKeyboardScope::Full
+        } else {
+            PanelKeyboardScope::Navigation
+        };
         session.global_hotkeys.clear();
         if let Some(main) = main {
             session.global_hotkeys.push(main.binding);
@@ -443,6 +389,13 @@ impl KeyInterceptor {
 
     pub fn end_session(&self) {
         self.session.lock().unwrap_or_else(|e| e.into_inner()).focus = Focus::Off;
+    }
+
+    pub fn set_keyboard_scope(&self, scope: PanelKeyboardScope) {
+        self.session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keyboard_scope = scope;
     }
 
     pub fn accepts_input(&self, id: u64) -> bool {
@@ -488,45 +441,28 @@ impl Drop for KeyInterceptor {
 
 #[cfg(test)]
 mod tests {
-    use super::{Focus, Session, pass_to_system, shortcut_key};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_DELETE, VK_END, VK_ESCAPE, VK_F,
-        VK_HOME, VK_NEXT, VK_PRIOR, VK_V,
-    };
+    use super::{Focus, KeyPress, Session};
 
     const ORIGIN: (isize, u32) = (10, 2);
     const PANEL: (isize, u32) = (20, 3);
 
     #[test]
-    fn passive_session_keeps_system_and_registered_hotkeys_available() {
-        let registered = [(MOD_CONTROL, u32::from(VK_F.0))];
-        assert!(pass_to_system(VK_F, MOD_CONTROL, &registered));
-        assert!(!pass_to_system(VK_F, MOD_CONTROL | MOD_SHIFT, &registered));
-        assert!(pass_to_system(
-            VK_ESCAPE,
-            MOD_CONTROL | MOD_SHIFT,
-            &registered
-        ));
-        assert!(pass_to_system(VK_PRIOR, MOD_ALT, &registered));
-        assert!(!pass_to_system(VK_V, MOD_CONTROL, &registered));
-        assert!(!pass_to_system(
-            VK_DELETE,
-            HOT_KEY_MODIFIERS::default(),
-            &registered
-        ));
+    fn a_key_passed_to_the_original_app_stays_there_when_search_gains_focus() {
+        let mut key = KeyPress::Released;
+        assert!(!key.press(1, |_| false));
+        assert!(!key.press(1, |_| panic!("passed-through repeat reached the panel")));
+        assert!(!key.release());
+        assert!(key.press(1, |is_held| !is_held));
     }
 
     #[test]
-    fn passive_navigation_reaches_the_history_bindings() {
-        for (vk, expected) in [
-            (VK_PRIOR, "pageup"),
-            (VK_NEXT, "pagedown"),
-            (VK_HOME, "home"),
-            (VK_END, "end"),
-            (VK_DELETE, "delete"),
-        ] {
-            assert_eq!(shortcut_key(vk).as_deref(), Some(expected));
-        }
+    fn a_captured_key_cannot_repeat_into_a_new_panel_session() {
+        let mut key = KeyPress::Released;
+        assert!(key.press(1, |_| true));
+        // The new session still swallows the repeat, but never dispatches it.
+        assert!(key.press(2, |_| panic!("stale repeat reached the new session")));
+        assert!(key.release());
+        assert!(key.press(2, |is_held| !is_held));
     }
 
     #[test]

@@ -173,6 +173,19 @@ impl ClipboardView {
                 );
                 true
             }
+            Event::PanelKeyboardCaptureSaved(result) => {
+                self.acknowledge_save(
+                    result,
+                    |this| &mut this.panel_keyboard_capture,
+                    (
+                        "保存键盘接管设置失败",
+                        "Failed to save keyboard capture setting",
+                    ),
+                );
+                #[cfg(windows)]
+                self.sync_panel_keyboard_scope(window, cx);
+                true
+            }
             Event::PasteCloseWindowSaved(result) => {
                 self.acknowledge_save(
                     result,

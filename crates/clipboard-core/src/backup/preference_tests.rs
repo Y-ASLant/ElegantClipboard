@@ -8,6 +8,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let history = History::open(dir.path().join("source.db"))?;
     let preferences = Preferences::new(&history.db);
+    assert!(preferences.snapshot()?.panel_keyboard_capture);
     let mut expected = PreferenceSnapshot {
         theme: ThemePreference::Dark,
         theme_color: ThemeColor::VibrantOrange,
@@ -23,6 +24,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
         },
         language: LanguagePreference::English,
         hotkey: HotkeyPreference::Shortcut("Ctrl+Shift+F8".into()),
+        panel_keyboard_capture: false,
         paused: true,
         window_size: Some(WindowSizePreference::new(900, 700).unwrap()),
         persist_window_size: true,
@@ -116,6 +118,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     preferences.set_fonts(expected.fonts.clone())?;
     preferences.set_language(expected.language)?;
     preferences.set_hotkey(expected.hotkey.clone())?;
+    preferences.set_panel_keyboard_capture(expected.panel_keyboard_capture)?;
     preferences.set_capture_paused(expected.paused)?;
     preferences.set_window_size(expected.window_size.unwrap())?;
     preferences.set_persist_window_size(expected.persist_window_size)?;

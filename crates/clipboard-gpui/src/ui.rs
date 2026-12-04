@@ -470,6 +470,7 @@ struct ClipboardView {
     auto_reset_state: PendingPref<bool>,
     search_auto_focus: PendingPref<bool>,
     search_auto_clear: PendingPref<bool>,
+    panel_keyboard_capture: PendingPref<bool>,
     paste_close_window: PendingPref<bool>,
     paste_key: PendingPref<PasteKeyPreference>,
     paste_delivery_mode: PendingPref<PasteDeliveryMode>,

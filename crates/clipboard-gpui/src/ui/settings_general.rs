@@ -50,7 +50,29 @@ impl SettingsWindowView {
                 ),
         );
         #[cfg(windows)]
-        let panel = panel.child(self.win_v_setting(state, pending, cx));
+        let panel = panel.child(self.win_v_setting(state, pending, cx)).child({
+            let owner = self.owner.clone();
+            settings_toggle(cx, Switch::new("panel-keyboard-capture"))
+                .label(tr(language, "唤出时接管键盘", "Capture keyboard when shown"))
+                .tooltip(tr(
+                    language,
+                    "默认开启：直接打字即可搜索。关闭后，方向键、翻页键和 Esc 仍操作面板，未进入搜索框时文字留给原应用。两种模式都不主动抢焦点。",
+                    "On by default: type to search immediately. When off, arrows, Page Up/Down, and Esc still control the panel; typing stays in the original app until you focus search. Neither mode takes focus.",
+                ))
+                .checked(state.panel_keyboard_capture.value)
+                .disabled(state.panel_keyboard_capture.pending)
+                .on_change(move |enabled, _, cx| {
+                    let _ = owner.update(cx, |view, cx| {
+                        view.save_pending(
+                            |view| &mut view.panel_keyboard_capture,
+                            true,
+                            *enabled,
+                            Command::SetPanelKeyboardCapture,
+                            cx,
+                        );
+                    });
+                })
+        });
         panel
             .when_some(
                 crate::capabilities::global_shortcut_unavailable_reason(language),

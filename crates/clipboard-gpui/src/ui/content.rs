@@ -6,6 +6,10 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(windows)]
+        if !self.panel_keyboard_capture.value {
+            self.sync_panel_keyboard_scope(window, cx);
+        }
         if self.legacy_migration_visible() {
             self.favorite_drop.bounds.set(None);
             native_window::set_click_activate_bounds(window, None);

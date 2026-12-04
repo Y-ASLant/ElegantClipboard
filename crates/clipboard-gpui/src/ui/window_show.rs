@@ -29,6 +29,7 @@ impl ClipboardView {
                 };
                 interceptor.begin_session(
                     origin,
+                    self.panel_keyboard_capture.value,
                     self.hotkey.as_ref(),
                     self.paste_hotkeys.as_ref(),
                 );

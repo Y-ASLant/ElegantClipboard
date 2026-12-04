@@ -2,7 +2,7 @@ use super::*;
 #[cfg(target_os = "linux")]
 use clipboard_platform::key_intercept::{self, InterceptedKey, InterceptedText};
 #[cfg(windows)]
-use clipboard_platform::key_intercept::{PanelInput, PanelInputEvent};
+use clipboard_platform::key_intercept::{PanelInput, PanelInputEvent, PanelKeyboardScope};
 
 #[cfg(target_os = "linux")]
 const ACTIVATION_POLL: Duration = Duration::from_millis(20);
@@ -24,6 +24,7 @@ impl ClipboardView {
                         session,
                         input,
                         is_held,
+                        search_only,
                     } => cx.update(|window, cx| {
                         let Some(view) = view.upgrade() else { return };
                         let panel = view.read(cx);
@@ -32,6 +33,9 @@ impl ClipboardView {
                             .as_ref()
                             .is_some_and(|hook| hook.accepts_input(session))
                         {
+                            return;
+                        }
+                        if search_only && !panel.passive_search_focused(window, cx) {
                             return;
                         }
                         match input {
@@ -48,6 +52,10 @@ impl ClipboardView {
                                     }),
                                     cx,
                                 );
+                                let panel = view.read(cx);
+                                if !panel.panel_keyboard_capture.value {
+                                    panel.sync_panel_keyboard_scope(window, cx);
+                                }
                             }
                             PanelInput::Text {
                                 text,
@@ -87,6 +95,29 @@ impl ClipboardView {
     }
 
     #[cfg(windows)]
+    fn passive_search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.window_show_task.is_none()
+            && !window.is_window_active()
+            && !self.onboarding_visible()
+            && !self.legacy_migration_visible()
+            && self.search.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn sync_panel_keyboard_scope(&self, window: &Window, cx: &App) {
+        if let Some(hook) = &self.key_interceptor {
+            let scope = if self.panel_keyboard_capture.value {
+                PanelKeyboardScope::Full
+            } else if self.passive_search_focused(window, cx) {
+                PanelKeyboardScope::Search
+            } else {
+                PanelKeyboardScope::Navigation
+            };
+            hook.set_keyboard_scope(scope);
+        }
+    }
+
+    #[cfg(windows)]
     fn handle_passive_text(
         &mut self,
         text: String,
@@ -95,7 +126,7 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let from_list = self.list_focus.is_focused(window);
+        let from_list = self.panel_keyboard_capture.value && self.list_focus.is_focused(window);
         if unmodified_space && self.batch_mode && from_list {
             if !is_held {
                 self.toggle_focused_batch_mark(window, cx);
