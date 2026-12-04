@@ -50,7 +50,9 @@ impl SettingsWindowView {
                 ),
         );
         #[cfg(windows)]
-        let panel = panel.child(self.win_v_setting(state, pending, cx)).child({
+        let panel = panel.child(self.win_v_setting(state, pending, cx));
+        #[cfg(any(windows, target_os = "linux"))]
+        let panel = panel.when(cfg!(windows) || state.key_interceptor.is_some(), |panel| panel.child({
             let owner = self.owner.clone();
             settings_toggle(cx, Switch::new("panel-keyboard-capture"))
                 .label(tr(language, "唤出时接管键盘", "Capture keyboard when shown"))
@@ -72,7 +74,7 @@ impl SettingsWindowView {
                         );
                     });
                 })
-        });
+        }));
         panel
             .when_some(
                 crate::capabilities::global_shortcut_unavailable_reason(language),

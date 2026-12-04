@@ -71,6 +71,14 @@ impl ClipboardView {
 
         #[cfg(not(windows))]
         {
+            #[cfg(target_os = "linux")]
+            if !self.panel_keyboard_capture.value
+                && let Some(hook) = &self.key_interceptor
+            {
+                hook.set_keyboard_scope(
+                    clipboard_platform::key_intercept::PanelKeyboardScope::Navigation,
+                );
+            }
             // Preserve native restore handling on Unix; Windows updates the hidden
             // window's restore placement before restoring it instead.
             if native_window::is_window_minimized(window) {

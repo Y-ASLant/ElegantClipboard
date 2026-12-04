@@ -162,7 +162,15 @@ impl ClipboardView {
             let (sender, receiver) = async_channel::bounded(32);
             let interceptor = if tray.is_ok() {
                 native_window::window_id(window).and_then(|handle| {
-                    KeyInterceptor::start(sender, handle)
+                    #[cfg(target_os = "linux")]
+                    let started = KeyInterceptor::start(
+                        sender,
+                        handle,
+                        service.initial_preferences.panel_keyboard_capture,
+                    );
+                    #[cfg(windows)]
+                    let started = KeyInterceptor::start(sender, handle);
+                    started
                         .inspect_err(|error| tracing::warn!(%error, "Key forwarding unavailable"))
                         .ok()
                 })
@@ -340,14 +348,10 @@ impl ClipboardView {
             _sequence_hotkey_events: _sequence_hotkey_events_task,
             _outside_click_monitor: outside_click_monitor.ok().flatten(),
             _outside_click_events: outside_click_events,
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             key_interceptor,
-            #[cfg(target_os = "linux")]
-            _key_interceptor: key_interceptor,
             #[cfg(not(target_os = "macos"))]
             _key_intercept_events: key_intercept_events,
-            #[cfg(target_os = "linux")]
-            typing_activation: None,
             exiting,
             history: HistoryState::default(),
             file_card_info: HashMap::new(),

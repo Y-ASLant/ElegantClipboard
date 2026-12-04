@@ -182,7 +182,7 @@ impl ClipboardView {
                         "Failed to save keyboard capture setting",
                     ),
                 );
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 self.sync_panel_keyboard_scope(window, cx);
                 true
             }

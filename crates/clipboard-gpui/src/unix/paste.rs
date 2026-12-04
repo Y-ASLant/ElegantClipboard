@@ -52,7 +52,7 @@ impl PendingPaste {
         })
     }
 
-    pub fn try_send(&self) -> Result<bool> {
+    fn validate_destination(&self) -> Result<()> {
         if !desktop::target_alive(self.target) {
             bail!("目标窗口已关闭，内容已复制，请手动粘贴");
         }
@@ -62,6 +62,16 @@ impl PendingPaste {
         if clipboard_sequence()? != self.sequence {
             bail!("剪贴板内容已变化，已取消自动粘贴，请检查后手动粘贴");
         }
+        Ok(())
+    }
+
+    pub fn try_send(
+        &self,
+        #[cfg(target_os = "linux")] interceptor: Option<
+            &clipboard_platform::key_intercept::KeyInterceptor,
+        >,
+    ) -> Result<bool> {
+        self.validate_destination()?;
         let trigger_held = self
             .wait
             .trigger_shortcut
@@ -78,7 +88,16 @@ impl PendingPaste {
             ReadyResult::Waiting => return Ok(false),
             ReadyResult::Ready => {}
         }
-        desktop::send_paste(self.paste_key, self.wait.allows_held_modifiers())?;
+        let deliver = || desktop::send_paste(self.paste_key, self.wait.allows_held_modifiers());
+        #[cfg(target_os = "linux")]
+        if let Some(interceptor) = interceptor {
+            interceptor.without_grabs(|| {
+                self.validate_destination()?;
+                deliver()
+            })?;
+            return Ok(true);
+        }
+        deliver()?;
         Ok(true)
     }
 }

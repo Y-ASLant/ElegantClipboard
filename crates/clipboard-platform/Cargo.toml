@@ -33,6 +33,7 @@ windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
 notify-rust = { version = "=4.18.2", default-features = false, features = ["z"] }
 clipboard-rs = { workspace = true, features = ["wayland"] }
 x11rb = { version = "0.13", features = ["xtest", "xinput", "shape", "xfixes", "res"] }
+xkeysym = "0.2.1"
 url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]

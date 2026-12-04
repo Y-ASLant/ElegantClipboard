@@ -182,7 +182,7 @@ pub fn run(
                 KeyBinding::new("delete", RemoveSelectedTodo, Some("TodoList")),
                 KeyBinding::new("backspace", RemoveSelectedTodo, Some("TodoList")),
             ]);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             cx.bind_keys([KeyBinding::new(
                 "ctrl-shift-f",
                 ActivateSearchInput,

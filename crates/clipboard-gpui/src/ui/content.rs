@@ -6,7 +6,7 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if !self.panel_keyboard_capture.value {
             self.sync_panel_keyboard_scope(window, cx);
         }
@@ -39,14 +39,19 @@ impl ClipboardView {
                 this.dismiss_or_hide(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                // Keyboard navigation must not move the Windows foreground away from the paste target.
+                // X11/Windows can focus the search control without taking native focus.
                 #[cfg(windows)]
                 this.focus_search(window, cx);
+                #[cfg(target_os = "linux")]
+                if this.key_interceptor.is_some() {
+                    this.focus_search(window, cx);
+                    return;
+                }
                 #[cfg(not(windows))]
                 this.focus_search_for_input(window, cx);
             }))
             .map(|root| {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 let root =
                     root.on_action(cx.listener(|this, _: &ActivateSearchInput, window, cx| {
                         this.focus_search_for_input(window, cx);
@@ -121,6 +126,14 @@ impl ClipboardView {
                                 )
                             })
                             .child(Styled::h(search, px(visual::CONTROL_HEIGHT)))
+                            .map(|container| {
+                                #[cfg(any(windows, target_os = "linux"))]
+                                let container = container
+                                    .when(self.key_interceptor.is_some(), |container| {
+                                        container.child(self.passive_search_caret())
+                                    });
+                                container
+                            })
                             .child(
                                 canvas(
                                     |bounds, window, _| {

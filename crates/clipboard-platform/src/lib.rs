@@ -16,7 +16,7 @@ mod instance;
 #[cfg(windows)]
 #[path = "windows/key_intercept.rs"]
 pub mod key_intercept;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 mod key_intercept_types;
 pub mod launch_env;
 #[cfg(target_os = "linux")]

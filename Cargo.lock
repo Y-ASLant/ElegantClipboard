@@ -979,6 +979,7 @@ dependencies = [
  "windows-core 0.62.2",
  "winreg",
  "x11rb",
+ "xkeysym",
 ]
 
 [[package]]

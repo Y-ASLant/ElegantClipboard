@@ -89,7 +89,10 @@ impl ClipboardView {
                         if !this.paste_state.delivering(request_id) {
                             return true;
                         }
-                        match pending.try_send() {
+                        match pending.try_send(
+                            #[cfg(target_os = "linux")]
+                            this.key_interceptor.as_ref(),
+                        ) {
                             Ok(false) => return false,
                             Ok(true) => {
                                 if sound::enabled(

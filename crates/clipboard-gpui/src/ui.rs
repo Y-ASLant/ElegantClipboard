@@ -212,7 +212,7 @@ gpui_kit::actions!(
     ]
 );
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 gpui_kit::actions!(history, [ActivateSearchInput]);
 
 #[derive(Clone)]
@@ -316,14 +316,10 @@ struct ClipboardView {
     _sequence_hotkey_events: Task<()>,
     _outside_click_monitor: Option<OutsideClickMonitor>,
     _outside_click_events: Task<()>,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     key_interceptor: Option<KeyInterceptor>,
-    #[cfg(target_os = "linux")]
-    _key_interceptor: Option<KeyInterceptor>,
     #[cfg(not(target_os = "macos"))]
     _key_intercept_events: Task<()>,
-    #[cfg(target_os = "linux")]
-    typing_activation: Option<Task<()>>,
     exiting: Rc<Cell<bool>>,
     history: HistoryState,
     file_card_info: HashMap<i64, FileCardInfo>,
