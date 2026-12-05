@@ -5,10 +5,11 @@ use std::{
 
 use anyhow::{Result, anyhow, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ureq::{Agent, Body, Proxy, SendBody, http, tls::TlsConfig};
+use ureq::{Agent, Body, SendBody, http, tls::TlsConfig};
 use url::Url;
 
-use super::{ProxyMode, WebDavConnection};
+use super::WebDavConnection;
+use crate::http_proxy;
 
 const RESOURCE_TYPE: &[u8] = b"<propfind xmlns=\"DAV:\"><prop><resourcetype/></prop></propfind>";
 
@@ -57,15 +58,7 @@ impl DavClient {
             .map_err(|_| anyhow!("Invalid WebDAV credentials"))?;
         authorization.set_sensitive(true);
 
-        let proxy = match connection.proxy {
-            ProxyMode::System => system_proxy(&base),
-            ProxyMode::None => None,
-            ProxyMode::Custom => {
-                let address = connection.proxy_url.trim();
-                ensure!(!address.is_empty(), "Enter a custom WebDAV proxy address");
-                Some(Proxy::new(address).map_err(|_| anyhow!("Invalid WebDAV proxy address"))?)
-            }
-        };
+        let proxy = http_proxy::configure(connection.proxy, &connection.proxy_url, &base)?;
         let agent = Agent::config_builder()
             .proxy(proxy)
             .tls_config(
@@ -310,76 +303,6 @@ fn status_error(method: &str, status: http::StatusCode) -> anyhow::Error {
         ),
         _ => anyhow!("WebDAV {method} returned HTTP {code}"),
     }
-}
-
-#[cfg(windows)]
-fn windows_proxy_settings() -> Option<(String, String)> {
-    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-
-    let key = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-        .ok()?;
-    if key.get_value::<u32, _>("ProxyEnable").ok()? == 0 {
-        return None;
-    }
-    let server: String = key.get_value("ProxyServer").ok()?;
-    if server.trim().is_empty() {
-        return None;
-    }
-    let exclusions = key.get_value("ProxyOverride").unwrap_or_default();
-    Some((server, exclusions))
-}
-
-#[cfg(windows)]
-fn windows_proxy(base: &Url, servers: &str, exclusions: &str) -> Option<Proxy> {
-    let host = base.host_str()?;
-    let local = matches!(base.host(), Some(url::Host::Domain(domain)) if !domain.contains('.'));
-    if exclusions.split([';', ',']).any(|rule| {
-        let rule = rule.trim().to_ascii_lowercase();
-        (rule == "<local>" && local)
-            || rule == host
-            || (rule.starts_with('.') && host.ends_with(&rule))
-            || rule.split_once('*').is_some_and(|(prefix, suffix)| {
-                host.len() >= prefix.len() + suffix.len()
-                    && host.starts_with(prefix)
-                    && host.ends_with(suffix)
-            })
-    }) {
-        return None;
-    }
-    let servers = servers.trim();
-    if !servers.contains('=') {
-        return Proxy::new(servers).ok();
-    }
-    let entries = || {
-        servers.split(';').filter_map(|part| {
-            let (protocol, address) = part.split_once('=')?;
-            let address = address.trim();
-            (!address.is_empty()).then(|| (protocol.trim(), address))
-        })
-    };
-    if let Some((_, address)) =
-        entries().find(|(scheme, _)| scheme.eq_ignore_ascii_case(base.scheme()))
-    {
-        return Proxy::new(address).ok();
-    }
-    let (_, address) = entries().find(|(scheme, _)| scheme.eq_ignore_ascii_case("socks"))?;
-    if address.contains("://") {
-        Proxy::new(address).ok()
-    } else {
-        Proxy::new(&format!("socks5://{address}")).ok()
-    }
-}
-
-fn system_proxy(_base: &Url) -> Option<Proxy> {
-    #[cfg(windows)]
-    if let Some((servers, exclusions)) = windows_proxy_settings() {
-        let environment = std::env::var("NO_PROXY")
-            .or_else(|_| std::env::var("no_proxy"))
-            .unwrap_or_default();
-        return windows_proxy(_base, &servers, &format!("{exclusions};{environment}"));
-    }
-    Proxy::try_from_env()
 }
 
 #[cfg(test)]

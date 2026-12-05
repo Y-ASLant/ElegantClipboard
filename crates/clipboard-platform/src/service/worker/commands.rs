@@ -568,6 +568,7 @@ impl Worker {
             }
             Command::ConfigureWebDav(config) => return self.configure_webdav(config),
             Command::RunWebDav(action) => return self.start_webdav(action, false),
+            Command::Translation(command) => return self.handle_translation(command),
             Command::Pause(paused) => return self.handle_pause(paused),
         }
         self.snapshot()

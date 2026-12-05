@@ -6,7 +6,7 @@ mod settings;
 mod upload;
 
 pub(crate) use settings::{DEVICE_KEY, LAST_SYNC_KEY};
-pub use settings::{ProxyMode, WebDavConfig, WebDavConnection};
+pub use settings::{WebDavConfig, WebDavConnection};
 
 use anyhow::{Context, Result, ensure};
 use clipboard_core::{

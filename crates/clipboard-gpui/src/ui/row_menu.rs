@@ -21,6 +21,7 @@ pub(super) fn history_menu_item(
         HistoryMenuAction::Copy | HistoryMenuAction::CopyPath => IconName::Copy,
         HistoryMenuAction::CopyAsFile | HistoryMenuAction::SaveAs(_) => IconName::File,
         HistoryMenuAction::Reveal => IconName::ExternalLink,
+        HistoryMenuAction::Translate => IconName::FileText,
         HistoryMenuAction::ToggleFavorite => IconName::Heart,
         HistoryMenuAction::TogglePin { .. } => IconName::Pin,
         HistoryMenuAction::MoveToGroup => IconName::Folder,
@@ -176,6 +177,9 @@ impl ClipboardView {
             HistoryMenuAction::CopyPath => self.copy_or_paste_path(id, window, cx),
             HistoryMenuAction::CopyAsFile => self.copy_or_paste_image_file(id, window, cx),
             HistoryMenuAction::Edit => self.open_editor(id, true, window, cx),
+            HistoryMenuAction::Translate => {
+                self.start_translation(clipboard_platform::TranslationSource::History(id), cx)
+            }
             HistoryMenuAction::EditNote => self.open_editor(id, false, window, cx),
             HistoryMenuAction::Reveal => {
                 self.send(Command::RevealInExplorer(id), cx);
@@ -238,6 +242,8 @@ impl ClipboardView {
         let pinned = item.pinned_in(favorite_only);
         let entity = cx.entity();
         let text_like = kind.is_some_and(|kind| kind.is_text_like());
+        let can_translate = text_like && self.translation.config.enabled;
+        let translation_busy = self.translation.busy();
         let language = self.language;
         let batch_mode = self.batch_mode;
         let can_paste = self.paste_state.target().is_some() && self._tray.is_some();
@@ -413,6 +419,15 @@ impl ClipboardView {
                                     entity.clone(),
                                     id,
                                     HistoryMenuAction::Edit,
+                                ))
+                            })
+                            .when(can_translate, |menu| {
+                                menu.item(history_menu_item(
+                                    tr(language, "翻译", "Translate"),
+                                    translation_busy,
+                                    entity.clone(),
+                                    id,
+                                    HistoryMenuAction::Translate,
                                 ))
                             })
                             .item(history_menu_item(

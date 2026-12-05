@@ -68,6 +68,7 @@ impl Worker {
                 return self.fail_application_reset(error.to_string());
             }
             self.webdav.reset();
+            self.translation.reset();
         }
         if scope.history {
             match self.history.clear_all_with_media(&self.images_dir) {

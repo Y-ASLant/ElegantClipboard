@@ -70,6 +70,7 @@ mod settings_retention;
 mod settings_shortcuts;
 mod settings_storage;
 mod settings_todos;
+mod settings_translation;
 mod settings_webdav;
 mod settings_window;
 mod settings_window_effect;
@@ -92,6 +93,8 @@ mod todo_layout;
 mod todo_motion;
 mod todo_notice;
 mod todos;
+mod translation_events;
+mod translation_window;
 mod update_events;
 mod view_init;
 mod webdav_events;
@@ -272,6 +275,7 @@ enum HistoryMenuAction {
     CopyPath,
     CopyAsFile,
     Edit,
+    Translate,
     EditNote,
     Reveal,
     SaveAs(String),
@@ -300,6 +304,7 @@ enum HistoryConfirmation {
 struct ClipboardView {
     service: Service,
     webdav: webdav_events::WebDavState,
+    translation: translation_events::TranslationUi,
     main_window: AnyWindowHandle,
     _tray: Option<TrayIcon>,
     tray_sender: async_channel::Sender<TrayCommand>,
@@ -542,6 +547,7 @@ enum SettingsPage {
     Theme,
     Data,
     WebDav,
+    Translation,
     AppFilter,
     Audio,
     Shortcuts,
@@ -565,6 +571,7 @@ struct SettingsWindowView {
     language: LanguagePreference,
     page: SettingsPage,
     webdav: settings_webdav::WebDavForm,
+    translation: settings_translation::TranslationForm,
     shortcut_input: Option<Entity<InputState>>,
     shortcut_editing: Option<ShortcutTarget>,
     shortcut_capture_focus: FocusHandle,

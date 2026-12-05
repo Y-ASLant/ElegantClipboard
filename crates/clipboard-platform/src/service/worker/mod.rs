@@ -34,10 +34,12 @@ mod retention;
 mod settings;
 mod stash;
 pub(crate) mod transient;
+mod translation;
 mod update;
 mod webdav;
 
 use stash::StashedClipboard;
+pub(super) use translation::TranslationWorker;
 pub(super) use webdav::WebDavWorker;
 
 #[cfg(test)]
@@ -67,6 +69,7 @@ pub(super) struct Worker {
     pub(super) snapshot_pending: bool,
     pub(super) events: async_channel::Sender<Event>,
     pub(super) webdav: WebDavWorker,
+    pub(super) translation: TranslationWorker,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

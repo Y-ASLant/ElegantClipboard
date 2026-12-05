@@ -8,5 +8,5 @@ pub mod key_intercept;
 pub mod outside_click;
 mod shortcut;
 pub mod source_app;
-mod x11;
+pub(crate) mod x11;
 mod xdnd;

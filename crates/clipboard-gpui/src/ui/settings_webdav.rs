@@ -6,7 +6,10 @@ use super::settings_common::{
 };
 use super::*;
 use clipboard_core::webdav::SyncSelection;
-use clipboard_platform::webdav::{ProxyMode, WebDavAction, WebDavConfig, WebDavConnection};
+use clipboard_platform::{
+    http_proxy::ProxyMode,
+    webdav::{WebDavAction, WebDavConfig, WebDavConnection},
+};
 use gpui_kit::component::{
     checkbox::Checkbox,
     input::{InputContentType, NumberInput},

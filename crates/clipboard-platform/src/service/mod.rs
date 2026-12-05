@@ -26,6 +26,7 @@ pub(crate) mod read_html;
 #[path = "../windows/read_image.rs"]
 mod read_image;
 mod todo_clock;
+mod translation;
 mod watcher;
 mod worker;
 
@@ -44,6 +45,7 @@ pub use protocol::{
     CapturedClipboard, Command, CopyFormat, CopyMode, CopyPurpose, DataSizeInfo, Event,
     FailureKind, LegacyMigrationReport, LegacyMigrationStatus, ResetApplicationScope, UpdateStatus,
 };
+pub use translation::{TranslationCommand, TranslationEvent, TranslationSource};
 
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,7 @@ use std::{
 };
 
 use super::*;
+use crate::http_proxy::ProxyMode;
 
 const COLLECTION: &str = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
 
@@ -227,29 +228,4 @@ fn rejects_redirect_without_using_target_or_exposing_its_credentials() {
     assert!(!error.contains("secret"));
     assert!(matches!(target.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
     worker.join().unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_system_proxy_routes_by_scheme_and_bypasses_local_servers() {
-    let proxy = "http=plain.proxy.test:8080;https=secure.proxy.test:8443";
-    let exclusions = "<local>;127.*;*.internal.test";
-    let http = Url::parse("http://dav.example.test/").unwrap();
-    let https = Url::parse("https://dav.example.test/").unwrap();
-    assert_eq!(
-        windows_proxy(&http, proxy, exclusions).unwrap().host(),
-        "plain.proxy.test"
-    );
-    assert_eq!(
-        windows_proxy(&https, proxy, exclusions).unwrap().host(),
-        "secure.proxy.test"
-    );
-    assert!(windows_proxy(&http, "https=secure.proxy.test:8443", exclusions).is_none());
-    for url in [
-        "http://localhost/",
-        "http://127.0.0.1:8800/",
-        "https://dav.internal.test/",
-    ] {
-        assert!(windows_proxy(&Url::parse(url).unwrap(), proxy, exclusions).is_none());
-    }
 }

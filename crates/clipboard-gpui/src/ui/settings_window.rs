@@ -56,11 +56,21 @@ impl SettingsWindowView {
             let language = owner.language;
             let revision = owner.webdav.revision;
             let webdav = (revision != this.webdav.revision).then(|| owner.webdav.config.clone());
+            let translation_revision = owner.translation.revision;
+            let translation = (translation_revision != this.translation.revision)
+                .then(|| owner.translation.config.clone());
             let language_changed = language != this.language;
             this.language = language;
             this.sync_font_selects(&fonts, language, language_changed, window, cx);
             if let Some(config) = webdav {
                 this.webdav.sync_saved(&config, revision, window, cx);
+            }
+            if let Some(config) = translation {
+                this.translation
+                    .sync_saved(&config, translation_revision, window, cx);
+            }
+            if language_changed {
+                this.translation.sync_language(language, window, cx);
             }
             cx.notify();
         });
@@ -199,6 +209,11 @@ impl SettingsWindowView {
         let revision = state.revision;
         let config = state.config.clone();
         let webdav = settings_webdav::WebDavForm::new(&config, revision, window, cx);
+        let state = &entity.read(cx).translation;
+        let revision = state.revision;
+        let config = state.config.clone();
+        let translation =
+            settings_translation::TranslationForm::new(&config, revision, language, window, cx);
         Self {
             owner,
             _owner_subscription: subscription,
@@ -206,6 +221,7 @@ impl SettingsWindowView {
             language,
             page,
             webdav,
+            translation,
             shortcut_input: None,
             shortcut_editing: None,
             shortcut_capture_focus: cx.focus_handle(),

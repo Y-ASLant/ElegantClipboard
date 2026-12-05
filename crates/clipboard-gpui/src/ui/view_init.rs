@@ -331,9 +331,12 @@ impl ClipboardView {
             service.initial_webdav.clone(),
             service.initial_webdav_last_sync.clone(),
         );
+        let translation =
+            translation_events::TranslationUi::new(service.initial_translation.clone(), window, cx);
         Self {
             service,
             webdav,
+            translation,
             main_window,
             _tray: tray.ok(),
             tray_sender,

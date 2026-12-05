@@ -6,13 +6,14 @@ use gpui_kit::component::{
 };
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::General,
         Self::Display,
         Self::Todos,
         Self::Theme,
         Self::Data,
         Self::WebDav,
+        Self::Translation,
         Self::AppFilter,
         Self::Audio,
         Self::Shortcuts,
@@ -27,6 +28,7 @@ impl SettingsPage {
             Self::Theme => tr(language, "外观", "Appearance"),
             Self::Data => tr(language, "数据", "Data"),
             Self::WebDav => tr(language, "WebDAV 同步", "WebDAV sync"),
+            Self::Translation => tr(language, "翻译", "Translation"),
             Self::AppFilter => tr(language, "应用过滤", "App filter"),
             Self::Audio => tr(language, "音效", "Audio"),
             Self::Shortcuts => tr(language, "快捷键", "Shortcuts"),
@@ -42,6 +44,7 @@ impl SettingsPage {
             Self::Theme => IconName::Palette,
             Self::Data => IconName::HardDrive,
             Self::WebDav => IconName::RefreshCw,
+            Self::Translation => IconName::FileText,
             Self::AppFilter => IconName::Search,
             Self::Audio => IconName::Bell,
             Self::Shortcuts => IconName::SquareTerminal,
@@ -211,6 +214,14 @@ const SECTIONS: &[Section] = &[
         description_chinese: "",
         description_english: "",
         content: SettingsWindowView::settings_webdav_actions,
+    },
+    Section {
+        page: SettingsPage::Translation,
+        chinese: "翻译",
+        english: "Translation",
+        description_chinese: "",
+        description_english: "",
+        content: SettingsWindowView::settings_translation_content,
     },
     Section {
         page: SettingsPage::AppFilter,

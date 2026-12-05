@@ -4,10 +4,11 @@ use super::{
     capture::{CaptureState, WatchHandler},
     data_directory,
     queue::{CaptureFeedback, CommandQueue},
-    worker::{WebDavWorker, Worker},
+    worker::{TranslationWorker, WebDavWorker, Worker},
 };
 use crate::instance::InstanceSignal;
 use crate::sequence::current_sequence;
+use crate::translation::TranslationConfig;
 use crate::webdav::{LAST_SYNC_KEY, WebDavConfig};
 use anyhow::Result;
 use clipboard_core::{
@@ -43,6 +44,7 @@ pub struct Service {
     pub initial_preferences: PreferenceSnapshot,
     pub initial_webdav: WebDavConfig,
     pub initial_webdav_last_sync: Option<String>,
+    pub initial_translation: TranslationConfig,
 }
 
 impl Service {
@@ -108,6 +110,13 @@ impl Service {
         let initial_webdav = WebDavConfig::load(&webdav_settings)?;
         let initial_webdav_last_sync = webdav_settings.get(LAST_SYNC_KEY)?;
         let webdav = WebDavWorker::new(initial_webdav.clone(), webdav_settings, stop.clone());
+        let translation_settings = SettingsRepository::new(&db);
+        let initial_translation = TranslationConfig::load(&translation_settings)?;
+        let translation = TranslationWorker::new(
+            initial_translation.clone(),
+            translation_settings,
+            stop.clone(),
+        );
         let monitor_types = initial_preferences.monitor_types;
         let app_filter = initial_preferences.app_filter.clone();
         let mut service = Self {
@@ -124,6 +133,7 @@ impl Service {
             initial_preferences,
             initial_webdav,
             initial_webdav_last_sync,
+            initial_translation,
             data_dir,
         };
         let worker_state = state.clone();
@@ -158,6 +168,7 @@ impl Service {
                     snapshot_pending: false,
                     events: worker_events,
                     webdav,
+                    translation,
                 };
                 if let Err(error) = worker.maintain_retention() {
                     worker_feedback.error(format!("执行保留策略失败：{error}"));
@@ -184,6 +195,9 @@ impl Service {
                         }
                         worker_feedback.flush(&worker.events);
                         if let Err(error) = worker.tick_webdav() {
+                            worker_feedback.error(error.to_string());
+                        }
+                        if let Err(error) = worker.tick_translation() {
                             worker_feedback.error(error.to_string());
                         }
                         if let Err(error) = worker.flush_capture_snapshot() {

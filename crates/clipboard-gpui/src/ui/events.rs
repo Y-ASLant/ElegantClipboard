@@ -329,6 +329,7 @@ impl ClipboardView {
                 last_sync,
                 result,
             } => self.apply_webdav_finished(action, automatic, last_sync, result, cx),
+            Event::Translation(event) => self.apply_translation_event(event, window, cx),
             Event::DatabaseOptimized(size) => {
                 self.database_maintenance_pending = false;
                 self.data_size = Some(size);

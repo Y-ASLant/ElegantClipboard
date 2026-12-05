@@ -248,7 +248,7 @@ fn digest(value: impl Hash) -> u64 {
     hash.finish()
 }
 
-fn write_verified(
+pub(super) fn write_verified(
     clipboard: &ClipboardContext,
     contents: Vec<ClipboardContent>,
     ignored: &mut u32,

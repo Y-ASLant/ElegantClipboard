@@ -1,3 +1,4 @@
+use super::{TranslationCommand, TranslationEvent};
 use crate::source_app;
 use crate::update::ReleaseInfo;
 use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
@@ -292,6 +293,7 @@ pub enum Command {
     ExportBackup(PathBuf),
     ConfigureWebDav(Box<WebDavConfig>),
     RunWebDav(WebDavAction),
+    Translation(TranslationCommand),
     Reorder {
         from: i64,
         to: i64,
@@ -593,6 +595,7 @@ pub enum Event {
         last_sync: Option<String>,
         result: Result<WebDavReport, String>,
     },
+    Translation(TranslationEvent),
     BackgroundError(String),
     CommandFailed {
         kind: FailureKind,

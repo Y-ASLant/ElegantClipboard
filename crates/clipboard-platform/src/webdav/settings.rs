@@ -1,24 +1,7 @@
 use super::http::DavClient;
+use crate::http_proxy::ProxyMode;
 use anyhow::{Result, ensure};
 use clipboard_core::{database::SettingsRepository, webdav::SyncSelection};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ProxyMode {
-    #[default]
-    System,
-    None,
-    Custom,
-}
-
-impl ProxyMode {
-    fn key(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::None => "none",
-            Self::Custom => "custom",
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct WebDavConnection {
@@ -98,11 +81,7 @@ impl WebDavConfig {
                 username: get("webdav_username")?.unwrap_or_default(),
                 password: get("webdav_password")?.unwrap_or_default(),
                 remote_dir: get("webdav_remote_dir")?.unwrap_or(default.connection.remote_dir),
-                proxy: match get("webdav_proxy_mode")?.as_deref() {
-                    Some("none") => ProxyMode::None,
-                    Some("custom") => ProxyMode::Custom,
-                    _ => ProxyMode::System,
-                },
+                proxy: ProxyMode::from_key(&get("webdav_proxy_mode")?.unwrap_or_default()),
                 proxy_url: get("webdav_proxy_url")?.unwrap_or_default(),
                 accept_invalid_certs: boolean("webdav_accept_invalid_certs", false)?,
             },

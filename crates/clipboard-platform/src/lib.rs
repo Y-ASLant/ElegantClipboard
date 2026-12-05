@@ -11,6 +11,7 @@ pub mod elevation;
 pub mod external_drag;
 #[cfg(windows)]
 pub mod hotkey;
+pub mod http_proxy;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
@@ -48,6 +49,7 @@ pub use macos::{autostart, desktop, external_drag, hotkey, outside_click, source
 mod instance;
 mod sequence;
 mod service;
+pub mod translation;
 pub mod update;
 pub mod webdav;
 pub use sequence::clipboard_sequence;

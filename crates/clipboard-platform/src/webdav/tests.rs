@@ -1,4 +1,5 @@
 use super::*;
+use crate::http_proxy::ProxyMode;
 use clipboard_core::{
     database::{Database, SettingsRepository},
     webdav::SyncSelection,

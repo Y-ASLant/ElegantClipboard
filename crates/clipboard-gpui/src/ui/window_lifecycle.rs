@@ -63,6 +63,10 @@ impl ClipboardView {
         let mut changed = clear_handle_if_id(&mut self.history_menu_window, window_id);
         changed |= clear_handle_if_id(&mut self.settings_window, window_id);
         changed |= clear_handle_if_id(&mut self.hover_popup, window_id);
+        if clear_handle_if_id(&mut self.translation.window, window_id) {
+            self.translation.document = None;
+            changed = true;
+        }
         if self
             .editor_window
             .take_if(|handle| handle.window_id() == window_id)
