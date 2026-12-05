@@ -249,6 +249,8 @@ impl ClipboardView {
             }
             Err(error) => {
                 self.editor_error = Some(error.clone());
+                self.note_input
+                    .update(cx, |input, cx| input.set_disabled(false, cx));
                 self.set_feedback_message(format!(
                     "{}: {error}",
                     tr(self.language, "保存备注失败", "Failed to save note")
@@ -397,6 +399,7 @@ impl ClipboardView {
             self.open_editor_window(window, cx, None);
         } else {
             self.note_original = Some(self.note_input.update(cx, |input, cx| {
+                input.set_disabled(false, cx);
                 input.set_value(note, window, cx);
                 input.text().clone()
             }));

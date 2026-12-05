@@ -37,7 +37,17 @@ impl ClipboardView {
                 }));
                 self.is_error = false;
             }
-            Ok(()) => {}
+            Ok(()) => {
+                self.set_feedback_message(
+                    tr(
+                        self.language,
+                        "顺序已保存，但当前列表已切换",
+                        "The order was saved, but the list has changed.",
+                    )
+                    .into(),
+                );
+                self.is_error = false;
+            }
             Err(error) => {
                 self.set_feedback_message(error);
                 self.is_error = true;
@@ -102,13 +112,15 @@ impl ClipboardView {
             return false;
         }
         self.favorite_drop.hovered.set(false);
-        self.send(
+        if self.send(
             Command::SetFavorite {
                 id: drag.id,
                 favorite: !drag.favorite_only,
             },
             cx,
-        );
+        ) {
+            self.start_favorite_flash(drag.id, cx);
+        }
         cx.notify();
         true
     }
@@ -139,6 +151,41 @@ impl ClipboardView {
         )
     }
 
+    fn commit_history_reorder(
+        &mut self,
+        drag: &HistoryDrag,
+        target: DropTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.send(
+            Command::Reorder {
+                from: drag.id,
+                to: target.id,
+                after: target.after,
+                favorite_only: drag.favorite_only,
+                group_id: drag.group_id,
+                generation: drag.generation,
+            },
+            cx,
+        ) {
+            return;
+        }
+        self.drag_motion.update(
+            Some((drag.id, target)),
+            |id| self.history.item_index(id),
+            &self.row_offsets,
+        );
+        self.reorder_pending = true;
+        self.drop_target = Some(target);
+        let placement = self.drag_motion.to;
+        self.reorder_before.clear();
+        self.reorder_before
+            .extend(self.history.items.loaded().map(|(index, item)| {
+                let shift = placement.map_or(0., |p| p.shift(index, &self.row_offsets));
+                (item.id, f32::from(self.row_offsets[index]) + shift)
+            }));
+    }
+
     pub(super) fn drop_history_card(&mut self, drag: &HistoryDrag, cx: &mut Context<Self>) {
         if self.native_drag_active() {
             return;
@@ -156,36 +203,26 @@ impl ClipboardView {
                 .into(),
             );
             self.is_error = true;
-        } else if let Some(target) = target.filter(|target| {
-            target.id != drag.id
-                && self.history.items.loaded().any(|(_, item)| {
-                    item.id == target.id && item.pinned_in(drag.favorite_only) == drag.pinned
-                })
-        }) && self.send(
-            Command::Reorder {
-                from: drag.id,
-                to: target.id,
-                after: target.after,
-                favorite_only: drag.favorite_only,
-                group_id: drag.group_id,
-                generation: drag.generation,
-            },
-            cx,
-        ) {
-            self.drag_motion.update(
-                Some((drag.id, target)),
-                |id| self.history.item_index(id),
-                &self.row_offsets,
-            );
-            self.reorder_pending = true;
-            self.drop_target = Some(target);
-            let placement = self.drag_motion.to;
-            self.reorder_before.clear();
-            self.reorder_before
-                .extend(self.history.items.loaded().map(|(index, item)| {
-                    let shift = placement.map_or(0., |p| p.shift(index, &self.row_offsets));
-                    (item.id, f32::from(self.row_offsets[index]) + shift)
-                }));
+        } else if let Some(target) = target {
+            let loaded_pin = self
+                .history
+                .items
+                .loaded()
+                .find(|(_, item)| item.id == target.id)
+                .map(|(_, item)| item.pinned_in(drag.favorite_only));
+            if target.id != drag.id && loaded_pin == Some(drag.pinned) {
+                self.commit_history_reorder(drag, target, cx);
+            } else if loaded_pin.is_some_and(|pinned| pinned != drag.pinned) {
+                self.set_feedback_message(
+                    tr(
+                        self.language,
+                        "只能在同一置顶分区内排序",
+                        "Reorder stays within the same pinned section.",
+                    )
+                    .into(),
+                );
+                self.is_error = true;
+            }
         }
         cx.notify();
     }

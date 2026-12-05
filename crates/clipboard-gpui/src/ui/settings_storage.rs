@@ -20,10 +20,12 @@ impl SettingsWindowView {
         let data_dir = clipboard_platform::display_path(&owner_state.service.data_dir);
         let path_prefix = tr(language, "保存位置：", "Save location: ");
         let relocate_owner = self.owner.clone();
+        let webdav_busy = owner_state.webdav.busy();
         let path_busy = owner_state.data_import_phase.is_some()
             || clear_all_pending
             || export_pending
-            || maintenance_pending;
+            || maintenance_pending
+            || webdav_busy;
 
         settings_stack()
             .child(self.data_stats_card(
@@ -83,9 +85,12 @@ impl SettingsWindowView {
                             .h(px(visual::CONTROL_HEIGHT_LARGE))
                             .label(tr(language, "整理", "Optimize"))
                             .accessibility_label(tr(language, "整理数据库", "Optimize database"))
-                            .disabled(data_size_pending || maintenance_pending)
+                            .disabled(data_size_pending || maintenance_pending || webdav_busy)
                             .on_click(move |_, _, cx| {
                                 let _ = optimize_owner.update(cx, |owner, cx| {
+                                    if owner.webdav_blocks_local_data(cx) {
+                                        return;
+                                    }
                                     if owner.send(Command::OptimizeDatabase, cx) {
                                         owner.database_maintenance_pending = true;
                                         cx.notify();
@@ -113,14 +118,16 @@ impl SettingsWindowView {
                             .h(px(visual::CONTROL_HEIGHT_LARGE))
                             .label(tr(language, "导出备份", "Export backup"))
                             .accessibility_label(tr(language, "导出备份", "Export backup"))
-                            .disabled(export_pending)
+                            .disabled(export_pending || webdav_busy)
                             .on_click(move |_, _, cx| {
                                 let _ = export_owner.update(cx, |owner, cx| {
                                     owner.start_export(cx);
                                 });
                             }),
                     )
-                    .child(self.clear_all_history_button(language, clear_all_pending)),
+                    .child(
+                        self.clear_all_history_button(language, clear_all_pending || webdav_busy),
+                    ),
             )
             .into_any_element()
     }
@@ -330,7 +337,7 @@ impl SettingsWindowView {
                 ImportSource::Backup,
             ),
         ];
-        let busy = phase.is_some() || reset_pending;
+        let busy = phase.is_some() || reset_pending || owner.webdav.busy();
         let progress = phase.map(|phase| self.render_data_import_progress(language, phase, cx));
         settings_stack()
             .child(

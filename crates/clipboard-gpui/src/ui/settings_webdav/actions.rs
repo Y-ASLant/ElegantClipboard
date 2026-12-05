@@ -51,7 +51,13 @@ impl SettingsWindowView {
                 .outline()
                 .label(caption)
                 .disabled(disabled || (action != WebDavAction::Test && !state.config.enabled))
-                .on_click(cx.listener(move |this, _, _, cx| this.run_webdav_action(action, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if action == WebDavAction::Download {
+                        this.confirm_webdav_download(window, cx);
+                    } else {
+                        this.run_webdav_action(action, cx);
+                    }
+                }))
         };
         let save_error = self.webdav.validation_error.map(str::to_owned).or_else(|| {
             state.save_error.as_ref().map(|error| {
@@ -171,6 +177,51 @@ impl SettingsWindowView {
         let _ = self
             .owner
             .update(cx, |owner, cx| owner.configure_webdav(config, cx));
+    }
+
+    fn confirm_webdav_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.weak_entity();
+        let language = self.language;
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let submit = settings.clone();
+            let keyboard = settings.clone();
+            dialog_shell(dialog, cx)
+                .title(dialog_title(
+                    tr(language, "下载并合并？", "Download and merge?"),
+                    cx,
+                ))
+                .child(dialog_copy().child(tr(
+                    language,
+                    "服务器快照会合并进本地历史，不会删除已有记录。快照里的设置要重启后才生效。",
+                    "The server snapshot merges into local history and does not delete existing items. Settings in the snapshot apply after a restart.",
+                )))
+                .footer(
+                    dialog_footer(cx)
+                        .child(
+                            Button::new("webdav-download-cancel")
+                                .outline()
+                                .label(tr(language, "取消", "Cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("webdav-download-confirm")
+                                .danger()
+                                .label(tr(language, "下载并合并", "Download and merge"))
+                                .on_click(move |_, window, cx| {
+                                    let _ = submit.update(cx, |view, cx| {
+                                        view.run_webdav_action(WebDavAction::Download, cx);
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
+                .on_ok(move |_, _, cx| {
+                    let _ = keyboard.update(cx, |view, cx| {
+                        view.run_webdav_action(WebDavAction::Download, cx);
+                    });
+                    true
+                })
+        });
     }
 
     fn run_webdav_action(&mut self, action: WebDavAction, cx: &mut Context<Self>) {

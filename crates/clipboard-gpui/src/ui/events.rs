@@ -100,15 +100,14 @@ impl ClipboardView {
                 generation,
                 result,
             } => self.apply_reordered(from, generation, result, cx),
-            Event::Status(message) => {
-                if visible_completion(&message) {
-                    false
-                } else {
+            Event::Status(message) => match status_feedback(&message) {
+                None => false,
+                Some(is_error) => {
                     self.set_feedback_message(localize_service_message(self.language, message));
-                    self.is_error = false;
+                    self.is_error = is_error;
                     true
                 }
-            }
+            },
             Event::Copied {
                 id,
                 purpose,
@@ -503,6 +502,8 @@ impl ClipboardView {
             FailureKind::Other if self.note_save_pending => {
                 self.note_save_pending = false;
                 self.editor_error = Some(message.clone());
+                self.note_input
+                    .update(cx, |input, cx| input.set_disabled(false, cx));
                 window.refresh();
             }
             FailureKind::TodoDeskNote | FailureKind::Other | FailureKind::SaveAs(_) => {}
@@ -520,4 +521,35 @@ fn visible_completion(message: &str) -> bool {
     message == "已打开数据目录"
         || message == "已在资源管理器中定位"
         || message.starts_with("已在资源管理器中定位第一项，共")
+        || message == "已添加到收藏"
+        || message == "已取消收藏"
+}
+
+/// `None`：界面已经能看到结果，不发通知。`Some(true)`：只完成一部分，按失败通知。
+fn status_feedback(message: &str) -> Option<bool> {
+    if visible_completion(message) {
+        None
+    } else if message.starts_with("部分原生格式") {
+        Some(true)
+    } else {
+        Some(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{status_feedback, visible_completion};
+
+    #[test]
+    fn partial_format_status_notifies_as_an_error_and_visible_favorites_stay_quiet() {
+        assert_eq!(status_feedback("部分原生格式未写回：CF_HTML"), Some(true));
+        assert_eq!(
+            status_feedback("部分原生格式未保存：Foo（太大）"),
+            Some(true)
+        );
+        assert!(visible_completion("已添加到收藏"));
+        assert_eq!(status_feedback("已取消收藏"), None);
+        assert_eq!(status_feedback("已打开数据目录"), None);
+        assert_eq!(status_feedback("其他状态"), Some(false));
+    }
 }

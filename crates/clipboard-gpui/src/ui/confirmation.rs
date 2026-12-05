@@ -48,6 +48,9 @@ impl ClipboardView {
         {
             return;
         }
+        if self.webdav_blocks_local_data(cx) {
+            return;
+        }
         self.clear_all_error = None;
         if self.send(Command::ClearAllHistory, cx) {
             self.clear_all_pending = true;

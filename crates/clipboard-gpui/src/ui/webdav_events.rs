@@ -40,6 +40,26 @@ impl WebDavState {
 }
 
 impl ClipboardView {
+    /// WebDAV 正在保存或传输时，移动、清空或收紧本地历史会和快照互相覆盖。
+    pub(super) fn webdav_blocks_local_data(&self, cx: &App) -> bool {
+        if !self.webdav.busy() {
+            return false;
+        }
+        Self::notify_webdav_data_lock(self.language, cx);
+        true
+    }
+
+    pub(super) fn notify_webdav_data_lock(language: LanguagePreference, cx: &App) {
+        Self::show_desktop_notice(
+            tr(
+                language,
+                "WebDAV 同步进行中，请稍后再更改本地数据。",
+                "WebDAV sync is running. Change local data after it finishes.",
+            ),
+            cx,
+        );
+    }
+
     pub(super) fn configure_webdav(&mut self, config: WebDavConfig, cx: &mut Context<Self>) {
         if self.webdav.busy() || self.webdav.config == config {
             return;
@@ -72,7 +92,7 @@ impl ClipboardView {
     pub(super) fn apply_webdav_configured(
         &mut self,
         result: Result<Box<WebDavConfig>, String>,
-        cx: &App,
+        _cx: &App,
     ) -> bool {
         self.webdav.saving = false;
         match result {
@@ -82,10 +102,6 @@ impl ClipboardView {
                 self.webdav.save_error = None;
                 self.webdav.manual_error = None;
                 self.webdav.automatic_error = None;
-                Self::show_desktop_notice(
-                    tr(self.language, "WebDAV 设置已保存", "WebDAV settings saved"),
-                    cx,
-                );
             }
             Err(error) => self.webdav.save_error = Some(error),
         }
@@ -154,11 +170,23 @@ impl ClipboardView {
                 report: Some(report),
             } => {
                 self.webdav.restart_needed |= report.settings_changed;
-                format!(
+                let merged = format!(
                     "{}: {}",
                     tr(language, "WebDAV 已合并条目", "Items merged from WebDAV"),
                     report.items
-                )
+                );
+                if report.settings_changed {
+                    format!(
+                        "{merged} {}",
+                        tr(
+                            language,
+                            "其中的设置需要重启后生效。",
+                            "Settings in it apply after a restart.",
+                        )
+                    )
+                } else {
+                    merged
+                }
             }
             WebDavReport::Downloaded { report: None } => tr(
                 language,

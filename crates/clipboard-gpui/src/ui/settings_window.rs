@@ -284,8 +284,10 @@ impl SettingsWindowView {
             if next == owner.app_filter.value {
                 return true;
             }
+            // 上一轮还在保存时，pending 本来就是 true，不能当成这次已经收下。
+            let idle = !owner.app_filter.pending;
             owner.save_app_filter(next, cx);
-            owner.app_filter.pending
+            idle && owner.app_filter.pending
         });
         if accepted {
             self.app_filter_error = false;

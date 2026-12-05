@@ -227,6 +227,11 @@ impl ClipboardView {
         {
             return;
         }
+        // 槽位键是一次新的复制。进行中的投递由上面的 pending 守卫留着；
+        // 两条之间的空档要明确取消队列，不能静默丢掉剩余条目。
+        if self.paste_state.sequence_remaining().is_some() {
+            self.cancel_sequence(cx);
+        }
         let request_id = self
             .paste_state
             .begin_quick(event.target, event.slot, event.favorite);

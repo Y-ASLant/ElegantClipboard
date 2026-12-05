@@ -69,6 +69,9 @@ impl ClipboardView {
         if self.export_pending {
             return;
         }
+        if self.webdav_blocks_local_data(cx) {
+            return;
+        }
         self.export_pending = true;
         self.pick_path_and_send(
             "ElegantClipboard_backup.zip",

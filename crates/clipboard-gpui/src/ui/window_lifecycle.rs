@@ -259,8 +259,14 @@ impl ClipboardView {
         let Some((interrupted, was_active)) = self.paste_state.deactivate(foreground) else {
             return;
         };
+        let lost_paste =
+            interrupted.request_id.is_some() || interrupted.sequence || interrupted.merge;
         self.apply_paste_interruption(interrupted);
-        if was_active {
+        if !was_active {
+            return;
+        }
+        // 只是点回原应用时目标失效即可，不必每次都弹通知。
+        if lost_paste {
             self.set_feedback_message(
                 tr(
                     self.language,
@@ -270,8 +276,8 @@ impl ClipboardView {
                 .into(),
             );
             self.is_error = false;
-            cx.notify();
         }
+        cx.notify();
     }
 
     pub(super) fn close_history_menu(&mut self, cx: &mut App) -> bool {

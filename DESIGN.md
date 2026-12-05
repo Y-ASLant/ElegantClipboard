@@ -291,7 +291,7 @@ Philosophy: **refined and restrained** — official GPUI Kit components for cata
 ### Signature: Hover preview
 - Transparent, mouse-passthrough, non-activating layer; no title bar or path footer.
 - HTML via markdown TextView path; images scale with Ctrl+wheel; external info tag for type/size/zoom hints.
-- Opens after ~300ms hover; closes 600ms after leaving card and preview.
+- Opens after ~300ms hover; closes as soon as the pointer leaves the source card. The layer is mouse-passthrough, so the pointer cannot enter the preview.
 
 ### Signature: Onboarding
 - Three steps inside the main panel (not a separate wizard window): shortcut, practice on isolated demo data, preferences.

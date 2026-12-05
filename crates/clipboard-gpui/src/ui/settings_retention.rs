@@ -7,6 +7,9 @@ use gpui_kit::component::input::NumberInput;
 
 impl ClipboardView {
     fn save_retention(&mut self, policy: RetentionPolicy, confirmed: bool, cx: &mut Context<Self>) {
+        if self.webdav_blocks_local_data(cx) {
+            return;
+        }
         if !self.retention.pending
             && (!self.retention_saved || policy != self.retention.value)
             && self.send(Command::SetRetention { policy, confirmed }, cx)
@@ -63,7 +66,10 @@ impl SettingsWindowView {
         let Some(owner) = self.owner.upgrade() else {
             return div().into_any_element();
         };
-        let saved = owner.read(cx).retention;
+        let (saved, webdav_busy) = {
+            let owner = owner.read(cx);
+            (owner.retention, owner.webdav.busy())
+        };
         let language = self.language;
         settings_stack()
             .child(
@@ -94,7 +100,7 @@ impl SettingsWindowView {
                         .primary()
                         .h(px(visual::CONTROL_HEIGHT_LARGE))
                         .label(tr(language, "保存保留策略", "Save retention policy"))
-                        .disabled(saved.pending)
+                        .disabled(saved.pending || webdav_busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.request_retention_save(window, cx);
                         })),

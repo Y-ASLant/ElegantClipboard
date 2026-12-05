@@ -20,8 +20,13 @@ impl ClipboardView {
         } else {
             None
         };
-        self.set_feedback_message(localize_service_message(self.language, message));
-        self.is_error = false;
+        // 完整成功由卡片动效或随后的投递结果表达。「请按 Ctrl+V」会在自动回贴时误导用户。
+        if copy_feedback_is_partial(&message) {
+            self.set_feedback_message(localize_service_message(self.language, message));
+            self.is_error = true;
+        } else {
+            self.is_error = false;
+        }
         if sound::enabled(self.audio.value, Sound::Copy, SoundTiming::AfterSuccess) {
             sound::play(Sound::Copy);
         }
@@ -250,5 +255,25 @@ impl ClipboardView {
         if !self.send(Command::Copy { id, mode, purpose }, cx) {
             self.interrupt_paste_except(None);
         }
+    }
+}
+
+fn copy_feedback_is_partial(message: &str) -> bool {
+    message.contains("未写回") || message.contains("按纯文本复制")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_feedback_is_partial;
+
+    #[test]
+    fn only_a_degraded_copy_notifies_before_paste_delivery() {
+        assert!(copy_feedback_is_partial("富文本格式未写回，已按纯文本复制"));
+        assert!(!copy_feedback_is_partial(
+            "已复制，可切换到目标应用按 Ctrl+V 粘贴"
+        ));
+        assert!(!copy_feedback_is_partial(
+            "纯文本已复制，可切换到目标应用按 Ctrl+V 粘贴"
+        ));
     }
 }

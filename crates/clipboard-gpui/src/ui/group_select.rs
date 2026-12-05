@@ -201,6 +201,9 @@ impl ClipboardView {
                     .group_id()
                     .map_or(GroupChoice::Default, GroupChoice::Existing);
                 let options = group_options(&view.groups, view.language, view.history.group_id());
+                let choices: Vec<GroupChoice> =
+                    options.iter().map(|option| option.choice).collect();
+                let key_owner = owner.downgrade();
                 let focus_handles: Vec<_> = options
                     .iter()
                     .enumerate()
@@ -287,24 +290,46 @@ impl ClipboardView {
                     );
                 }
                 let scroll = scroll.clone();
-                let list = rows.on_key_down(move |event, window, cx| {
-                    let current = focus_handles
-                        .iter()
-                        .position(|handle| handle.is_focused(window))
-                        .unwrap_or(0);
-                    let next = match event.keystroke.key.as_str() {
-                        "down" => (current + 1) % focus_handles.len(),
-                        "up" => (current + focus_handles.len() - 1) % focus_handles.len(),
-                        "home" => 0,
-                        "end" => focus_handles.len() - 1,
-                        _ => return,
-                    };
-                    focus_handles[next].focus(window, cx);
-                    // Each preceding option contributes one row and one spacing element.
-                    scroll.scroll_to_item(next * 2);
-                    window.refresh();
-                    cx.stop_propagation();
-                });
+                let list = rows.on_key_down(cx.listener(
+                    move |popover, event: &KeyDownEvent, window, cx| {
+                        if focus_handles.is_empty() {
+                            return;
+                        }
+                        let len = focus_handles.len();
+                        let current = focus_handles
+                            .iter()
+                            .position(|handle| handle.is_focused(window))
+                            .unwrap_or(0);
+                        let next = match event.keystroke.key.as_str() {
+                            "escape" => {
+                                popover.dismiss(window, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "enter" => {
+                                let Some(choice) = choices.get(current).copied() else {
+                                    return;
+                                };
+                                popover.dismiss(window, cx);
+                                let _ = key_owner.update(cx, |view, cx| {
+                                    view.choose_group(choice, window, cx);
+                                });
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "down" => (current + 1) % len,
+                            "up" => (current + len - 1) % len,
+                            "home" => 0,
+                            "end" => len - 1,
+                            _ => return,
+                        };
+                        focus_handles[next].focus(window, cx);
+                        // Each preceding option contributes one row and one spacing element.
+                        scroll.scroll_to_item(next * 2);
+                        window.refresh();
+                        cx.stop_propagation();
+                    },
+                ));
                 v_flex()
                     .occlude()
                     .popover_style(cx)

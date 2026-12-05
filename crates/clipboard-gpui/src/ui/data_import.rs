@@ -98,6 +98,10 @@ impl ClipboardView {
         if view.read(cx).data_import_phase.is_some() {
             return;
         }
+        if view.read(cx).webdav.busy() {
+            ClipboardView::notify_webdav_data_lock(view.read(cx).language, cx);
+            return;
+        }
         let language = view.read(cx).language;
         let title = match source {
             ImportSource::LegacyBackup => tr(
@@ -253,6 +257,10 @@ impl ClipboardView {
             return;
         };
         if view.read(cx).data_import_phase.is_some() {
+            return;
+        }
+        if view.read(cx).webdav.busy() {
+            ClipboardView::notify_webdav_data_lock(view.read(cx).language, cx);
             return;
         }
         let language = view.read(cx).language;
