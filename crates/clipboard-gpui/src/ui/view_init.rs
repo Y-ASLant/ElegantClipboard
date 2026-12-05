@@ -327,8 +327,13 @@ impl ClipboardView {
         let list_owner = cx.entity();
         let list_surface = cx.new(|cx| list_surface::ListSurface::new(&list_owner, cx));
         let list_chrome = cx.new(|cx| list_surface::ListChrome::new(&list_owner, cx));
+        let webdav = webdav_events::WebDavState::new(
+            service.initial_webdav.clone(),
+            service.initial_webdav_last_sync.clone(),
+        );
         Self {
             service,
+            webdav,
             main_window,
             _tray: tray.ok(),
             tray_sender,

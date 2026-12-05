@@ -4,14 +4,15 @@ use super::{
     capture::{CaptureState, WatchHandler},
     data_directory,
     queue::{CaptureFeedback, CommandQueue},
-    worker::Worker,
+    worker::{WebDavWorker, Worker},
 };
 use crate::instance::InstanceSignal;
 use crate::sequence::current_sequence;
+use crate::webdav::{LAST_SYNC_KEY, WebDavConfig};
 use anyhow::Result;
 use clipboard_core::{
     ContentCategory, History,
-    database::Database,
+    database::{Database, SettingsRepository},
     preferences::{PreferenceSnapshot, Preferences},
 };
 use clipboard_rs::WatcherShutdown;
@@ -40,6 +41,8 @@ pub struct Service {
     pub initial_data_warning: Option<String>,
     pub initial_legacy_migration: Option<LegacyMigrationStatus>,
     pub initial_preferences: PreferenceSnapshot,
+    pub initial_webdav: WebDavConfig,
+    pub initial_webdav_last_sync: Option<String>,
 }
 
 impl Service {
@@ -50,8 +53,7 @@ impl Service {
         let data_directory = data_directory::prepare(data_dir)?;
         let data_dir = data_directory.path;
         let instance_lock = data_directory.lock;
-        // Startup happens before entering the GUI event loop; subsequent DB work is
-        // exclusively owned by the worker thread.
+        // Startup precedes the UI event loop; the worker owns subsequent database writes.
         let db = Database::new(data_dir.join("clipboard.db"))?;
         let history = History::new(&db);
         let migration = history.legacy_migration_status(&data_dir)?;
@@ -102,6 +104,10 @@ impl Service {
             ..Default::default()
         }));
         let stop = Arc::new(AtomicBool::new(false));
+        let webdav_settings = SettingsRepository::new(&db);
+        let initial_webdav = WebDavConfig::load(&webdav_settings)?;
+        let initial_webdav_last_sync = webdav_settings.get(LAST_SYNC_KEY)?;
+        let webdav = WebDavWorker::new(initial_webdav.clone(), webdav_settings, stop.clone());
         let monitor_types = initial_preferences.monitor_types;
         let app_filter = initial_preferences.app_filter.clone();
         let mut service = Self {
@@ -116,6 +122,8 @@ impl Service {
             initial_data_warning,
             initial_legacy_migration,
             initial_preferences,
+            initial_webdav,
+            initial_webdav_last_sync,
             data_dir,
         };
         let worker_state = state.clone();
@@ -149,6 +157,7 @@ impl Service {
                     generation: 0,
                     snapshot_pending: false,
                     events: worker_events,
+                    webdav,
                 };
                 if let Err(error) = worker.maintain_retention() {
                     worker_feedback.error(format!("执行保留策略失败：{error}"));
@@ -174,6 +183,9 @@ impl Service {
                             }
                         }
                         worker_feedback.flush(&worker.events);
+                        if let Err(error) = worker.tick_webdav() {
+                            worker_feedback.error(error.to_string());
+                        }
                         if let Err(error) = worker.flush_capture_snapshot() {
                             worker_feedback.error(error.to_string());
                         }

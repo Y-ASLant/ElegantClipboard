@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod mutations;
 mod query;
 mod retention;
+mod webdav;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipboardItem {
@@ -26,6 +27,7 @@ pub struct ClipboardItem {
     pub image_width: Option<i64>,
     pub image_height: Option<i64>,
     pub is_pinned: bool,
+    #[serde(default)]
     pub is_favorite_pinned: bool,
     pub is_favorite: bool,
     pub favorite_order: i64,
@@ -43,6 +45,7 @@ pub struct ClipboardItem {
     pub group_id: Option<i64>,
     /// 最近一次实际采集的原生剪贴板格式名称，与额外载荷独立。
     /// 未保存采集元数据的旧记录为空，不从内容类型推断。
+    #[serde(default)]
     pub formats: Vec<String>,
 }
 

@@ -60,10 +60,14 @@ impl Worker {
         if !scope.any() {
             return self.fail_application_reset("未选择任何重置项");
         }
-        if scope.settings
-            && let Err(error) = self.history.reset_application_settings()
-        {
-            return self.fail_application_reset(error.to_string());
+        if self.webdav.busy() {
+            return self.fail_application_reset("WebDAV 正在同步，请完成后再重置");
+        }
+        if scope.settings {
+            if let Err(error) = self.history.reset_application_settings() {
+                return self.fail_application_reset(error.to_string());
+            }
+            self.webdav.reset();
         }
         if scope.history {
             match self.history.clear_all_with_media(&self.images_dir) {

@@ -35,8 +35,10 @@ mod settings;
 mod stash;
 pub(crate) mod transient;
 mod update;
+mod webdav;
 
 use stash::StashedClipboard;
+pub(super) use webdav::WebDavWorker;
 
 #[cfg(test)]
 pub(super) use capture::filter_observed_capture;
@@ -64,6 +66,7 @@ pub(super) struct Worker {
     pub(super) generation: u64,
     pub(super) snapshot_pending: bool,
     pub(super) events: async_channel::Sender<Event>,
+    pub(super) webdav: WebDavWorker,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -2,6 +2,25 @@ use super::*;
 use rusqlite::{Connection, params_from_iter};
 use std::sync::LazyLock;
 
+// Remote downloads must not change device state, capture policy, system
+// integration, retention, or the next connection's credentials and destination.
+pub(crate) const WEBDAV_KEYS: &[&str] = &[
+    THEME_KEY,
+    THEME_COLOR_KEY,
+    CORNER_RADIUS_KEY,
+    CARD_CORNER_KEY,
+    LANGUAGE_KEY,
+    AUTO_RESET_STATE_KEY,
+    SEARCH_AUTO_FOCUS_KEY,
+    SEARCH_AUTO_CLEAR_KEY,
+    HOVER_PREVIEW_KEY,
+    DISPLAY_KEY,
+    FONT_KEY,
+    AUDIO_KEY,
+    TODO_KEY,
+    WINDOW_EFFECT_KEY,
+];
+
 // Only consumed preferences belong in portable backups.
 // A gpui_ prefix alone does not authorize an obsolete or unknown key.
 const BACKUP_KEYS: &[&str] = &[

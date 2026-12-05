@@ -10,15 +10,20 @@ anyhow.workspace = true
 clipboard-core = { path = "../clipboard-core" }
 
 async-channel.workspace = true
+base64.workspace = true
+blake3.workspace = true
 chrono.workspace = true
 clipboard-rs.workspace = true
 directories.workspace = true
 image.workspace = true
+roxmltree = "0.21.1"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, features = ["socks-proxy"] }
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win.workspace = true
@@ -34,7 +39,6 @@ notify-rust = { version = "=4.18.2", default-features = false, features = ["z"] 
 clipboard-rs = { workspace = true, features = ["wayland"] }
 x11rb = { version = "0.13", features = ["xtest", "xinput", "shape", "xfixes", "res"] }
 xkeysym = "0.2.1"
-url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

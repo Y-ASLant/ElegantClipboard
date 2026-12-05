@@ -11,7 +11,7 @@ mod hover_preview;
 mod snapshot;
 mod types;
 mod window_effect;
-pub(crate) use backup::prune_non_gpui_settings;
+pub(crate) use backup::{WEBDAV_KEYS, prune_non_gpui_settings};
 pub use capture_formats::CaptureFormatPreference;
 pub use hover_preview::*;
 pub use snapshot::PreferenceSnapshot;

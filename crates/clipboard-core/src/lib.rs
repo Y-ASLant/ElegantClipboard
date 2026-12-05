@@ -26,6 +26,7 @@ pub mod search;
 pub mod text_transform;
 pub mod todo_assets;
 mod todos;
+pub mod webdav;
 pub use blob_store::sweep_pending_at;
 pub use files::{
     IMAGE_FILE_EXTENSIONS, MAX_FILE_PATHS, MAX_PATH_LIST_BYTES, image_file_paths,

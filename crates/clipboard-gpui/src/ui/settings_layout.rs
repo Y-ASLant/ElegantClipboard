@@ -6,12 +6,13 @@ use gpui_kit::component::{
 };
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::General,
         Self::Display,
         Self::Todos,
         Self::Theme,
         Self::Data,
+        Self::WebDav,
         Self::AppFilter,
         Self::Audio,
         Self::Shortcuts,
@@ -25,6 +26,7 @@ impl SettingsPage {
             Self::Todos => tr(language, "待办", "TODO"),
             Self::Theme => tr(language, "外观", "Appearance"),
             Self::Data => tr(language, "数据", "Data"),
+            Self::WebDav => tr(language, "WebDAV 同步", "WebDAV sync"),
             Self::AppFilter => tr(language, "应用过滤", "App filter"),
             Self::Audio => tr(language, "音效", "Audio"),
             Self::Shortcuts => tr(language, "快捷键", "Shortcuts"),
@@ -39,6 +41,7 @@ impl SettingsPage {
             Self::Todos => IconName::CircleCheck,
             Self::Theme => IconName::Palette,
             Self::Data => IconName::HardDrive,
+            Self::WebDav => IconName::RefreshCw,
             Self::AppFilter => IconName::Search,
             Self::Audio => IconName::Bell,
             Self::Shortcuts => IconName::SquareTerminal,
@@ -184,6 +187,30 @@ const SECTIONS: &[Section] = &[
         description_chinese: "导入/恢复写入当前保存位置（可先在「本地数据」更改位置），会替换该处历史并重启。旧版 ZIP 只导入历史与媒体；GPUI 备份含设置。「重置应用」可勾选设置、保存位置与历史；默认勾选前两项。",
         description_english: "Import/restore writes into the current save location (change it under Local data first if needed), replaces history there, and restarts. Legacy ZIP: history and media only. GPUI backup includes settings. Reset app lets you choose settings, save location, and history; the first two are checked by default.",
         content: SettingsWindowView::settings_import_content,
+    },
+    Section {
+        page: SettingsPage::WebDav,
+        chinese: "连接",
+        english: "Connection",
+        description_chinese: "",
+        description_english: "",
+        content: SettingsWindowView::settings_webdav_connection,
+    },
+    Section {
+        page: SettingsPage::WebDav,
+        chinese: "同步选项",
+        english: "Sync options",
+        description_chinese: "",
+        description_english: "",
+        content: SettingsWindowView::settings_webdav_selection,
+    },
+    Section {
+        page: SettingsPage::WebDav,
+        chinese: "同步操作",
+        english: "Sync actions",
+        description_chinese: "",
+        description_english: "",
+        content: SettingsWindowView::settings_webdav_actions,
     },
     Section {
         page: SettingsPage::AppFilter,

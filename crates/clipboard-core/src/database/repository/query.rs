@@ -155,7 +155,7 @@ impl ClipboardRepository {
         stmt.query_map(params![start_date], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()
     }
-    fn row_to_item(row: &Row) -> Result<ClipboardItem, rusqlite::Error> {
+    pub(super) fn row_to_item(row: &Row) -> Result<ClipboardItem, rusqlite::Error> {
         Ok(ClipboardItem {
             id: row.get("id")?,
             content_type: row.get("content_type")?,
@@ -191,7 +191,7 @@ impl ClipboardRepository {
 }
 
 /// 按记录 ID 批量回填实际采集的格式名；id 均为整数，直接内联到 IN 列表。
-fn fill_formats(
+pub(super) fn fill_formats(
     conn: &rusqlite::Connection,
     items: &mut [ClipboardItem],
 ) -> Result<(), rusqlite::Error> {

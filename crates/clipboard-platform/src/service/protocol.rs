@@ -1,5 +1,6 @@
 use crate::source_app;
 use crate::update::ReleaseInfo;
+use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
 use anyhow::Result;
 use clipboard_core::{
     ContentCategory, DeletionOutcome, NativeFormatCapture, PreviewContent, TextTransform, Todo,
@@ -289,6 +290,8 @@ pub enum Command {
     ResetApplication(ResetApplicationScope),
     OpenDataDirectory,
     ExportBackup(PathBuf),
+    ConfigureWebDav(Box<WebDavConfig>),
+    RunWebDav(WebDavAction),
     Reorder {
         from: i64,
         to: i64,
@@ -579,6 +582,17 @@ pub enum Event {
     DatabaseOptimized(DataSizeInfo),
     ApplicationSettingsReset(Result<ResetApplicationScope, String>),
     BackupExported(Result<BackupReport, String>),
+    WebDavConfigured(Result<Box<WebDavConfig>, String>),
+    WebDavStarted {
+        action: WebDavAction,
+        automatic: bool,
+    },
+    WebDavFinished {
+        action: WebDavAction,
+        automatic: bool,
+        last_sync: Option<String>,
+        result: Result<WebDavReport, String>,
+    },
     BackgroundError(String),
     CommandFailed {
         kind: FailureKind,

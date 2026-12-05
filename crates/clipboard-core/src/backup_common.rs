@@ -7,7 +7,6 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, Transaction, params};
 use std::{
     collections::HashSet,
-    fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
 };
@@ -37,11 +36,10 @@ pub(crate) struct MediaRow {
     pub payload: Option<String>,
 }
 
-// zip 8.x keeps central-directory entries in an IndexMap and silently replaces
-// earlier entries with the same raw name. Inspect the directory before trusting
-// ZipArchive::len() or by_name() for restore decisions.
+// ZIP readers may silently replace earlier entries with the same raw name.
+// Inspect the directory before trusting ZipArchive::len() or by_name().
 pub(crate) fn check_central_directory_names(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
     start: u64,
     parsed_count: usize,
     max_entries: usize,

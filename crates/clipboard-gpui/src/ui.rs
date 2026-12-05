@@ -70,6 +70,7 @@ mod settings_retention;
 mod settings_shortcuts;
 mod settings_storage;
 mod settings_todos;
+mod settings_webdav;
 mod settings_window;
 mod settings_window_effect;
 mod shortcut_events;
@@ -93,6 +94,7 @@ mod todo_notice;
 mod todos;
 mod update_events;
 mod view_init;
+mod webdav_events;
 #[cfg(windows)]
 mod win_v;
 mod window_lifecycle;
@@ -297,6 +299,7 @@ enum HistoryConfirmation {
 
 struct ClipboardView {
     service: Service,
+    webdav: webdav_events::WebDavState,
     main_window: AnyWindowHandle,
     _tray: Option<TrayIcon>,
     tray_sender: async_channel::Sender<TrayCommand>,
@@ -538,6 +541,7 @@ enum SettingsPage {
     Todos,
     Theme,
     Data,
+    WebDav,
     AppFilter,
     Audio,
     Shortcuts,
@@ -560,6 +564,7 @@ struct SettingsWindowView {
     _owner_release_subscription: Subscription,
     language: LanguagePreference,
     page: SettingsPage,
+    webdav: settings_webdav::WebDavForm,
     shortcut_input: Option<Entity<InputState>>,
     shortcut_editing: Option<ShortcutTarget>,
     shortcut_capture_focus: FocusHandle,

@@ -54,9 +54,14 @@ impl SettingsWindowView {
             let owner = owner.read(cx);
             let fonts = owner.fonts.value.clone();
             let language = owner.language;
+            let revision = owner.webdav.revision;
+            let webdav = (revision != this.webdav.revision).then(|| owner.webdav.config.clone());
             let language_changed = language != this.language;
             this.language = language;
             this.sync_font_selects(&fonts, language, language_changed, window, cx);
+            if let Some(config) = webdav {
+                this.webdav.sync_saved(&config, revision, window, cx);
+            }
             cx.notify();
         });
         let release_subscription = cx.observe_release(&entity, |this, owner, cx| {
@@ -190,12 +195,17 @@ impl SettingsWindowView {
             window,
             cx,
         );
+        let state = &entity.read(cx).webdav;
+        let revision = state.revision;
+        let config = state.config.clone();
+        let webdav = settings_webdav::WebDavForm::new(&config, revision, window, cx);
         Self {
             owner,
             _owner_subscription: subscription,
             _owner_release_subscription: release_subscription,
             language,
             page,
+            webdav,
             shortcut_input: None,
             shortcut_editing: None,
             shortcut_capture_focus: cx.focus_handle(),

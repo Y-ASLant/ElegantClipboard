@@ -49,5 +49,6 @@ mod instance;
 mod sequence;
 mod service;
 pub mod update;
+pub mod webdav;
 pub use sequence::clipboard_sequence;
 pub use service::*;

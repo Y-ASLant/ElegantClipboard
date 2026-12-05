@@ -33,6 +33,7 @@ sha2 = "0.11"
 tempfile = "3.27.0"
 tracing = "0.1.44"
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
+url = "2.5"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "tracing-log"] }
 windows = "0.62.2"
 zstd = "0.14"

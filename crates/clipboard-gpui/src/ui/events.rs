@@ -319,6 +319,16 @@ impl ClipboardView {
             Event::AutostartSaved(result) => self.apply_autostart_saved(result),
             Event::DataSize(result) => self.apply_data_size(result),
             Event::DailyCounts(result) => self.apply_daily_counts(result),
+            Event::WebDavConfigured(result) => self.apply_webdav_configured(result, cx),
+            Event::WebDavStarted { action, automatic } => {
+                self.apply_webdav_started(action, automatic)
+            }
+            Event::WebDavFinished {
+                action,
+                automatic,
+                last_sync,
+                result,
+            } => self.apply_webdav_finished(action, automatic, last_sync, result, cx),
             Event::DatabaseOptimized(size) => {
                 self.database_maintenance_pending = false;
                 self.data_size = Some(size);
