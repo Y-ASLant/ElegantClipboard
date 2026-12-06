@@ -43,6 +43,7 @@ fn history_row_layout(
     display: DisplayPreference,
     font_size: u8,
     search: &str,
+    inline_height: impl Fn(&DbClipboardItem) -> Pixels,
 ) -> (Rc<Vec<gpui_kit::Size<Pixels>>>, Vec<Pixels>) {
     let mut sizes = Vec::with_capacity(items.len());
     let mut offsets = Vec::with_capacity(items.len() + 1);
@@ -58,7 +59,7 @@ fn history_row_layout(
     ));
     for (index, item) in items.iter().enumerate() {
         let mut height = item.as_ref().map_or(gap, |item| {
-            px(history_row_height(item, display, font_size, search))
+            px(history_row_height(item, display, font_size, search)) + inline_height(item)
         });
         if index + 1 == items.len() {
             height += trailing;
@@ -78,15 +79,30 @@ impl ClipboardView {
         if index + 1 == self.row_sizes.len() {
             bottom -= px(visual::last_row_extra(self.display.value.card_density));
         }
+        if let Some(state) = self
+            .history
+            .items
+            .get(index)
+            .and_then(|item| item.as_ref())
+            .and_then(|item| self.translation.inline_for(item))
+        {
+            bottom -= state.height();
+        }
         Some(top..bottom)
     }
 
     pub(super) fn rebuild_row_layout(&mut self) {
+        self.translation.retain_inline(&self.history.items);
         (self.row_sizes, self.row_offsets) = history_row_layout(
             &self.history.items,
             self.display.value,
             self.fonts.value.card_font_size,
             &self.row_search,
+            |item| {
+                self.translation
+                    .inline_for(item)
+                    .map_or(px(0.), |state| state.height())
+            },
         );
         self.drag_motion = DragMotionState::default();
     }

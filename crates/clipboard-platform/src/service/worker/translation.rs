@@ -97,6 +97,7 @@ impl Worker {
         if !config.enabled && !matches!(source, TranslationSource::Test) {
             return Err(TranslationError::Disabled);
         }
+        let history = matches!(source, TranslationSource::History(_));
         let input = match source {
             TranslationSource::History(id) => {
                 let item = self
@@ -143,12 +144,14 @@ impl Worker {
                         bytes: true,
                     });
                 }
-                events
-                    .send_blocking(Event::Translation(TranslationEvent::SourceReady {
-                        id,
-                        text: text.clone(),
-                    }))
-                    .map_err(|_| TranslationError::Disabled)?;
+                if !history {
+                    events
+                        .send_blocking(Event::Translation(TranslationEvent::SourceReady {
+                            id,
+                            text: text.clone(),
+                        }))
+                        .map_err(|_| TranslationError::Disabled)?;
+                }
                 if preview {
                     return Ok(None);
                 }

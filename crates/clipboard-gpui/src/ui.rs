@@ -23,6 +23,7 @@ mod history_events;
 mod history_geometry;
 mod history_list;
 mod history_scroll_top;
+mod history_translation;
 mod hover_content;
 mod hover_curve;
 mod hover_information;
@@ -562,6 +563,8 @@ enum ShortcutTarget {
     Sequence,
     /// 多选切换快捷键。
     BatchMode,
+    /// 划词翻译快捷键；只写入翻译设置草稿，随「保存翻译设置」提交。
+    Translation,
 }
 
 struct SettingsWindowView {

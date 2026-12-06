@@ -188,6 +188,14 @@ impl ClipboardView {
         let card_padding = visual::card_padding(self.display.value.card_density);
         let last = index + 1 == self.history.items.len();
         let row_height = self.row_sizes[index].height;
+        let inline_translation = self.translation.inline_for(item);
+        let translation_open = inline_translation.is_some();
+        let trailing = px(visual::last_row_extra(self.display.value.card_density));
+        let source_height = if let Some(state) = inline_translation {
+            row_height - state.height() - if last { trailing } else { px(0.) }
+        } else {
+            row_height
+        };
         let entity = cx.entity();
         let card_flash = self
             .copy_flash
@@ -220,10 +228,14 @@ impl ClipboardView {
                     cx.stop_propagation();
                 }
             }))
-            .h(row_height)
+            .h(source_height)
             .px(px(PAGE_PADDING))
             .pt(px(card_spacing))
-            .pb(px(if last { PAGE_PADDING } else { card_spacing }))
+            .pb(px(if last && !translation_open {
+                PAGE_PADDING
+            } else {
+                card_spacing
+            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.close_history_menu(cx);
@@ -298,7 +310,11 @@ impl ClipboardView {
                         .absolute()
                         .left(px(3.))
                         .top(px(card_spacing))
-                        .bottom(px(if last { PAGE_PADDING } else { card_spacing }))
+                        .bottom(px(if last && !translation_open {
+                            PAGE_PADDING
+                        } else {
+                            card_spacing
+                        }))
                         .w(px(4.))
                         .rounded_full()
                         .bg(locate_color),
@@ -331,10 +347,17 @@ impl ClipboardView {
                         ))
                     }),
             );
-        let row = self.history_row_menu(row, item, cx);
+        let source = self.history_row_menu(row, item, cx);
         let row = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h(row_height)
             .when(live_drag_source, |row| row.opacity(0.))
-            .child(row);
+            .child(source)
+            .when_some(inline_translation, |row, state| {
+                row.child(self.inline_translation_panel(id, last, state, cx))
+            });
         let positioned = if let Some(offset) = self
             .reorder_offsets
             .get(&id)

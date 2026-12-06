@@ -24,6 +24,7 @@ impl SettingsWindowView {
                 .to_owned(),
             ShortcutTarget::Sequence => state.sequence_hotkey.clone(),
             ShortcutTarget::BatchMode => state.batch_hotkey.value.clone(),
+            ShortcutTarget::Translation => self.translation.selection_shortcut.clone(),
         };
         let shortcut_input = self.shortcut_input.get_or_insert_with(|| {
             cx.new(|cx| InputState::new(window, cx).placeholder("Ctrl+Alt+1"))
@@ -77,6 +78,7 @@ impl SettingsWindowView {
                 owner.select_batch_hotkey(shortcut, cx);
                 owner.batch_hotkey.pending
             }),
+            ShortcutTarget::Translation => false,
         };
         if accepted {
             self.shortcut_editing = None;
@@ -108,20 +110,25 @@ impl SettingsWindowView {
             && !event.keystroke.modifiers.shift
             && !event.keystroke.modifiers.platform
         {
+            if self.shortcut_editing == Some(ShortcutTarget::Translation) {
+                self.shortcut_editing = None;
+            }
             self.shortcut_recording = false;
             self.shortcut_capture_error = None;
             cx.notify();
             return;
         }
         let shift_down = event.keystroke.modifiers.shift || input::shift_pressed();
-        match shortcut_from_keystroke(
-            &event.keystroke,
-            shift_down,
-            self.shortcut_editing == Some(ShortcutTarget::Main)
-                || self.shortcut_editing == Some(ShortcutTarget::Sequence),
-        ) {
+        let main = matches!(
+            self.shortcut_editing,
+            Some(ShortcutTarget::Main | ShortcutTarget::Sequence | ShortcutTarget::Translation)
+        );
+        match shortcut_from_keystroke(&event.keystroke, shift_down, main) {
             Ok(shortcut) => {
-                if let Some(input) = &self.shortcut_input {
+                if self.shortcut_editing == Some(ShortcutTarget::Translation) {
+                    self.translation.selection_shortcut = shortcut;
+                    self.shortcut_editing = None;
+                } else if let Some(input) = &self.shortcut_input {
                     input.update(cx, |input, cx| input.set_value(shortcut, window, cx));
                 }
                 self.shortcut_recording = false;
@@ -130,6 +137,30 @@ impl SettingsWindowView {
             Err(error) => self.shortcut_capture_error = Some(error),
         }
         cx.notify();
+    }
+
+    pub(super) fn shortcut_listen_panel(
+        &self,
+        id: &'static str,
+        language: LanguagePreference,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .track_focus(&self.shortcut_capture_focus)
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .p_2()
+            .child(
+                settings_inline()
+                    .child(tr(language, "请按组合键；按", "Press a shortcut; press"))
+                    .child(shortcut_kbd("Esc").expect("recording cancel key"))
+                    .child(tr(language, "取消录制", "to cancel recording")),
+            )
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.capture_shortcut_key(event, window, cx);
+            }))
     }
 
     pub(super) fn shortcut_editor(
@@ -159,24 +190,7 @@ impl SettingsWindowView {
                     .refine_style(&StyleRefinement::default().h(px(visual::CONTROL_HEIGHT_LARGE))),
             )
             .when(self.shortcut_recording, |panel| {
-                panel.child(
-                    div()
-                        .id("paste-shortcut-recorder")
-                        .track_focus(&self.shortcut_capture_focus)
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().primary)
-                        .p_2()
-                        .child(
-                            settings_inline()
-                                .child(tr(language, "请按组合键；按", "Press a shortcut; press"))
-                                .child(shortcut_kbd("Esc").expect("recording cancel key"))
-                                .child(tr(language, "取消录制", "to cancel recording")),
-                        )
-                        .on_key_down(cx.listener(|this, event, window, cx| {
-                            this.capture_shortcut_key(event, window, cx);
-                        })),
-                )
+                panel.child(self.shortcut_listen_panel("paste-shortcut-recorder", language, cx))
             })
             .when_some(self.shortcut_capture_error.clone(), |panel, error| {
                 panel.child(Alert::error("shortcut-capture-error", error).small())

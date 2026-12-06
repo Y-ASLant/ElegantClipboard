@@ -217,8 +217,8 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         page: SettingsPage::Translation,
-        chinese: "翻译",
-        english: "Translation",
+        chinese: "",
+        english: "",
         description_chinese: "",
         description_english: "",
         content: SettingsWindowView::settings_translation_content,

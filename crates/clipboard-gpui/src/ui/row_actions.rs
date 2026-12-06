@@ -137,6 +137,9 @@ impl ClipboardView {
         let favorite = item.is_favorite;
         let favorite_only = self.history.favorite_only();
         let pinned = item.pinned_in(favorite_only);
+        let translation_open = self.translation.inline_for(item).is_some();
+        let can_translate =
+            item.kind().is_some_and(|kind| kind.is_text_like()) && self.translation.config.enabled;
         div()
             .absolute()
             .top(px(card_padding))
@@ -229,6 +232,24 @@ impl ClipboardView {
                     this.toggle_history_pin(id, favorite_only, cx);
                 },
             ))
+            .when(can_translate, |bar| {
+                bar.child(self.action_button(
+                    "translate",
+                    id,
+                    IconName::FileText,
+                    if translation_open {
+                        tr(self.language, "收起译文", "Hide translation")
+                    } else {
+                        tr(self.language, "翻译", "Translate")
+                    },
+                    !translation_open && self.translation.busy(),
+                    translation_open,
+                    cx,
+                    move |this, _, _, cx| {
+                        this.toggle_inline_translation(id, cx);
+                    },
+                ))
+            })
             .child(self.action_button(
                 "copy",
                 id,

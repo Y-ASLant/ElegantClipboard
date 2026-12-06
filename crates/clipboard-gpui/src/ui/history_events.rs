@@ -384,10 +384,13 @@ impl ClipboardView {
         for id in self.drag_deleted_ids.drain() {
             deleted |= self.history.apply_deleted(id);
         }
+        let inline_resized = self.translation.flush_inline_layout();
         if applied {
             self.history_snapshot_applied(cx);
         } else if deleted {
             self.reconcile_history_rows(cx);
+        } else if inline_resized {
+            self.rebuild_rows_keeping_scroll();
         }
     }
 
