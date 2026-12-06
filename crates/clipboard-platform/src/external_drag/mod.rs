@@ -6,12 +6,13 @@ mod source;
 mod tests;
 
 use anyhow::{Context, Result, bail};
+use parking_lot::Mutex;
 use payload::retain_dropped_image;
 pub use payload::{PreparedExternalDrag, prepare_external_drag, prepare_plain_text};
 use std::{
     cell::Cell,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -431,10 +432,7 @@ pub fn run_external_drag(
     if failed.load(Ordering::Relaxed) {
         bail!("拖放预览更新失败");
     }
-    if let Some(outcome) = *returned
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-    {
+    if let Some(outcome) = *returned.lock() {
         if foreground_changed(input.foreground) {
             return Ok(ExternalDragOutcome::Cancelled);
         }

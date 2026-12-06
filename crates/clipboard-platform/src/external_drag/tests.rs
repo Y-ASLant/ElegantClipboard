@@ -1,8 +1,9 @@
 use super::{payload::retain_dropped_image, *};
 use anyhow::Result;
 use clipboard_core::{History, database::ClipboardItem};
+use parking_lot::Mutex;
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicBool, Ordering},
 };
 use windows::{
@@ -257,9 +258,9 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
         ),
         DRAGDROP_S_DROP
     );
-    assert_eq!(*source.returned.lock().unwrap(), None);
+    assert_eq!(*source.returned.lock(), None);
     assert_eq!(source.continue_at(true, inside), DRAGDROP_S_CANCEL);
-    assert_eq!(*source.returned.lock().unwrap(), None);
+    assert_eq!(*source.returned.lock(), None);
     assert_eq!(
         source.continue_at(
             false,
@@ -271,16 +272,16 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
         DRAGDROP_S_CANCEL
     );
     assert_eq!(
-        *source.returned.lock().unwrap(),
+        *source.returned.lock(),
         Some(ExternalDragOutcome::ReleasedInSource)
     );
-    *source.returned.lock().unwrap() = None;
+    *source.returned.lock() = None;
     assert_eq!(source.continue_at(false, inside), DRAGDROP_S_CANCEL);
     assert_eq!(
-        *source.returned.lock().unwrap(),
+        *source.returned.lock(),
         Some(ExternalDragOutcome::ReturnedToSource)
     );
-    *source.returned.lock().unwrap() = None;
+    *source.returned.lock() = None;
     source.has_left.store(false, Ordering::Relaxed);
     assert_eq!(
         source.continue_at(
@@ -293,7 +294,7 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
         DRAGDROP_S_CANCEL
     );
     assert_eq!(
-        *source.returned.lock().unwrap(),
+        *source.returned.lock(),
         Some(ExternalDragOutcome::ReleasedInSource)
     );
 }

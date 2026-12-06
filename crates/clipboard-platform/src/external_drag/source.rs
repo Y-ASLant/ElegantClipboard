@@ -2,10 +2,13 @@ use super::{
     DragPointerState, ExternalDragOptions, ExternalDragOutcome, contains, foreground_changed,
     move_drag_preview, poll_drag_pointer,
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use parking_lot::Mutex;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use windows::{
     Win32::{
@@ -42,10 +45,7 @@ impl DragSource {
                     pointer.x.saturating_sub(self.options.preview_offset.0),
                     pointer.y.saturating_sub(self.options.preview_offset.1),
                 );
-                let mut last = self
-                    .last_preview_position
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut last = self.last_preview_position.lock();
                 if *last != Some(position) {
                     move_drag_preview(hwnd, position.0, position.1)?;
                     *last = Some(position);
@@ -68,15 +68,11 @@ impl DragSource {
         // Re-entry wins over release: never drop into the source window even
         // when release and the final move arrive in the same OLE iteration.
         if inside && (self.has_left.load(Ordering::Relaxed) || !pointer.left_button_down) {
-            *self
-                .returned
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                Some(if pointer.left_button_down {
-                    ExternalDragOutcome::ReturnedToSource
-                } else {
-                    ExternalDragOutcome::ReleasedInSource
-                });
+            *self.returned.lock() = Some(if pointer.left_button_down {
+                ExternalDragOutcome::ReturnedToSource
+            } else {
+                ExternalDragOutcome::ReleasedInSource
+            });
             return DRAGDROP_S_CANCEL;
         }
         if !inside {

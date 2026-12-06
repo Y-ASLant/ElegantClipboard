@@ -5,7 +5,7 @@ use windows::{
     Data::Xml::Dom::XmlDocument,
     UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
     Win32::{
-        Foundation::PROPERTYKEY,
+        Foundation::{ERROR_NOT_FOUND, PROPERTYKEY},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READWRITE,
@@ -15,7 +15,7 @@ use windows::{
         },
         UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, ShellLink},
     },
-    core::{BSTR, GUID, HRESULT, HSTRING, Interface, PCWSTR},
+    core::{BSTR, GUID, HSTRING, Interface, PCWSTR},
 };
 
 const APP_ID: &str = "com.aslant.ElegantClipboard";
@@ -119,7 +119,7 @@ pub(super) fn show(title: &str, message: &str) -> Result<()> {
         Ok(NotificationSetting::Enabled) => {}
         Ok(_) => bail!("系统已关闭 ElegantClipboard 通知"),
         // 新身份在首次发送前可能还没有系统设置项，仍应尝试 Show。
-        Err(error) if error.code() == HRESULT::from_components(1, 7, 1168) => {}
+        Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => {}
         Err(error) => return Err(error).context("查询 Windows 通知设置失败"),
     }
     let toast = ToastNotification::CreateToastNotification(&document(title, message)?)
