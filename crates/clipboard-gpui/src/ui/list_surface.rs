@@ -40,7 +40,9 @@ impl Render for ListSurface {
                     drop(layout);
                     view.render_todos(cx).into_any_element()
                 } else {
-                    view.list_smooth_scroll.advance(&view.scroll, window);
+                    if view.list_smooth_scroll.advance(&view.scroll) {
+                        window.request_animation_frame();
+                    }
                     let request = if view.card_drag_active(cx) {
                         view.drag_source_id().zip(view.drop_target)
                     } else if view.reorder_pending {

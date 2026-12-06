@@ -197,16 +197,16 @@ impl ClipboardView {
                         .size_full()
                         .child(
                             canvas(
-                                move |bounds, window, _| {
-                                    let owner = owner.clone();
+                                |bounds, window, _| {
+                                    window.insert_hitbox(bounds, HitboxBehavior::Normal).id
+                                },
+                                move |_, hitbox, window, _| {
                                     window.on_mouse_event(
                                         move |event: &ScrollEvent, phase, window, cx| {
                                             if phase != DispatchPhase::Capture
                                                 || event.modifiers.control
+                                                || !hitbox.should_handle_scroll(window)
                                             {
-                                                return;
-                                            }
-                                            if !bounds.contains(&window.mouse_position()) {
                                                 return;
                                             }
                                             let _ = owner.update(cx, |this, cx| {
@@ -215,7 +215,6 @@ impl ClipboardView {
                                         },
                                     );
                                 },
-                                |_, _, _, _| {},
                             )
                             .absolute()
                             .inset_0(),
@@ -256,7 +255,6 @@ impl ClipboardView {
                         .on_scroll(cx.listener(|this, _, _, cx| {
                             this.scroll_to_top_task = None;
                             this.close_hover_preview("history_scrolled", cx);
-                            cx.notify();
                         }))
                         .when(
                             show_history_scroll_to_top(
