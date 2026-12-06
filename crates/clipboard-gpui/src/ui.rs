@@ -412,6 +412,8 @@ struct ClipboardView {
     hover_preference: PendingPref<HoverPreviewPreference>,
     save_as_pending: Option<i64>,
     list_focus: FocusHandle,
+    /// Set when direction keys move the history row. Pointer activation clears it.
+    keyboard_row_actions: bool,
     scroll: VirtualListScrollHandle,
     scroll_to_top_task: Option<Task<()>>,
     scroll_to_top_generation: Option<u64>,

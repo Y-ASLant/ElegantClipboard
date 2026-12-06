@@ -8,7 +8,7 @@ colors:
   primary-text-dark: "#9bc8c3"
   primary-subtle-light: "#e3f0ee"
   primary-subtle-dark: "#1c3330"
-  ring: "#6d9591"
+  ring: "#698986"
   accent-blue: "#185abc"
   accent-orange: "#c2410c"
   accent-rouge: "#9d2933"
@@ -32,7 +32,7 @@ colors:
   material-fill-dark: "#414752"
   danger: "#dc2626"
   danger-dark: "#f87171"
-  success: "#16a34a"
+  success: "#15803d"
   success-dark: "#4ade80"
   warning: "#b45309"
   warning-dark: "#fbbf24"
@@ -153,7 +153,7 @@ Cool zinc neutrals carry structure; a single selectable accent carries all “th
 ### Primary
 - **鸭青 Cyan** (`#1a7770`): Documented default accent fill for primary buttons, progress, drag border, and strong actions. Hover `#17625c`, active `#18524e`. White labels on the fill.
 - **Primary on dark text** (`#9bc8c3`): Accent-colored labels and selected tab text in dark mode (fill itself is too light for body text on frosted washes).
-- **Ring / selection stroke** (`#6d9591`): List active border, selection wash driver, focus-adjacent accent outline. Selection fill uses ring at ~20% light / ~35% dark opacity.
+- **Ring / selection stroke** (light `#698986`, dark `#6d9591`): List active border and focus-adjacent accent outline. The light step is darker on the same hue so a 1px stroke clears 3:1 on white and on the selection wash; dark keeps the muted ring. Selection fill uses that stroke at ~20% light / ~35% dark opacity.
 - **Subtle wash**: light `#e3f0ee`, dark `#1c3330` — selected rows, sidebar accent, drop targets via material-aware tinting.
 
 **Alternate accents** (user setting; same roles, swap the palette): Google Blue `#185abc`, Vibrant Orange `#c2410c`, Rouge 胭脂 `#9d2933`. Runtime code may still cold-start on Google Blue until preference says otherwise; design authority for new work is 鸭青 unless the active preference is another accent.
@@ -164,11 +164,11 @@ Cool zinc neutrals carry structure; a single selectable accent carries all “th
 - **Foreground** (light `#18181b` / dark `#f1f3f5`): Primary ink.
 - **Secondary text** (light `#52525b` / dark `#b5becb`): Metadata, sidebar labels, tab idle, scrollbar thumb base.
 - **Subtle / muted / emphasized / border**: zinc ladder for tracks, secondary buttons, inputs, and hairlines (`#fafafa`→`#e4e4e7` light; `#1b1e23`→`#3a4049` dark).
-- **Material control fill** (light `#f2f3f5` / dark `#414752`): Solid token under segmented selected faces when Frosted/Mica so Kit shadows do not bleed; list/card content uses low ink coverage (~13%) on the system backdrop instead of painting a second full shell.
+- **Material content scrim**: Frosted/Mica list, table, and group fills use the theme surface at 62% (light) or 96% (dark). That keeps body and secondary text at or above 4.5:1 on a fully clear shell against an opposing wallpaper. Hover and selected list/table rows use the opaque subtle and accent fills so they do not open a hole in the scrim. Controls stay ink overlays and do not follow shell opacity.
 
 ### Semantic
 - **Danger**: light `#dc2626` / dark `#f87171`; danger buttons use deeper reds (`#b91c1c`…).
-- **Success**: light `#16a34a` / dark `#4ade80`.
+- **Success**: light `#15803d` / dark `#4ade80`. The light fill matches the success button so a white label clears 4.5:1.
 - **Warning**: light `#b45309` / dark `#fbbf24`.
 - **Overlay scrim**: `#09090b` at 45% light / 70% dark.
 
@@ -264,7 +264,7 @@ Philosophy: **refined and restrained** — official GPUI Kit components for cata
 ### Cards / History rows
 - Variable-height VirtualList rows; text starts top-left with density padding; metadata row 20px along the bottom (time, size, source).
 - Media/file: 48×36 thumb left, title + meta right.
-- Hover reveals 28px floating action strip (select, favorite, pin, copy, delete) — popover surface, hairline, light shadow; hidden while dragging; selection does not force the strip open.
+- Hover, or keyboard focus moved onto the row while the list holds focus, reveals the 28px floating action strip (select, favorite, pin, copy, delete) — popover surface, hairline, light shadow. Hidden while dragging. A pointer click does not open it, and moving the pointer toward the strip does not dismiss a keyboard reveal. Reduce-motion shows and hides the strip immediately.
 - Selected/keyboard target: accent wash + ring border (same target model for pointer and keys).
 - Success flourishes: brief primary-tint mask + check (copy) or heart (favorite) ~500ms; none under reduce-motion; paste/merge/failure do not play the flourish.
 

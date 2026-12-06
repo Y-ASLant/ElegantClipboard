@@ -92,6 +92,7 @@ impl ClipboardView {
             return;
         }
         self.history.selected = Some(id);
+        self.keyboard_row_actions = false;
         window.focus(&self.list_focus, cx);
         let can_paste = self.paste_state.target().is_some_and(|target| {
             self._tray.is_some() && paste::is_external_target(window, target)

@@ -166,17 +166,27 @@ impl ClipboardView {
         } else {
             hover_background
         };
-        let action_opacity = gpui_kit::base::motion::transition(
-            ElementId::from(("history-actions-opacity", id as usize)),
-            if is_hovered && !self.card_drag_active(cx) {
-                1.0_f32
-            } else {
-                0.0
-            },
-            motion,
-            window,
-            cx,
-        );
+        let keyboard_actions = focused
+            && self.keyboard_row_actions
+            && self.list_focus.is_focused(window);
+        let action_target = if (is_hovered || keyboard_actions) && !self.card_drag_active(cx) {
+            1.0_f32
+        } else {
+            0.0
+        };
+        // A mouse move toward the bar must not dismiss a keyboard reveal.
+        // Reduce-motion skips the fade and shows or hides the bar immediately.
+        let action_opacity = if cx.reduce_motion() {
+            action_target
+        } else {
+            gpui_kit::base::motion::transition(
+                ElementId::from(("history-actions-opacity", id as usize)),
+                action_target,
+                motion,
+                window,
+                cx,
+            )
+        };
         let surface = card
             .surface(false, None, cx)
             .bg(background)

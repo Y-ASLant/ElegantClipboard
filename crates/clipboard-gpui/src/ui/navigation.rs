@@ -453,6 +453,7 @@ impl ClipboardView {
         cx: &mut Context<Self>,
     ) {
         self.scroll_to_top_task = None;
+        self.keyboard_row_actions = true;
         if let Some(index) = self.history.select_relative(direction) {
             self.scroll.scroll_to_item(index, strategy);
         }
@@ -496,6 +497,7 @@ impl ClipboardView {
         cx: &mut Context<Self>,
     ) {
         self.scroll_to_top_task = None;
+        self.keyboard_row_actions = true;
         if let Some(index) = self.history.select_index(index) {
             if strategy == ScrollStrategy::Top {
                 self.scroll_to_row(index);

@@ -59,8 +59,11 @@ pub const NORMAL: Duration = Duration::from_millis(200);
 pub const SLOW: Duration = Duration::from_millis(300);
 pub const PREVIEW_REVEAL: Duration = Duration::from_millis(190);
 
-/// List/card fill on Frosted/Mica when the Root stays transparent for DWM blur.
-const MATERIAL_CONTENT_INK_COVERAGE: f32 = 0.13;
+/// Theme-surface scrim on Frosted/Mica. Linear-light alpha of the opaque
+/// surface over black (light) or white (dark) keeps body and secondary text
+/// at or above 4.5:1 even when the shell opacity is 0.
+const MATERIAL_CONTENT_ALPHA_LIGHT: f32 = 0.62;
+const MATERIAL_CONTENT_ALPHA_DARK: f32 = 0.96;
 
 /// 在明暗主题切换后应用；Theme::update 同步控件、语义 token 与底层绘制。
 pub fn apply(cx: &mut App) {
@@ -208,7 +211,11 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
         }
     };
     let content = if has_material {
-        tint(subtle, ink, MATERIAL_CONTENT_INK_COVERAGE)
+        surface.opacity(if dark {
+            MATERIAL_CONTENT_ALPHA_DARK
+        } else {
+            MATERIAL_CONTENT_ALPHA_LIGHT
+        })
     } else {
         surface
     };
@@ -290,9 +297,17 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.button_active = control_pressed;
     colors.muted = control_muted;
     colors.muted_foreground = secondary_text;
-    colors.ring = color(palette.ring);
+    // Light stroke is a darker step of the same hue: a 1px selected border
+    // has to clear 3:1 on white and on the selection wash. Dark keeps the
+    // muted ring; those surfaces already clear 3:1.
+    let stroke = color(if dark {
+        palette.ring
+    } else {
+        palette.ring_light
+    });
+    colors.ring = stroke;
     colors.caret = primary_text;
-    colors.selection = color(palette.ring).opacity(if dark { 0.35 } else { 0.2 });
+    colors.selection = stroke.opacity(if dark { 0.35 } else { 0.2 });
     colors.group_box = content;
     colors.group_box_foreground = foreground;
     colors.accordion = content;
@@ -320,16 +335,25 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.list = content;
     colors.list_head = tint(subtle, ink, 0.16);
     colors.list_even = content;
-    colors.list_hover = content_hover;
-    colors.list_active = selection_surface;
-    colors.list_active_border = color(palette.ring);
+    // Material hover/selection must not replace the scrim with a thin ink wash.
+    colors.list_hover = if has_material { subtle } else { content_hover };
+    colors.list_active = if has_material {
+        accent_subtle
+    } else {
+        selection_surface
+    };
+    colors.list_active_border = stroke;
     colors.table = content;
     colors.table_head = tint(subtle, ink, 0.16);
     colors.table_head_foreground = secondary_text;
     colors.table_even = tint(subtle, ink, 0.08);
-    colors.table_hover = control_hover;
-    colors.table_active = selection_surface;
-    colors.table_active_border = color(palette.ring);
+    colors.table_hover = if has_material { subtle } else { control_hover };
+    colors.table_active = if has_material {
+        accent_subtle
+    } else {
+        selection_surface
+    };
+    colors.table_active_border = stroke;
     colors.table_row_border = content_border;
     colors.table_foot = tint(subtle, ink, 0.16);
     colors.table_foot_foreground = secondary_text;
@@ -376,10 +400,12 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.button_danger_foreground = white;
     colors.button_danger_hover = color(0x991b1b);
     colors.button_danger_active = color(0x7f1d1d);
-    colors.success = color(if dark { 0x4ade80 } else { 0x16a34a });
+    // `#16a34a` with a white label is 3.30:1. Match the success button so the
+    // light fill clears 4.5:1, and keep a darker hover than that fill.
+    colors.success = color(if dark { 0x4ade80 } else { 0x15803d });
     colors.success_foreground = status_fill_foreground;
-    colors.success_hover = color(0x15803d);
-    colors.success_active = color(0x166534);
+    colors.success_hover = color(if dark { 0x15803d } else { 0x166534 });
+    colors.success_active = color(if dark { 0x166534 } else { 0x14532d });
     colors.button_success = color(0x15803d);
     colors.button_success_foreground = white;
     colors.button_success_hover = color(0x166534);
@@ -430,6 +456,7 @@ struct AccentPalette {
     subtle_light: u32,
     subtle_dark: u32,
     ring: u32,
+    ring_light: u32,
 }
 
 fn accent_palette(color: AccentColor) -> AccentPalette {
@@ -443,10 +470,11 @@ fn accent_palette(color: AccentColor) -> AccentPalette {
             subtle_light: 0xffedd5,
             subtle_dark: 0x3b1d0b,
             ring: 0xfb923c,
+            ring_light: 0xcc6a00,
         },
         AccentColor::Cyan => AccentPalette {
             // 鸭青. Fill keeps white label at 5.36:1 on `#ffffff` (sRGB).
-            // Selected stroke is muted so the card outline does not glare.
+            // Light stroke stays on this hue and clears 3:1 on white and on the wash.
             primary: 0x1a7770,
             text_dark: 0x9bc8c3,
             hover: 0x17625c,
@@ -454,6 +482,7 @@ fn accent_palette(color: AccentColor) -> AccentPalette {
             subtle_light: 0xe3f0ee,
             subtle_dark: 0x1c3330,
             ring: 0x6d9591,
+            ring_light: 0x698986,
         },
         AccentColor::Rouge => AccentPalette {
             // 胭脂 `#9d2933`. White label is 7.5:1 on `#ffffff` (sRGB).
@@ -464,6 +493,7 @@ fn accent_palette(color: AccentColor) -> AccentPalette {
             subtle_light: 0xfee4e3,
             subtle_dark: 0x4d2525,
             ring: 0xea9796,
+            ring_light: 0xb96a6a,
         },
         AccentColor::GoogleBlue => AccentPalette {
             // Primary tuned so white fill text clears ~4.5:1 on `#ffffff` (sRGB).
@@ -474,6 +504,107 @@ fn accent_palette(color: AccentColor) -> AccentPalette {
             subtle_light: 0xe8f0fe,
             subtle_dark: 0x1b2a4a,
             ring: 0x8ab4f8,
+            ring_light: 0x5d85c6,
         },
+    }
+}
+
+#[cfg(test)]
+mod contrast {
+    use super::{accent_palette, apply_colors, color};
+    use clipboard_core::preferences::{ThemeColor as AccentColor, WindowEffect};
+    use gpui_kit::component::ThemeColor;
+    use gpui_kit::Rgba;
+
+    fn ratio(a: Rgba, b: Rgba) -> f32 {
+        fn lin(channel: f32) -> f32 {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        let lum = |color: Rgba| {
+            0.2126 * lin(color.r) + 0.7152 * lin(color.g) + 0.0722 * lin(color.b)
+        };
+        let left = lum(a);
+        let right = lum(b);
+        (left.max(right) + 0.05) / (left.min(right) + 0.05)
+    }
+
+    #[test]
+    fn light_selection_stroke_clears_three_to_one() {
+        for (accent, wash) in [
+            (AccentColor::Cyan, 0xe3f0ee),
+            (AccentColor::VibrantOrange, 0xffedd5),
+            (AccentColor::GoogleBlue, 0xe8f0fe),
+            (AccentColor::Rouge, 0xfee4e3),
+        ] {
+            let stroke: Rgba = color(accent_palette(accent).ring_light).into();
+            assert!(ratio(stroke, color(0xffffff).into()) >= 3.0);
+            assert!(ratio(stroke, color(wash).into()) >= 3.0);
+        }
+    }
+
+    #[test]
+    fn light_success_fill_clears_white_label() {
+        let mut colors = ThemeColor::default();
+        apply_colors(
+            &mut colors,
+            false,
+            WindowEffect::Opaque,
+            AccentColor::Cyan,
+        );
+        let fill: Rgba = colors.success.into();
+        assert!(ratio(color(0xffffff).into(), fill) >= 4.5);
+    }
+    #[test]
+    fn material_content_scrim_clears_text_on_an_opposing_backdrop() {
+        fn lin(channel: f32) -> f32 {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn lin_to(channel: f32) -> f32 {
+            if channel <= 0.0031308 {
+                12.92 * channel
+            } else {
+                1.055 * channel.powf(1. / 2.4) - 0.055
+            }
+        }
+        fn lum(color: Rgba) -> f32 {
+            0.2126 * lin(color.r) + 0.7152 * lin(color.g) + 0.0722 * lin(color.b)
+        }
+        fn over(src: Rgba, dst: Rgba) -> Rgba {
+            let mix = |s: f32, d: f32| lin_to(src.a * lin(s) + (1. - src.a) * lin(d));
+            Rgba {
+                r: mix(src.r, dst.r),
+                g: mix(src.g, dst.g),
+                b: mix(src.b, dst.b),
+                a: 1.,
+            }
+        }
+        for (dark, worst, body, secondary) in [
+            (false, 0x000000, 0x18181b, 0x52525b),
+            (true, 0xffffff, 0xf1f3f5, 0xb5becb),
+        ] {
+            let mut colors = ThemeColor::default();
+            apply_colors(&mut colors, dark, WindowEffect::Frosted, AccentColor::Cyan);
+            let backdrop = over(colors.list.into(), color(worst).into());
+            for text in [body, secondary] {
+                let left = lum(color(text).into());
+                let right = lum(backdrop);
+                assert!(
+                    (left.max(right) + 0.05) / (left.min(right) + 0.05) >= 4.5,
+                    "dark={dark}"
+                );
+            }
+            let hover: Rgba = colors.list_hover.into();
+            let active: Rgba = colors.list_active.into();
+            assert!(hover.a >= 1.0 - f32::EPSILON);
+            assert!(active.a >= 1.0 - f32::EPSILON);
+        }
     }
 }

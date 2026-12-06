@@ -445,6 +445,7 @@ impl ClipboardView {
             hover_preference: PendingPref::new(hover_preference),
             save_as_pending: None,
             list_focus,
+            keyboard_row_actions: false,
             scroll: VirtualListScrollHandle::new(),
             scroll_to_top_task: None,
             scroll_to_top_generation: None,
