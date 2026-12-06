@@ -8,6 +8,7 @@ use gpui_kit::component::{
 impl SettingsPage {
     pub(super) const ALL: [Self; 11] = [
         Self::General,
+        Self::Shortcuts,
         Self::Display,
         Self::Todos,
         Self::Theme,
@@ -16,7 +17,6 @@ impl SettingsPage {
         Self::Translation,
         Self::AppFilter,
         Self::Audio,
-        Self::Shortcuts,
         Self::About,
     ];
 
@@ -477,5 +477,19 @@ impl Render for SettingsWindowView {
                     .pages(pages),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod page_order {
+    use super::SettingsPage;
+
+    #[test]
+    fn shortcuts_follow_general_and_indexes_match_the_sidebar() {
+        assert_eq!(SettingsPage::General as usize, 0);
+        assert_eq!(SettingsPage::Shortcuts as usize, 1);
+        for (index, page) in SettingsPage::ALL.into_iter().enumerate() {
+            assert_eq!(page as usize, index);
+        }
     }
 }

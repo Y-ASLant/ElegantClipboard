@@ -140,7 +140,7 @@ Release 以体积优先：`opt-level = "z"`、`lto = "fat"`、`codegen-units = 1
 
 ### 设置窗口
 
-按常规、显示、待办、外观、数据、应用过滤、音效、快捷键和关于分页导航；使用 GPUI Kit `Settings`/`SettingPage`/`SettingGroup`/`SettingItem` 与全宽 GroupBox。
+按常规、快捷键、显示、待办、外观、数据、应用过滤、音效和关于分页导航；使用 GPUI Kit `Settings`/`SettingPage`/`SettingGroup`/`SettingItem` 与全宽 GroupBox。
 
 - **常规**：清理历史免确认（默认关闭）；暂停记录/恢复记录持久化，重启后先恢复状态再启动监听。
 - **显示**：隐藏分类筛选栏；分类标签里「全部」和「收藏」不能关闭，文本、图片、链接和其他可以单独隐藏；紧凑/标准/宽松三档卡片密度；卡片预览行数 1–10；时间、字符数、大小和来源应用分别显隐；时间可选绝对或相对格式。来源图标在后台提取并缓存为 PNG，随备份导出恢复。

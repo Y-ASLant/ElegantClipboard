@@ -545,6 +545,7 @@ struct ClipboardView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsPage {
     General,
+    Shortcuts,
     Display,
     Todos,
     Theme,
@@ -553,7 +554,6 @@ enum SettingsPage {
     Translation,
     AppFilter,
     Audio,
-    Shortcuts,
     About,
 }
 
