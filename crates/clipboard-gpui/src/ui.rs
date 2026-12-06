@@ -31,6 +31,7 @@ mod hover_lifecycle;
 mod hover_popup;
 mod hover_surface;
 mod hover_window;
+mod smooth_scroll;
 use hover_window::HoverPreviewWindowView;
 mod image_assets;
 mod key_intercept;
@@ -415,6 +416,7 @@ struct ClipboardView {
     /// Set when direction keys move the history row. Pointer activation clears it.
     keyboard_row_actions: bool,
     scroll: VirtualListScrollHandle,
+    list_smooth_scroll: smooth_scroll::SmoothScroll,
     scroll_to_top_task: Option<Task<()>>,
     scroll_to_top_generation: Option<u64>,
     scroll_top_position: history_scroll_top::ScrollTopPosition,

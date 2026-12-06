@@ -447,6 +447,7 @@ impl ClipboardView {
             list_focus,
             keyboard_row_actions: false,
             scroll: VirtualListScrollHandle::new(),
+            list_smooth_scroll: smooth_scroll::SmoothScroll::default(),
             scroll_to_top_task: None,
             scroll_to_top_generation: None,
             scroll_top_position: history_scroll_top::ScrollTopPosition::default(),

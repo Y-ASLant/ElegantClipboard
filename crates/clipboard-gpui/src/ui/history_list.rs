@@ -190,10 +190,36 @@ impl ClipboardView {
                 )
             })
             .when(!self.history.items.is_empty(), |container| {
+                let owner = cx.entity().downgrade();
                 container.child(
                     div()
                         .relative()
                         .size_full()
+                        .child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    let owner = owner.clone();
+                                    window.on_mouse_event(
+                                        move |event: &ScrollEvent, phase, window, cx| {
+                                            if phase != DispatchPhase::Capture
+                                                || event.modifiers.control
+                                            {
+                                                return;
+                                            }
+                                            if !bounds.contains(&window.mouse_position()) {
+                                                return;
+                                            }
+                                            let _ = owner.update(cx, |this, cx| {
+                                                this.handle_history_scroll_wheel(event, window, cx);
+                                            });
+                                        },
+                                    );
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
                         .child(
                             v_virtual_list(
                                 cx.entity().clone(),

@@ -325,6 +325,7 @@ impl ClipboardView {
 
     fn center_row(&mut self, index: usize) {
         self.scroll_to_top_task = None;
+        self.list_smooth_scroll.reset();
         if let Some(top) =
             centered_row_scroll(&self.row_offsets, index, self.scroll.bounds().size.height)
         {
@@ -387,11 +388,13 @@ impl ClipboardView {
     }
     pub(super) fn scroll_to_top(&mut self) {
         self.scroll_to_top_task = None;
+        self.list_smooth_scroll.reset();
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     pub(super) fn animate_scroll_to_top(&mut self, cx: &mut Context<Self>) {
         self.scroll_to_top_task = None;
+        self.list_smooth_scroll.reset();
         self.close_hover_preview("scroll_to_top", cx);
         let start = self.scroll.offset();
         if cx.reduce_motion() || start.y >= px(0.) {
@@ -433,6 +436,7 @@ impl ClipboardView {
 
     pub(super) fn scroll_to_row(&mut self, index: usize) {
         self.scroll_to_top_task = None;
+        self.list_smooth_scroll.reset();
         if let Some(offset) = self.row_offsets.get(index) {
             self.scroll.set_offset(point(px(0.), -*offset));
         }

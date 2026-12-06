@@ -397,6 +397,7 @@ impl ClipboardView {
     /// 重建行布局后把滚动恢复到原先可见的那一行，避免重建导致视口跳动。
     pub(super) fn rebuild_rows_keeping_scroll(&mut self) {
         let (top_index, partial) = history_top_row(&self.row_offsets, self.scroll.offset().y);
+        self.list_smooth_scroll.reset();
         self.rebuild_row_layout();
         let new_top = self.row_offsets[top_index.min(self.history.items.len())];
         self.scroll.set_offset(point(px(0.), -(new_top + partial)));
