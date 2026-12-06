@@ -130,7 +130,7 @@ impl TranslationUi {
 
 fn active_shortcut(config: &TranslationConfig) -> Option<&str> {
     (config.enabled && !config.selection_shortcut.is_empty() && selection_supported())
-        .then(|| config.selection_shortcut.as_str())
+        .then_some(config.selection_shortcut.as_str())
 }
 
 fn register_shortcut(

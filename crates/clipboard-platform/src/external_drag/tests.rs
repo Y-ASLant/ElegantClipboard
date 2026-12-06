@@ -1,6 +1,10 @@
 use super::{payload::retain_dropped_image, *};
 use anyhow::Result;
 use clipboard_core::{History, database::ClipboardItem};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use windows::{
     Win32::{
         Foundation::{
@@ -218,17 +222,17 @@ fn image_drop_offers_a_retained_png_copy_before_bitmap_bytes() -> Result<()> {
 #[test]
 fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
     let source = source::DragSource {
-        foreground: HWND::default(),
+        foreground: 0,
         rect: RECT {
             left: 0,
             top: 0,
             right: 100,
             bottom: 100,
         },
-        has_left: Cell::new(false),
-        returned: Rc::new(Cell::new(None)),
-        failed: Rc::new(Cell::new(false)),
-        last_preview_position: Cell::new(None),
+        has_left: AtomicBool::new(false),
+        returned: Arc::new(Mutex::new(None)),
+        failed: Arc::new(AtomicBool::new(false)),
+        last_preview_position: Mutex::new(None),
         options: ExternalDragOptions {
             source_window: 0,
             preview_window: None,
@@ -253,9 +257,9 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
         ),
         DRAGDROP_S_DROP
     );
-    assert_eq!(source.returned.get(), None);
+    assert_eq!(*source.returned.lock().unwrap(), None);
     assert_eq!(source.continue_at(true, inside), DRAGDROP_S_CANCEL);
-    assert_eq!(source.returned.get(), None);
+    assert_eq!(*source.returned.lock().unwrap(), None);
     assert_eq!(
         source.continue_at(
             false,
@@ -267,17 +271,17 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
         DRAGDROP_S_CANCEL
     );
     assert_eq!(
-        source.returned.get(),
+        *source.returned.lock().unwrap(),
         Some(ExternalDragOutcome::ReleasedInSource)
     );
-    source.returned.set(None);
+    *source.returned.lock().unwrap() = None;
     assert_eq!(source.continue_at(false, inside), DRAGDROP_S_CANCEL);
     assert_eq!(
-        source.returned.get(),
+        *source.returned.lock().unwrap(),
         Some(ExternalDragOutcome::ReturnedToSource)
     );
-    source.returned.set(None);
-    source.has_left.set(false);
+    *source.returned.lock().unwrap() = None;
+    source.has_left.store(false, Ordering::Relaxed);
     assert_eq!(
         source.continue_at(
             false,
@@ -289,7 +293,7 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
         DRAGDROP_S_CANCEL
     );
     assert_eq!(
-        source.returned.get(),
+        *source.returned.lock().unwrap(),
         Some(ExternalDragOutcome::ReleasedInSource)
     );
 }

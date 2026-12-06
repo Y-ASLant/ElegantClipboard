@@ -166,9 +166,8 @@ impl ClipboardView {
         } else {
             hover_background
         };
-        let keyboard_actions = focused
-            && self.keyboard_row_actions
-            && self.list_focus.is_focused(window);
+        let keyboard_actions =
+            focused && self.keyboard_row_actions && self.list_focus.is_focused(window);
         let action_target = if (is_hovered || keyboard_actions) && !self.card_drag_active(cx) {
             1.0_f32
         } else {

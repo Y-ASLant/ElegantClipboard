@@ -1,6 +1,9 @@
 use anyhow::{Context, Result};
 use clipboard_core::preferences::LanguagePreference;
-use std::{sync::Mutex, time::Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem},
@@ -38,7 +41,7 @@ pub fn create(
     let builder = builder.with_icon(app_icon()?);
     let tray = builder.build().context("无法启动系统托盘")?;
     let menu_sender = sender.clone();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         let command = match event.id.as_ref() {
             "toggle" => Some(TrayCommand::Toggle),
             "restart" => Some(TrayCommand::Restart),
@@ -50,7 +53,7 @@ pub fn create(
         if let Some(command) = command {
             let _ = menu_sender.try_send(command);
         }
-    }));
+    })));
     let last_left_click = Mutex::new(None::<Instant>);
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if let TrayIconEvent::Click {

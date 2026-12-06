@@ -8,7 +8,13 @@ mod tests;
 use anyhow::{Context, Result, bail};
 use payload::retain_dropped_image;
 pub use payload::{PreparedExternalDrag, prepare_external_drag, prepare_plain_text};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP};
 use windows::Win32::{
     Foundation::{COLORREF, HWND, POINT, RECT},
@@ -402,16 +408,16 @@ pub fn run_external_drag(
             ExternalDragOutcome::Cancelled
         });
     }
-    let returned = Rc::new(Cell::new(None));
-    let failed = Rc::new(Cell::new(false));
+    let returned = Arc::new(Mutex::new(None));
+    let failed = Arc::new(AtomicBool::new(false));
     let data = data_object::data_object(payload.clone());
     let source: IDropSource = source::DragSource {
-        foreground: input.foreground,
+        foreground: input.foreground.0 as isize,
         rect,
-        has_left: Cell::new(!contains(rect, pointer)),
-        returned: returned.clone(),
-        failed: failed.clone(),
-        last_preview_position: Cell::new(None),
+        has_left: AtomicBool::new(!contains(rect, pointer)),
+        returned: Arc::clone(&returned),
+        failed: Arc::clone(&failed),
+        last_preview_position: Mutex::new(None),
         options,
     }
     .into();
@@ -422,10 +428,13 @@ pub fn run_external_drag(
     }
     let mut effect = DROPEFFECT_NONE;
     let result = unsafe { DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect) };
-    if failed.get() {
+    if failed.load(Ordering::Relaxed) {
         bail!("拖放预览更新失败");
     }
-    if let Some(outcome) = returned.get() {
+    if let Some(outcome) = *returned
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
         if foreground_changed(input.foreground) {
             return Ok(ExternalDragOutcome::Cancelled);
         }

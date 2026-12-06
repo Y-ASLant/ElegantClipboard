@@ -2,11 +2,10 @@
 name = "ElegantClipboard"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 
 [build-dependencies]
-embed-resource = "3.0.11"
+embed-resource = "3.0.12"
 
 [dependencies]
 anyhow.workspace = true
@@ -16,17 +15,17 @@ async-channel.workspace = true
 clipboard-platform = { path = "../clipboard-platform" }
 chrono.workspace = true
 gpui-kit.workspace = true
-gpui-kit-markdown-editor = { version = "0.4.1", default-features = false }
-fontdb = "0.23.0"
-htmd = "0.5.6"
+gpui-kit-markdown-editor = { version = "0.5.1", default-features = false }
+fontdb = "0.24.0"
+htmd = "0.7.0"
 indexmap = "2"
 directories.workspace = true
 raw-window-handle.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 image = { workspace = true, features = ["ico"] }
-png = "0.17.16"
-resvg = { version = "0.46", default-features = false }
+png = "0.18.1"
+resvg = { version = "0.50", default-features = false }
 [target.'cfg(windows)'.dependencies]
 tray-icon.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
@@ -38,8 +37,8 @@ objc2-foundation = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-icon = { workspace = true, features = ["libappindicator"] }
-gtk = "0.18"
-x11rb = { version = "0.13", features = ["randr"] }
+gtk = "0.19"
+x11rb = { version = "0.14", features = ["randr"] }
 
 [dev-dependencies]
 tempfile.workspace = true

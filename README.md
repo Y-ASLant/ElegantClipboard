@@ -58,7 +58,7 @@ docs/                  架构决策、功能状态和验收证据
 要求：
 
 - Windows 10/11 x64 + MSVC；或 macOS + Xcode Command Line Tools；或 Linux + 下列系统依赖
-- Rust 1.98 或更高版本，当前系统的原生工具链
+- Rust 1.100 或更高版本，当前系统的原生工具链
 - 检查及打包需要 PowerShell 7（`pwsh`）
 - [`just`](https://github.com/casey/just)（可选，用于下文的快捷命令）
 

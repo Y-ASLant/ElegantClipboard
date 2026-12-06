@@ -1,5 +1,8 @@
 use super::PreparedExternalDrag;
-use std::{cell::Cell, sync::Arc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use windows::{
     Win32::{
         Foundation::{
@@ -98,7 +101,7 @@ impl IDataObject_Impl for DragDataObject_Impl {
         }
         Ok(FormatEnumerator {
             formats: self.formats.iter().map(|(id, _)| *id).collect(),
-            position: Cell::new(0),
+            position: AtomicUsize::new(0),
         }
         .into())
     }
@@ -126,7 +129,7 @@ pub(super) fn format_etc(id: u16) -> FORMATETC {
 #[implement(IEnumFORMATETC)]
 struct FormatEnumerator {
     formats: Vec<u16>,
-    position: Cell<usize>,
+    position: AtomicUsize,
 }
 
 impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
@@ -139,14 +142,14 @@ impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
         if output.is_null() || (count != 1 && fetched.is_null()) {
             return E_POINTER;
         }
-        let start = self.position.get();
+        let start = self.position.load(Ordering::Relaxed);
         let take = (count as usize).min(self.formats.len() - start);
         for (offset, id) in self.formats[start..start + take].iter().enumerate() {
             unsafe {
                 output.add(offset).write(format_etc(*id));
             }
         }
-        self.position.set(start + take);
+        self.position.store(start + take, Ordering::Relaxed);
         if !fetched.is_null() {
             unsafe {
                 *fetched = take as u32;
@@ -159,9 +162,9 @@ impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
         }
     }
     fn Skip(&self, count: u32) -> Result<()> {
-        let start = self.position.get();
+        let start = self.position.load(Ordering::Relaxed);
         let take = (count as usize).min(self.formats.len() - start);
-        self.position.set(start + take);
+        self.position.store(start + take, Ordering::Relaxed);
         if take == count as usize {
             Ok(())
         } else {
@@ -169,13 +172,13 @@ impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
         }
     }
     fn Reset(&self) -> Result<()> {
-        self.position.set(0);
+        self.position.store(0, Ordering::Relaxed);
         Ok(())
     }
     fn Clone(&self) -> Result<IEnumFORMATETC> {
         Ok(FormatEnumerator {
             formats: self.formats.clone(),
-            position: Cell::new(self.position.get()),
+            position: AtomicUsize::new(self.position.load(Ordering::Relaxed)),
         }
         .into())
     }

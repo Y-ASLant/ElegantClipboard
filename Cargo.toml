@@ -5,45 +5,44 @@ resolver = "3"
 [workspace.package]
 version = "2.0.0-beta.25"
 edition = "2024"
-rust-version = "1.98"
 license = "MIT"
 
-# Direct dependencies checked against crates.io on 2026-10-20.
+# Direct dependencies checked against crates.io on 2026-12-06.
 # Commit Cargo.lock; review `cargo update` at the start of each development batch.
+# `windows` and `windows-core` move together; 0.101 is the current stable line.
 [workspace.dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-channel = "2.5.0"
 base64 = "0.23.1"
-blake3 = "1.8.7"
+blake3 = "1.8.9"
 chrono = "0.4.45"
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["image"] }
-clipboard-win = "5.4.1"
+clipboard-win = "5.5.0"
 directories = "6.0.0"
-gpui-kit = "0.11.0"
+gpui-kit = "0.12.0"
 html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 markdown = "1.0"
 raw-window-handle = "0.6.2"
-tray-icon = { version = "0.26.0", default-features = false }
-parking_lot = "0.12.5"
-rusqlite = { version = "0.40.2", features = ["bundled", "backup"] }
+tray-icon = { version = "0.28.0", default-features = false }
+parking_lot = "0.13.0"
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-sha2 = "0.11"
+serde_json = "1.0.154"
+sha2 = "0.11.2"
 tempfile = "3.27.0"
 tracing = "0.1.44"
-ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip"] }
-url = "2.5"
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+url = "2.5.9"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "tracing-log"] }
-windows = "0.62.2"
-zstd = "0.14"
-zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+windows = "0.101.0"
+zstd = "0.14.5"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.dev]
 debug = 1
 
 [profile.release]
-opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true

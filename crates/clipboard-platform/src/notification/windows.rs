@@ -119,7 +119,7 @@ pub(super) fn show(title: &str, message: &str) -> Result<()> {
         Ok(NotificationSetting::Enabled) => {}
         Ok(_) => bail!("系统已关闭 ElegantClipboard 通知"),
         // 新身份在首次发送前可能还没有系统设置项，仍应尝试 Show。
-        Err(error) if error.code() == HRESULT::from_win32(1168) => {}
+        Err(error) if error.code() == HRESULT::from_components(1, 7, 1168) => {}
         Err(error) => return Err(error).context("查询 Windows 通知设置失败"),
     }
     let toast = ToastNotification::CreateToastNotification(&document(title, message)?)

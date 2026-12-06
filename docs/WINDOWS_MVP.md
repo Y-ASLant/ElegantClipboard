@@ -58,35 +58,35 @@ HTML 条目的 `PreviewContent::Html`（优先 StartFragment 片段）经 `htmd`
 
 ## 依赖策略
 
-当前使用 [GPUI Kit 稳定版 0.9.1](https://crates.io/crates/gpui-kit/0.9.1)，配套 `gpui-base`、`gpui-component`、`gpui-component-macros` 及 `gpui-kit-assets` 均为 0.9.1，默认 `gpui-pre-*` 后端为 0.3.12。通过 `cargo update -p gpui-kit --precise 0.9.1` 定向更新锁文件，配套分词依赖解析为 ICU 2.4；不切换可选后端，不升级无关直接依赖。
+当前使用 [GPUI Kit 稳定版 0.12.0](https://crates.io/crates/gpui-kit/0.12.0)，配套 `gpui-base`、`gpui-component` 与 `gpui-kit-assets` 均为 0.12.0，默认 `gpui-pre` 后端为 0.3.15。
 
-Release 以体积优先：`opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`strip = true`。保留 panic unwind，避免破坏 OLE 回调和图片渲染线程的 `catch_unwind` 错误隔离；不通过压缩壳或删除现有功能缩小产物。
+Release 以速度优先：使用默认 `opt-level = 3`，并保留 `lto = "fat"`、`codegen-units = 1`、`strip = true`。保留 panic unwind，避免破坏 OLE 回调和图片渲染线程的 `catch_unwind` 错误隔离；不通过压缩壳或删除现有功能缩小产物。
 
 | 直接依赖 | 当前使用版本 |
 |---|---|
-| gpui-kit | 0.9.1（配套 gpui-pre 0.3.12） |
-| tray-icon | 0.26.0 |
+| gpui-kit | 0.12.0（配套 gpui-pre 0.3.15） |
+| tray-icon | 0.28.0 |
 | raw-window-handle | 0.6.2 |
-| rusqlite | 0.40.2 |
+| rusqlite | 0.43.0 |
 | clipboard-rs | 0.3.5（注册表版，启用 `image` 功能） |
-| clipboard-win | 5.4.1（Windows 富文本多格式写回） |
-| windows | 0.62.2 |
-| anyhow | 1.0.104 |
+| clipboard-win | 5.5.0（Windows 富文本多格式写回） |
+| windows | 0.101.0（`windows-core` 同版） |
+| anyhow | 1.0.105 |
 | async-channel | 2.5.0 |
-| blake3 | 1.8.7 |
+| blake3 | 1.8.9 |
 | base64 | 0.23.1 |
 | directories | 6.0.0 |
-| parking_lot | 0.12.5 |
+| parking_lot | 0.13.0 |
 | serde | 1.0.229 |
-| serde_json | 1.0.151 |
+| serde_json | 1.0.154 |
 | tracing | 0.1.44 |
 | chrono（卡片绝对/相对时间） | 0.4.45 |
 | image（来源图标 PNG 编码、图片文件头尺寸） | 0.25.10（启用 `png`、`jpeg`） |
 | tempfile（测试及来源图标原子缓存） | 3.27.0 |
 
-工具链要求 Rust 1.98+。Cargo.lock 固定实际解析结果。依赖升级流程：查询最新稳定版本 → 更新 workspace requirements → 定向 `cargo update -p` → fmt/clippy/test/build → 原生交互验收。`zip` 使用锁定的稳定版 9.0.5。
+工具链要求 Rust 1.100+。Cargo.lock 固定实际解析结果。依赖升级流程：查询最新稳定版本 → 更新 workspace requirements → 定向 `cargo update -p` → fmt/clippy/test/build → 原生交互验收。`zip` 使用稳定版 9.9.0。
 
-**上游例外**：稳定版 gpui-kit 0.9.1 的 Windows 依赖路径 `gpui-kit → gpui-base/gpui-component → ropey` 仍使用 ropey 2.0.0-beta.1；`gpui-pre-*` 配套版本为 0.3.12。详见[技术决策](decisions/0001-windows-gpui.md)，不宣称整个依赖树均为稳定版。
+**上游例外**：稳定版 gpui-kit 0.12.0 的 Windows 依赖路径 `gpui-kit → gpui-base/gpui-component → ropey` 仍使用 ropey 2.0.0-beta.1；`gpui-pre` 配套版本为 0.3.15。详见[技术决策](decisions/0001-windows-gpui.md)，不宣称整个依赖树均为稳定版。
 
 ## 功能与交互
 

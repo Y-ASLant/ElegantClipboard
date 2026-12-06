@@ -58,7 +58,7 @@ Dependency direction: `clipboard-gpui -> clipboard-platform -> clipboard-core`; 
 Requirements:
 
 - Windows 10/11 x64 with MSVC; or macOS with Xcode Command Line Tools; or Linux with the dependencies below
-- Rust 1.98 or newer with the native toolchain
+- Rust 1.100 or newer with the native toolchain
 - PowerShell 7 (`pwsh`) for checks and packaging
 - [`just`](https://github.com/casey/just) (optional, for the shortcut commands below)
 

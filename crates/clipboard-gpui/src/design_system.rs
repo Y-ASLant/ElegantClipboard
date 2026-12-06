@@ -513,8 +513,8 @@ fn accent_palette(color: AccentColor) -> AccentPalette {
 mod contrast {
     use super::{accent_palette, apply_colors, color};
     use clipboard_core::preferences::{ThemeColor as AccentColor, WindowEffect};
-    use gpui_kit::component::ThemeColor;
     use gpui_kit::Rgba;
+    use gpui_kit::component::ThemeColor;
 
     fn ratio(a: Rgba, b: Rgba) -> f32 {
         fn lin(channel: f32) -> f32 {
@@ -524,9 +524,8 @@ mod contrast {
                 ((channel + 0.055) / 1.055).powf(2.4)
             }
         }
-        let lum = |color: Rgba| {
-            0.2126 * lin(color.r) + 0.7152 * lin(color.g) + 0.0722 * lin(color.b)
-        };
+        let lum =
+            |color: Rgba| 0.2126 * lin(color.r) + 0.7152 * lin(color.g) + 0.0722 * lin(color.b);
         let left = lum(a);
         let right = lum(b);
         (left.max(right) + 0.05) / (left.min(right) + 0.05)
@@ -549,12 +548,7 @@ mod contrast {
     #[test]
     fn light_success_fill_clears_white_label() {
         let mut colors = ThemeColor::default();
-        apply_colors(
-            &mut colors,
-            false,
-            WindowEffect::Opaque,
-            AccentColor::Cyan,
-        );
+        apply_colors(&mut colors, false, WindowEffect::Opaque, AccentColor::Cyan);
         let fill: Rgba = colors.success.into();
         assert!(ratio(color(0xffffff).into(), fill) >= 4.5);
     }

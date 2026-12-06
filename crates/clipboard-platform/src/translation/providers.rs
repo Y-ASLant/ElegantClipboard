@@ -348,7 +348,13 @@ fn baidu_request(
     for part in [app_id, text, salt, secret_key] {
         digest.update(part.as_bytes());
     }
-    let signature = format!("{:x}", digest.finalize());
+    let signature = digest
+        .finalize()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            hex.push_str(&format!("{byte:02x}"));
+            hex
+        });
     let body = form_urlencoded::Serializer::new(String::new())
         .extend_pairs([
             ("q", text),
