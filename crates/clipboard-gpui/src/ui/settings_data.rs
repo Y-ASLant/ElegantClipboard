@@ -1,198 +1,266 @@
-use super::settings_common::{
-    choice_tabs, command_checkbox_help, owner_state, pref_checkbox, settings_description,
-    settings_field_help, settings_inline, settings_stack,
+use super::settings_common::owner_state;
+use super::settings_fields::SettingLabel;
+use super::settings_kit::{
+    checkbox_tile, choice_tile, settings_grid, stat_tile, switch_tile, tiles_item,
 };
 use super::*;
-use gpui_kit::component::chart::BarChart;
+use gpui_kit::assets::IconName as KitIcon;
+use gpui_kit::component::{
+    chart::BarChart,
+    empty::{Empty, EmptyDescription},
+    setting::SettingItem,
+};
 
 impl SettingsWindowView {
-    /// 去重策略与粘贴后恢复剪贴板（决策 0003）。
-    pub(super) fn settings_dedup_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner_state) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
+    /// Captured content types as checkbox tiles.
+    pub(super) fn settings_monitor_items(&self, cx: &App) -> Vec<SettingItem> {
+        let Some(owner) = owner_state(&self.owner, cx) else {
+            return Vec::new();
         };
-        let language = owner_state.language;
-        let strategy = owner_state.dedup_strategy.value;
-        let strategy_pending = owner_state.dedup_strategy.pending;
-        settings_stack()
-            .child(
-                settings_field_help(
-                    tr(language, "相同内容再次复制时", "When the same content is copied again"),
-                    tr(
-                        language,
-                        "「各存一条」保留每次复制的独立时间线；「移到列表顶部」合并为同一条记录。",
-                        "\"Keep separate entries\" preserves each copy on the timeline; \"Move to top\" merges them into one entry.",
-                    ),
-                    "dedup-strategy-help",
-                )
-                .child(choice_tabs(
-                    "dedup-strategy-tabs",
-                    &self.owner,
-                    [DedupStrategy::MoveToTop, DedupStrategy::AlwaysNew],
-                    [
-                        tr(language, "移到列表顶部", "Move to top"),
-                        tr(language, "各存一条", "Keep separate entries"),
-                    ],
-                    strategy,
-                    strategy_pending,
-                    |state| state.dedup_strategy.value,
-                    |owner, value, cx| {
-                        if owner.send(Command::SetDedupStrategy(value), cx) {
-                            owner.dedup_strategy.pending = true;
-                            cx.notify();
-                        }
-                    },
-                    cx,
-                )),
-            )
-            .child(
-                command_checkbox_help(
-                    cx,
-                    "restore-clipboard",
-                    tr(
-                        language,
-                        "粘贴后恢复原剪贴板",
-                        "Restore clipboard after pasting",
-                    ),
-                    owner_state.restore_clipboard.value,
-                    owner_state.restore_clipboard.pending,
-                    &self.owner,
-                    Command::SetRestoreClipboard,
-                    |owner| owner.restore_clipboard.pending = true,
-                    Some(tr(
-                        language,
-                        "开启后，受控粘贴完成时会把粘贴前的剪贴板内容写回。写入与目标应用读取存在时序竞争，个别应用可能需要再次手动粘贴；默认关闭。",
-                        "When enabled, the clipboard content captured before a controlled paste is written back afterwards. Writing races with the target app reading it; some apps may need a manual paste. Off by default.",
-                    )),
-                ),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn settings_monitor_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner_state) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
-        };
-        let language = owner_state.language;
-        let monitor_types = owner_state.monitor_types.value;
-        let monitor_types_pending = owner_state.monitor_types.pending;
-
-        type MonitorChoice<'a> = (
-            &'a str,
-            &'a str,
-            bool,
+        let language = owner.language;
+        let saved = owner.monitor_types;
+        let owner = self.owner.clone();
+        type MonitorChoice = (
+            SettingLabel,
+            fn(MonitorTypesPreference) -> bool,
             fn(&mut MonitorTypesPreference, bool),
         );
-        let choices: [MonitorChoice<'_>; 6] = [
-            (
-                "monitor-text",
-                tr(language, "文本", "Text"),
-                monitor_types.text,
-                |next, checked| next.text = checked,
-            ),
-            (
-                "monitor-url",
-                tr(language, "网址", "URL"),
-                monitor_types.url,
-                |next, checked| next.url = checked,
-            ),
-            (
-                "monitor-html",
-                "HTML",
-                monitor_types.html,
-                |next, checked| next.html = checked,
-            ),
-            ("monitor-rtf", "RTF", monitor_types.rtf, |next, checked| {
-                next.rtf = checked
-            }),
-            (
-                "monitor-image",
-                tr(language, "图片", "Images"),
-                monitor_types.image,
-                |next, checked| next.image = checked,
-            ),
-            (
-                "monitor-files",
-                tr(language, "文件", "Files"),
-                monitor_types.files,
-                |next, checked| next.files = checked,
-            ),
+        let choices: [MonitorChoice; 6] = [
+            (("文本", "Text"), |p| p.text, |p, value| p.text = value),
+            (("网址", "URL"), |p| p.url, |p, value| p.url = value),
+            (("HTML", "HTML"), |p| p.html, |p, value| p.html = value),
+            (("RTF", "RTF"), |p| p.rtf, |p, value| p.rtf = value),
+            (("图片", "Images"), |p| p.image, |p, value| p.image = value),
+            (("文件", "Files"), |p| p.files, |p, value| p.files = value),
         ];
-        settings_inline()
-            .children(
-                choices
-                    .into_iter()
-                    .map(|(id, label, selected, set_checked)| {
-                        let mut next = monitor_types;
-                        set_checked(&mut next, !selected);
-                        pref_checkbox(
+        let values = choices.map(|(_, get, _)| get(saved.value));
+        vec![tiles_item(
+            &["内容类型", "Content types", "监听", "Monitor"],
+            move |options, _, cx| {
+                settings_grid(3).children(choices.into_iter().zip(values).enumerate().map(
+                    |(index, (((zh, en), _, set), checked))| {
+                        let owner = owner.clone();
+                        let mut next = saved.value;
+                        set(&mut next, !checked);
+                        checkbox_tile(
+                            SharedString::from(format!("settings-monitor-{index}")),
+                            tr(language, zh, en),
+                            None,
+                            checked,
+                            saved.pending || !next.valid() || options.is_disabled(),
+                            options.size(),
+                            move |checked, _, cx| {
+                                let checked = *checked;
+                                let _ = owner.update(cx, |owner, cx| {
+                                    let mut next = owner.monitor_types.value;
+                                    set(&mut next, checked);
+                                    owner.save_monitor_types(next, cx);
+                                });
+                            },
                             cx,
-                            id,
-                            label,
-                            selected,
-                            monitor_types_pending || !next.valid(),
-                            &self.owner,
-                            |owner| owner.monitor_types.value,
-                            set_checked,
-                            ClipboardView::save_monitor_types,
                         )
-                        .min_w_0()
-                    }),
-            )
-            .into_any_element()
+                    },
+                ))
+            },
+        )]
     }
 
-    pub(super) fn settings_daily_counts_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Deduplication strategy as choice tiles, plus the clipboard restore switch.
+    pub(super) fn settings_dedup_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(owner) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
+            return Vec::new();
         };
-        let Some(counts) = &owner.daily_counts else {
-            return settings_description(
-                tr(
-                    owner.language,
-                    "尚未获取每日统计",
-                    "Daily counts are not available",
+        let language = owner.language;
+        let strategy = owner.dedup_strategy.value;
+        let strategy_pending = owner.dedup_strategy.pending;
+        let restore = owner.restore_clipboard.value;
+        let restore_pending = owner.restore_clipboard.pending;
+        let owner = self.owner.clone();
+        let choices = [
+            (
+                DedupStrategy::MoveToTop,
+                KitIcon::Layers,
+                ("移到列表顶部", "Move to top"),
+                ("合并为同一条记录", "Merges copies into one entry"),
+            ),
+            (
+                DedupStrategy::AlwaysNew,
+                KitIcon::Rows3,
+                ("各存一条", "Keep separate entries"),
+                (
+                    "保留每次复制的独立时间线",
+                    "Keeps every copy on the timeline",
                 ),
-                cx,
-            )
-            .into_any_element();
-        };
-        let today = chrono::Local::now().date_naive();
-        let data = (0..7)
-            .rev()
-            .map(|offset| {
-                let day = (today - chrono::Duration::days(offset)).to_string();
-                let count = counts
-                    .iter()
-                    .find(|(date, _)| date == &day)
-                    .map_or(0, |(_, count)| *count);
-                (day, count)
-            })
-            .collect::<Vec<_>>();
-        if data.iter().all(|(_, count)| *count == 0) {
-            return settings_description(
-                tr(
-                    owner.language,
-                    "最近 7 天没有历史记录",
-                    "No items in the past 7 days",
-                ),
-                cx,
-            )
-            .into_any_element();
-        }
-        div()
-            .w_full()
-            .min_w_0()
-            .h(px(visual::DAILY_CHART_HEIGHT))
-            .child(
-                BarChart::new(data)
-                    .id("daily-clipboard-counts")
-                    .name(tr(owner.language, "历史条数", "Items"))
-                    .band(|(date, _)| date[5..].to_string())
-                    .value(|(_, count)| *count as f64)
-                    .label(|(_, count)| count.to_string())
-                    .grid(false),
-            )
-            .into_any_element()
+            ),
+        ];
+        vec![tiles_item(
+            &["去重", "Deduplication", "监听", "Monitor"],
+            move |options, _, cx| {
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(settings_grid(2).children(choices.into_iter().enumerate().map(
+                        |(index, (value, icon, (zh, en), (detail_zh, detail_en)))| {
+                            let owner = owner.clone();
+                            choice_tile(
+                                SharedString::from(format!("settings-dedup-{index}")),
+                                icon,
+                                tr(language, zh, en),
+                                Some(SharedString::from(tr(language, detail_zh, detail_en))),
+                                strategy == value,
+                                strategy_pending || options.is_disabled(),
+                                move |_, cx| {
+                                    let _ = owner.update(cx, |owner, cx| {
+                                        if !owner.dedup_strategy.pending
+                                            && owner.dedup_strategy.value != value
+                                            && owner.send(Command::SetDedupStrategy(value), cx)
+                                        {
+                                            owner.dedup_strategy.pending = true;
+                                            cx.notify();
+                                        }
+                                    });
+                                },
+                                cx,
+                            )
+                        },
+                    )))
+                    .child(switch_tile(
+                        "settings-restore-clipboard",
+                        tr(language, "粘贴后恢复原剪贴板", "Restore clipboard after pasting"),
+                        Some(SharedString::from(tr(
+                            language,
+                            "受控粘贴完成后把粘贴前的内容写回；个别应用可能需要再次手动粘贴。",
+                            "Writes the pre-paste clipboard content back afterwards; some apps may need a manual paste.",
+                        ))),
+                        restore,
+                        restore_pending || options.is_disabled(),
+                        options.size(),
+                        {
+                            let owner = owner.clone();
+                            move |enabled, _, cx| {
+                                let enabled = *enabled;
+                                let _ = owner.update(cx, |owner, cx| {
+                                    if !owner.restore_clipboard.pending
+                                        && owner.restore_clipboard.value != enabled
+                                        && owner.send(Command::SetRestoreClipboard(enabled), cx)
+                                    {
+                                        owner.restore_clipboard.pending = true;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        },
+                        cx,
+                    ))
+            },
+        )]
     }
+
+    pub(super) fn settings_daily_counts_items(&self, cx: &App) -> Vec<SettingItem> {
+        let Some(owner) = owner_state(&self.owner, cx) else {
+            return Vec::new();
+        };
+        let language = owner.language;
+        let owner = self.owner.clone();
+        vec![tiles_item(
+            &["最近 7 天", "Past 7 days", "每日条数", "Daily counts"],
+            move |_, _, cx| {
+                let counts = owner_state(&owner, cx).and_then(|owner| owner.daily_counts.clone());
+                daily_counts_view(language, counts.as_deref(), cx)
+            },
+        )]
+    }
+}
+
+fn daily_counts_view(
+    language: LanguagePreference,
+    counts: Option<&[(String, i64)]>,
+    cx: &App,
+) -> AnyElement {
+    let empty = |text| {
+        Empty::new()
+            .p_0()
+            .items_start()
+            .text_left()
+            .child(EmptyDescription::new().child(text))
+            .into_any_element()
+    };
+    let Some(counts) = counts else {
+        return empty(tr(
+            language,
+            "尚未获取每日统计",
+            "Daily counts are not available",
+        ));
+    };
+    let today = chrono::Local::now().date_naive();
+    let data = (0..7)
+        .rev()
+        .map(|offset| {
+            let day = (today - chrono::Duration::days(offset)).to_string();
+            let count = counts
+                .iter()
+                .find(|(date, _)| date == &day)
+                .map_or(0, |(_, count)| *count);
+            (day, count)
+        })
+        .collect::<Vec<_>>();
+    if data.iter().all(|(_, count)| *count == 0) {
+        return empty(tr(
+            language,
+            "最近 7 天没有历史记录",
+            "No items in the past 7 days",
+        ));
+    }
+    let total: i64 = data.iter().map(|(_, count)| *count).sum();
+    let peak = data.iter().map(|(_, count)| *count).max().unwrap_or(0);
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_3()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .p_3()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .h(px(visual::DAILY_CHART_HEIGHT))
+                        .child(
+                            BarChart::new(data.clone())
+                                .id("daily-clipboard-counts")
+                                .name(tr(language, "历史条数", "Items"))
+                                .band(|(date, _)| date[5..].to_owned())
+                                .value(|(_, count)| *count as f64)
+                                .label(|(_, count)| count.to_string())
+                                .grid(false),
+                        ),
+                ),
+        )
+        .child(
+            settings_grid(3)
+                .child(stat_tile(
+                    tr(language, "7 天合计", "7-day total"),
+                    total.to_string(),
+                    None,
+                    cx,
+                ))
+                .child(stat_tile(
+                    tr(language, "单日峰值", "Peak day"),
+                    peak.to_string(),
+                    None,
+                    cx,
+                ))
+                .child(stat_tile(
+                    tr(language, "日均", "Daily average"),
+                    format!("{:.1}", total as f64 / 7.),
+                    None,
+                    cx,
+                )),
+        )
+        .into_any_element()
 }

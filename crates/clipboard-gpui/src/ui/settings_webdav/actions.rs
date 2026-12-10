@@ -1,16 +1,22 @@
+use super::super::settings_common::settings_description;
+use super::super::settings_fields::settings_actions;
 use super::*;
 use chrono::{DateTime, Local};
 
 impl SettingsWindowView {
-    pub(in crate::ui) fn settings_webdav_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner) = settings_common::owner_state(&self.owner, cx) else {
-            return div().into_any_element();
+    pub(in crate::ui) fn settings_webdav_action_items(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Vec<SettingItem> {
+        let Some(owner) = owner_state(&self.owner, cx) else {
+            return Vec::new();
         };
         let state = &owner.webdav;
         let language = self.language;
-        let label = |zh, en| tr(language, zh, en);
+        let label = move |zh, en| tr(language, zh, en);
         let dirty = self.webdav.dirty(&state.config, cx);
         let busy = state.busy();
+        let enabled = state.config.enabled;
         let disabled = dirty || busy || state.config.connection.url.is_empty();
         let status = if state.saving {
             label("正在保存 WebDAV 设置…", "Saving WebDAV settings…")
@@ -46,19 +52,6 @@ impl SettingsWindowView {
                 )
             },
         );
-        let action = |id, caption, action| {
-            Button::new(id)
-                .outline()
-                .label(caption)
-                .disabled(disabled || (action != WebDavAction::Test && !state.config.enabled))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if action == WebDavAction::Download {
-                        this.confirm_webdav_download(window, cx);
-                    } else {
-                        this.run_webdav_action(action, cx);
-                    }
-                }))
-        };
         let save_error = self.webdav.validation_error.map(str::to_owned).or_else(|| {
             state.save_error.as_ref().map(|error| {
                 format!(
@@ -75,96 +68,139 @@ impl SettingsWindowView {
             };
             format!("{title}: {error}")
         });
-        settings_stack()
-            .child(settings_description(
-                label(
-                    "手动或自动上传会覆盖服务器上的快照。下载会将快照合并到本地历史，不会替换本地历史。",
-                    "Manual and automatic uploads replace the server snapshot. Downloads merge into local history without replacing it.",
-                ),
-                cx,
-            ))
-            .child(
-                settings_inline()
-                    .child(
-                        Button::new("webdav-save")
-                            .primary()
-                            .label(label("保存 WebDAV 设置", "Save WebDAV settings"))
-                            .disabled(busy || !dirty)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_webdav_form(cx))),
-                    )
-                    .child(action(
-                        "webdav-test",
-                        label("测试连接", "Test connection"),
-                        WebDavAction::Test,
-                    ))
-                    .child(action(
-                        "webdav-upload",
-                        label("立即上传", "Upload now"),
-                        WebDavAction::Upload,
-                    ))
-                    .child(action(
-                        "webdav-download",
-                        label("立即下载", "Download now"),
-                        WebDavAction::Download,
-                    )),
+        let automatic_error = state.automatic_error.as_ref().map(|error| {
+            format!(
+                "{}: {error}",
+                label("自动上传失败", "Automatic upload failed")
             )
-            .child(settings_description(status, cx))
-            .child(settings_description(
-                format!("{}: {last_sync}", label("上次成功同步", "Last successful sync")),
-                cx,
-            ))
-            .when_some(save_error, |body, error| {
-                body.child(Alert::error("webdav-save-error", error).small().whitespace_normal())
-            })
-            .when_some(manual_error, |body, error| {
-                body.child(Alert::error("webdav-manual-error", error).small().whitespace_normal())
-            })
-            .when_some(state.automatic_error.as_deref(), |body, error| {
-                body.child(
-                    Alert::error(
-                        "webdav-auto-error",
-                        format!(
-                            "{}: {error}",
-                            label("自动上传失败", "Automatic upload failed")
-                        ),
-                    )
-                    .small()
-                    .whitespace_normal(),
-                )
-            })
-            .when(state.restart_needed, |body| {
-                let owner = self.owner.clone();
-                body.child(
-                    Alert::warning(
-                        "webdav-restart-needed",
+        });
+        let restart_needed = state.restart_needed;
+        let settings = cx.weak_entity();
+        let owner = self.owner.clone();
+        vec![
+            SettingItem::render(move |options, _, cx| {
+                let action = |id, caption, action| {
+                    let settings = settings.clone();
+                    Button::new(id)
+                        .outline()
+                        .with_size(options.size())
+                        .label(caption)
+                        .disabled(disabled || (action != WebDavAction::Test && !enabled))
+                        .on_click(move |_, window, cx| {
+                            let _ = settings.update(cx, |view, cx| {
+                                if action == WebDavAction::Download {
+                                    view.confirm_webdav_download(window, cx);
+                                } else {
+                                    view.run_webdav_action(action, cx);
+                                }
+                            });
+                        })
+                };
+                let save = settings.clone();
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(settings_description(
                         label(
-                            "已下载的可移植设置将在应用重启后生效。",
-                            "Downloaded portable settings will take effect after you restart the app.",
+                            "手动或自动上传会覆盖服务器上的快照。下载会将快照合并到本地历史，不会替换本地历史。",
+                            "Manual and automatic uploads replace the server snapshot. Downloads merge into local history without replacing it.",
                         ),
+                        cx,
+                    ))
+                    .child(settings_description(status, cx))
+                    .child(settings_description(
+                        format!("{}: {last_sync}", label("上次成功同步", "Last successful sync")),
+                        cx,
+                    ))
+                    .when_some(save_error.clone(), |body, error| {
+                        body.child(Alert::error("webdav-save-error", error).small().whitespace_normal())
+                    })
+                    .when_some(manual_error.clone(), |body, error| {
+                        body.child(Alert::error("webdav-manual-error", error).small().whitespace_normal())
+                    })
+                    .when_some(automatic_error.clone(), |body, error| {
+                        body.child(Alert::error("webdav-auto-error", error).small().whitespace_normal())
+                    })
+                    .when(restart_needed, |body| {
+                        let owner = owner.clone();
+                        body.child(
+                            Alert::warning(
+                                "webdav-restart-needed",
+                                label(
+                                    "已下载的可移植设置将在应用重启后生效。",
+                                    "Downloaded portable settings will take effect after you restart the app.",
+                                ),
+                            )
+                            .small()
+                            .whitespace_normal(),
+                        )
+                        .child(
+                            settings_actions().child(
+                                Button::new("webdav-restart")
+                                    .outline()
+                                    .with_size(options.size())
+                                    .label(label("立即重启", "Restart now"))
+                                    .disabled(busy || dirty)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = owner.update(cx, |view, cx| {
+                                            if !view.webdav.busy() && view.prepare_app_exit(cx) {
+                                                view.restart_into_data_dir(None, cx);
+                                            }
+                                        });
+                                    }),
+                            ),
+                        )
+                    })
+                    .child(
+                        settings_actions()
+                            .child(action(
+                                "webdav-test",
+                                label("测试连接", "Test connection"),
+                                WebDavAction::Test,
+                            ))
+                            .child(action(
+                                "webdav-upload",
+                                label("立即上传", "Upload now"),
+                                WebDavAction::Upload,
+                            ))
+                            .child(action(
+                                "webdav-download",
+                                label("立即下载…", "Download now…"),
+                                WebDavAction::Download,
+                            ))
+                            .child(
+                                Button::new("webdav-save")
+                                    .primary()
+                                    .with_size(options.size())
+                                    .label(label("保存 WebDAV 设置", "Save WebDAV settings"))
+                                    .disabled(busy || !dirty)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = save.update(cx, |view, cx| view.save_webdav_form(cx));
+                                    }),
+                            ),
                     )
-                    .small()
-                    .whitespace_normal(),
-                )
-                .child(
-                    settings_inline().child(
-                        Button::new("webdav-restart")
-                            .outline()
-                            .label(label("立即重启", "Restart now"))
-                            .disabled(busy || dirty)
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |view, cx| {
-                                    if !view.webdav.busy() && view.prepare_app_exit(cx) {
-                                        view.restart_into_data_dir(None, cx);
-                                    }
-                                });
-                            }),
-                    ),
-                )
             })
-            .into_any_element()
+            .keywords([
+                "保存 WebDAV 设置",
+                "Save WebDAV settings",
+                "测试连接",
+                "Test connection",
+                "立即上传",
+                "Upload now",
+                "立即下载",
+                "Download now",
+            ]),
+        ]
     }
 
     fn save_webdav_form(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let state = &owner.read(cx).webdav;
+        if state.busy() || !self.webdav.dirty(&state.config, cx) {
+            return;
+        }
         let config = match self.webdav.config(self.language, cx) {
             Ok(config) => config,
             Err(error) => {
@@ -174,12 +210,21 @@ impl SettingsWindowView {
             }
         };
         self.webdav.validation_error = None;
-        let _ = self
-            .owner
-            .update(cx, |owner, cx| owner.configure_webdav(config, cx));
+        owner.update(cx, |owner, cx| owner.configure_webdav(config, cx));
     }
 
     fn confirm_webdav_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(owner) = owner_state(&self.owner, cx) else {
+            return;
+        };
+        let state = &owner.webdav;
+        if state.busy()
+            || !state.config.enabled
+            || state.config.connection.url.is_empty()
+            || self.webdav.dirty(&state.config, cx)
+        {
+            return;
+        }
         let settings = cx.weak_entity();
         let language = self.language;
         window.open_dialog(cx, move |dialog, _, cx| {

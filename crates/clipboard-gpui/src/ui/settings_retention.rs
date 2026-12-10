@@ -1,9 +1,10 @@
-use super::settings_common::{
-    settings_column_field, settings_columns, settings_inline, settings_number_field, settings_stack,
-};
+use super::settings_common::owner_state;
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
-use gpui_kit::component::input::NumberInput;
+use gpui_kit::component::{
+    input::NumberInput,
+    setting::{SettingField, SettingItem},
+};
 
 impl ClipboardView {
     fn save_retention(&mut self, policy: RetentionPolicy, confirmed: bool, cx: &mut Context<Self>) {
@@ -62,51 +63,71 @@ impl ClipboardView {
 }
 
 impl SettingsWindowView {
-    pub(super) fn settings_retention_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner) = self.owner.upgrade() else {
-            return div().into_any_element();
+    pub(super) fn settings_retention_items(&self, cx: &mut Context<Self>) -> Vec<SettingItem> {
+        let Some(owner) = owner_state(&self.owner, cx) else {
+            return Vec::new();
         };
-        let (saved, webdav_busy) = {
-            let owner = owner.read(cx);
-            (owner.retention, owner.webdav.busy())
-        };
+        let pending = owner.retention.pending;
+        let save_disabled = pending || owner.webdav.busy();
         let language = self.language;
-        settings_stack()
-            .child(
-                settings_columns()
-                    .child(
-                        settings_column_field(tr(language, "保留天数", "Retention days")).child(
-                            settings_number_field(
-                                NumberInput::new(&self.retention_days_input),
-                                saved.pending,
-                            ),
-                        ),
-                    )
-                    .child(
-                        settings_column_field(tr(language, "每组数量", "Items per group")).child(
-                            settings_number_field(
-                                NumberInput::new(&self.retention_count_input),
-                                saved.pending,
-                            ),
-                        ),
-                    ),
-            )
-            .when_some(self.retention_error.clone(), |body, error| {
-                body.child(Alert::error("retention-invalid", error).small())
-            })
-            .child(
-                settings_inline().child(
+        let mut items = Vec::with_capacity(3 + usize::from(self.retention_error.is_some()));
+        for (label, input) in [
+            (("保留天数", "Retention days"), &self.retention_days_input),
+            (("每组数量", "Items per group"), &self.retention_count_input),
+        ] {
+            let input = input.clone();
+            items.push(
+                self.setting(
+                    label,
+                    SettingField::render(move |options, _, _| {
+                        NumberInput::new(&input)
+                            .min_w_0()
+                            .w_40()
+                            .max_w_full()
+                            .accessibility_label(tr(language, label.0, label.1))
+                            .with_size(options.size())
+                            .disabled(options.is_disabled())
+                    }),
+                )
+                .disabled(pending),
+            );
+        }
+        if let Some(error) = &self.retention_error {
+            let error: SharedString = error.clone().into();
+            items.push(
+                SettingItem::render(move |_, _, _| {
+                    Alert::error("retention-invalid", error.clone()).small()
+                })
+                .keywords([
+                    "保存保留策略",
+                    "Save retention policy",
+                    "保留天数",
+                    "Retention days",
+                    "每组数量",
+                    "Items per group",
+                ]),
+            );
+        }
+        let settings = cx.weak_entity();
+        items.push(
+            self.setting_action(
+                ("保存保留策略", "Save retention policy"),
+                move |options, _, _| {
+                    let settings = settings.clone();
                     Button::new("save-retention")
                         .primary()
-                        .h(px(visual::CONTROL_HEIGHT_LARGE))
+                        .with_size(options.size())
                         .label(tr(language, "保存保留策略", "Save retention policy"))
-                        .disabled(saved.pending || webdav_busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.request_retention_save(window, cx);
-                        })),
-                ),
+                        .disabled(options.is_disabled())
+                        .on_click(move |_, window, cx| {
+                            let _ = settings
+                                .update(cx, |view, cx| view.request_retention_save(window, cx));
+                        })
+                },
             )
-            .into_any_element()
+            .disabled(save_disabled),
+        );
+        items
     }
 
     fn request_retention_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -140,51 +161,58 @@ impl SettingsWindowView {
         }
         let owner = self.owner.clone();
         let language = self.language;
-        window.open_dialog(cx, move |dialog, _, cx| {
+        let days = if policy.days == 0 {
+            tr(language, "不限天数", "no age limit").to_owned()
+        } else if language == LanguagePreference::English {
+            format!("{} days", policy.days)
+        } else {
+            format!("{} 天", policy.days)
+        };
+        let count = if policy.max_count == 0 {
+            tr(language, "不限条数", "no item limit").to_owned()
+        } else if language == LanguagePreference::English {
+            format!("{} items per group", policy.max_count)
+        } else {
+            format!("每组 {} 条", policy.max_count)
+        };
+        let description = if language == LanguagePreference::English {
+            format!(
+                "Apply {days} and {count} to every group, including existing custom groups? Unpinned, non-favorite items beyond either limit are deleted immediately and cannot be recovered. Export a backup first if needed."
+            )
+        } else {
+            format!(
+                "将「{days}、{count}」应用到全部分组（含现有自定义分组）？超出限制的未置顶、未收藏记录会立即删除且无法恢复。需要时请先导出备份。"
+            )
+        };
+        window.open_alert_dialog(cx, move |dialog, _, _| {
             let owner = owner.clone();
-            let submit_owner = owner.clone();
-            dialog_shell(dialog, cx)
-                .title(dialog_title(
-                    tr(language, "保存保留策略？", "Save retention policy?"),
-                    cx,
-                ))
-                .child(dialog_copy().child({
-                    let days = if policy.days == 0 {
-                        tr(language, "不限天数", "no age limit").to_owned()
-                    } else if language == LanguagePreference::English {
-                        format!("{} days", policy.days)
-                    } else {
-                        format!("{} 天", policy.days)
-                    };
-                    let count = if policy.max_count == 0 {
-                        tr(language, "不限条数", "no item limit").to_owned()
-                    } else if language == LanguagePreference::English {
-                        format!("{} items per group", policy.max_count)
-                    } else {
-                        format!("每组 {} 条", policy.max_count)
-                    };
-                    if language == LanguagePreference::English {
-                        format!(
-                            "Apply {days} and {count} to every group, including existing custom groups? Unpinned, non-favorite items beyond either limit are deleted immediately and cannot be recovered. Export a backup first if needed."
+            let save = move |cx: &mut App| {
+                let _ = owner.update(cx, |owner, cx| owner.save_retention(policy, true, cx));
+            };
+            let save_key = save.clone();
+            dialog
+                .title(tr(language, "保存保留策略？", "Save retention policy?"))
+                .description(description.clone())
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("retention-cancel")
+                                .outline()
+                                .label(tr(language, "取消", "Cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                    } else {
-                        format!(
-                            "将「{days}、{count}」应用到全部分组（含现有自定义分组）？超出限制的未置顶、未收藏记录会立即删除且无法恢复。需要时请先导出备份。"
-                        )
-                    }
-                }))
-                .footer(dialog_footer(cx)
-                    .child(Button::new("retention-cancel").outline()
-                        .label(tr(language, "取消", "Cancel"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)))
-                    .child(Button::new("retention-confirm").danger()
-                        .label(tr(language, "保存并删除记录", "Save and delete items"))
-                        .on_click(move |_, window, cx| {
-                            let _ = submit_owner.update(cx, |owner, cx| owner.save_retention(policy, true, cx));
-                            window.close_dialog(cx);
-                        })))
+                        .child(
+                            Button::new("retention-confirm")
+                                .danger()
+                                .label(tr(language, "保存并删除记录", "Save and delete items"))
+                                .on_click(move |_, window, cx| {
+                                    save(cx);
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
                 .on_ok(move |_, _, cx| {
-                    let _ = owner.update(cx, |owner, cx| owner.save_retention(policy, true, cx));
+                    save_key(cx);
                     true
                 })
         });

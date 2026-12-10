@@ -1,28 +1,31 @@
-use super::settings_common::{settings_inline, settings_toggle};
 use super::*;
 use clipboard_platform::win_v;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    setting::{SettingField, SettingItem},
+    spinner::Spinner,
+};
 
 impl SettingsWindowView {
-    pub(super) fn win_v_setting(
-        &self,
-        state: &ClipboardView,
-        pending: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let language = state.language;
+    pub(super) fn win_v_setting(&self, state: &ClipboardView, pending: bool) -> SettingItem {
+        let language = self.language;
         let owner = self.owner.clone();
-        settings_inline()
-            .child(
-                settings_toggle(cx, Switch::new("replace-system-win-v"))
-                    .label(tr(language, "替换系统 Win+V", "Replace system Win+V"))
-                    .tooltip(tr(
-                        language,
-                        "开启后使用 Win+V 唤出；关闭后恢复原来的唤出键。切换会重启 Windows 资源管理器。",
-                        "Use Win+V to open history. Turning this off restores the custom shortcut. Changing this restarts File Explorer.",
-                    ))
-                    .checked(state.win_v_replacement)
-                    .disabled(pending || self.shortcut_editing == Some(ShortcutTarget::Main))
+        let label = ("替换系统 Win+V", "Replace system Win+V");
+        let checked = state.win_v_replacement;
+        let restarting = state.win_v_change.is_some();
+        self.setting(label, SettingField::render(move |options, _, cx| {
+            let owner = owner.clone();
+            h_flex().gap_2()
+                .when(restarting, |row| {
+                    row.child(Spinner::new().small())
+                        .child(div().text_sm().text_color(cx.theme().muted_foreground)
+                            .child(tr(language, "正在重启资源管理器…", "Restarting File Explorer…")))
+                })
+                .child(Switch::new("replace-system-win-v")
+                    .with_size(options.size())
+                    .accessibility_label(tr(language, label.0, label.1))
+                    .checked(checked)
+                    .disabled(options.is_disabled())
                     .on_change(move |enabled, window, cx| {
                         let enabled = *enabled;
                         let owner = owner.clone();
@@ -49,16 +52,14 @@ impl SettingsWindowView {
                                     true
                                 })
                         });
-                    }),
-            )
-            .when(state.win_v_change.is_some(), |row| {
-                row.child(
-                    div()
-                        .text_size(px(visual::TEXT_SMALL))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr(language, "正在重启资源管理器…", "Restarting File Explorer…")),
-                )
-            })
+                    }))
+        }))
+        .description(tr(
+            language,
+            "开启后使用 Win+V 唤出；关闭后恢复原来的唤出键。切换会重启 Windows 资源管理器。",
+            "Use Win+V to open history. Turning this off restores the custom shortcut. Changing this restarts File Explorer.",
+        ))
+        .disabled(pending || self.shortcut_editing == Some(ShortcutTarget::Main))
     }
 }
 

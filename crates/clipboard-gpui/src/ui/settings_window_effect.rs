@@ -1,140 +1,147 @@
-use super::settings_common::{
-    owner_state, settings_description, settings_field, settings_field_help, settings_slider_field,
-    settings_stack,
-};
+use super::settings_fields::radio_field;
 use super::*;
 use clipboard_platform::window_effect::{WindowEffectBackend, WindowEffectCapabilities};
-use gpui_kit::component::slider::Slider;
+use gpui_kit::component::{
+    setting::{SettingField, SettingItem},
+    slider::Slider,
+};
 
 impl SettingsWindowView {
-    pub(super) fn settings_window_effect_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner_state) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
-        };
-        let language = owner_state.language;
-        let preference = owner_state.window_effect.value;
-        let pending = owner_state.window_effect.pending;
+    pub(super) fn add_window_effect_items(
+        &self,
+        state: &ClipboardView,
+        cx: &App,
+        items: &mut Vec<SettingItem>,
+    ) {
+        let language = state.language;
+        let preference = state.window_effect.value;
+        let pending = state.window_effect.pending;
         let capabilities = WindowEffectCapabilities::current();
         let backend = capabilities.resolve(preference.effect);
         let supported = capabilities.supports(preference.effect);
-        let choices = [
-            WindowEffect::Opaque,
-            WindowEffect::Frosted,
-            WindowEffect::Mica,
-        ]
-        .into_iter()
-        .filter(move |effect| capabilities.supports(*effect));
-        let owner = self.owner.clone();
-        let tabs = TabBar::new("settings-window-effect")
-            .w_full()
-            .min_w_0()
-            .h(px(visual::CONTROL_HEIGHT_LARGE))
-            .large()
-            .segmented()
-            .last_empty_space(div().w_0())
-            .selected_index(
-                choices
-                    .clone()
-                    .position(|effect| effect == backend.effect())
-                    .unwrap_or(0),
+        let option = |effect| {
+            (
+                effect,
+                effect_label(language, effect),
+                !capabilities.supports(effect),
             )
-            .children(choices.clone().map(|effect| {
-                Tab::new()
-                    .label(effect_label(language, effect))
-                    .text_size(px(visual::TEXT_BODY))
-                    .disabled(pending)
-                    .flex_1()
-            }))
-            .on_click(move |index: &usize, _, cx| {
-                let Some(effect) = choices.clone().nth(*index) else {
-                    return;
-                };
-                let _ = owner.update(cx, |owner, cx| {
-                    if !owner.window_effect.pending && owner.window_effect.value.effect != effect {
-                        owner.save_window_effect(
-                            WindowEffectPreference {
-                                effect,
-                                ..owner.window_effect.value
-                            },
-                            cx,
-                        );
-                    }
-                });
-            });
-        settings_stack()
-            .child(settings_field(tr(language, "背景材质", "Background material")).child(tabs))
-            .when(backend != WindowEffectBackend::Opaque, |content| {
-                let density = self.window_opacity.displayed(cx).clamp(
-                    i32::from(MIN_WINDOW_EFFECT_OPACITY),
-                    i32::from(MAX_WINDOW_EFFECT_OPACITY),
+        };
+        let visible = |effect| capabilities.supports(effect) || effect == preference.effect;
+        let opaque = option(WindowEffect::Opaque);
+        let frosted = option(WindowEffect::Frosted);
+        let mica = option(WindowEffect::Mica);
+        let apply = self.update_owner(move |owner, effect, cx| {
+            if capabilities.supports(effect)
+                && !owner.window_effect.pending
+                && owner.window_effect.value.effect != effect
+            {
+                owner.save_window_effect(
+                    WindowEffectPreference {
+                        effect,
+                        ..owner.window_effect.value
+                    },
+                    cx,
                 );
-                content.child(
-                    settings_field_help(
-                        tr(language, "背景浓度", "Background density"),
-                        tr(
-                            language,
-                            "拖动调整 0–100，数值越高背景越实。窗口、侧栏与内容卡片共享材质层次；文字、控件和浮层保持清晰，不改变系统模糊半径。",
-                            "Drag 0–100. Higher density makes the background more solid. The window, sidebar and content cards share material surfaces; text, controls and overlays stay clear. The system blur radius is unchanged.",
-                        ),
-                        "window-density-help",
-                    )
-                    .child(settings_slider_field(
-                        Slider::new(self.window_opacity.state())
+            }
+        });
+        let field = match (visible(WindowEffect::Frosted), visible(WindowEffect::Mica)) {
+            (true, true) => radio_field([opaque, frosted, mica], preference.effect, apply),
+            (true, false) => radio_field([opaque, frosted], preference.effect, apply),
+            (false, true) => radio_field([opaque, mica], preference.effect, apply),
+            (false, false) => radio_field([opaque], preference.effect, apply),
+        };
+        let material_label = ("背景材质", "Background material");
+        let mut material = self
+            .setting(material_label, field)
+            .layout(Axis::Vertical)
+            .disabled(pending);
+        if supported && backend == WindowEffectBackend::LegacyAcrylic {
+            material = material.description(tr(
+                language,
+                "当前通过 Windows 兼容模式呈现毛玻璃。",
+                "Frosted glass is using the Windows compatibility backend.",
+            ));
+        }
+        items.push(material);
+
+        let warning = if !supported {
+            let saved = effect_label(language, preference.effect);
+            let actual = effect_label(language, backend.effect());
+            Some(match language {
+                LanguagePreference::Chinese => format!(
+                    "已保存的材质“{saved}”在本机不受支持，按平台能力使用“{actual}”。原偏好仍保留；选择上方选项后才会修改保存值。"
+                ),
+                LanguagePreference::English => format!(
+                    "The saved material “{saved}” is unavailable on this platform, which uses “{actual}” instead. Your preference is retained until you choose a supported option above."
+                ),
+            })
+        } else if preference.effect == WindowEffect::Opaque
+            && !capabilities.supports(WindowEffect::Frosted)
+        {
+            Some(tr(
+                language,
+                "当前环境没有可用的原生背景模糊能力，使用不透明背景。",
+                "Native background blur is unavailable in this environment. The background remains opaque.",
+            ).to_owned())
+        } else {
+            None
+        };
+        if let Some(message) = warning {
+            let message = SharedString::from(message);
+            items.push(
+                SettingItem::render(move |options, _, _| {
+                    Alert::warning("window-effect-fallback", message.clone())
+                        .with_size(options.size())
+                })
+                .keywords([material_label.0, material_label.1]),
+            );
+        }
+
+        if backend != WindowEffectBackend::Opaque {
+            let slider = self.window_opacity.state().clone();
+            let density = self.window_opacity.displayed(cx).clamp(
+                i32::from(MIN_WINDOW_EFFECT_OPACITY),
+                i32::from(MAX_WINDOW_EFFECT_OPACITY),
+            );
+            let label = ("背景浓度", "Background density");
+            items.push(
+                self.setting(
+                    label,
+                    SettingField::render(move |options, _, cx| {
+                        div()
+                            .h_flex()
                             .w_full()
-                            .disabled(pending)
-                            .accessibility_label(tr(
-                                language,
-                                "背景浓度",
-                                "Background density",
-                            )),
-                        density,
-                        pending,
-                        cx,
-                    )),
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Slider::new(&slider)
+                                        .w_full()
+                                        .disabled(options.is_disabled())
+                                        .accessibility_label(tr(language, label.0, label.1)),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .w_12()
+                                    .flex_none()
+                                    .text_right()
+                                    .font_family("monospace")
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{density}%")),
+                            )
+                    }),
                 )
-            })
-            .when(!supported, |content| {
-                let saved = effect_label(language, preference.effect);
-                let actual = effect_label(language, backend.effect());
-                let message = match language {
-                    LanguagePreference::Chinese => format!(
-                        "已保存的材质“{saved}”在本机不受支持，按平台能力使用“{actual}”。原偏好仍保留；选择上方选项后才会修改保存值。"
-                    ),
-                    LanguagePreference::English => format!(
-                        "The saved material “{saved}” is unavailable on this platform, which uses “{actual}” instead. Your preference is retained until you choose a supported option above."
-                    ),
-                };
-                content.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .child(Alert::warning("window-effect-fallback", message).small()),
-                )
-            })
-            .when(supported && backend == WindowEffectBackend::LegacyAcrylic, |content| {
-                content.child(
-                    settings_description(tr(
-                        language,
-                        "当前通过 Windows 兼容模式呈现毛玻璃。",
-                        "Frosted glass is using the Windows compatibility backend.",
-                    ), cx),
-                )
-            })
-            .when(
-                preference.effect == WindowEffect::Opaque
-                    && !capabilities.supports(WindowEffect::Frosted),
-                |content| {
-                    content.child(
-                        settings_description(tr(
-                            language,
-                            "当前环境没有可用的原生背景模糊能力，使用不透明背景。",
-                            "Native background blur is unavailable in this environment. The background remains opaque.",
-                        ), cx),
-                    )
-                },
-            )
-            .into_any_element()
+                .layout(Axis::Vertical)
+                .description(tr(
+                    language,
+                    "拖动调整 0–100，数值越高背景越实。窗口、侧栏与内容卡片共享材质层次；文字、控件和浮层保持清晰，不改变系统模糊半径。",
+                    "Drag 0–100. Higher density makes the background more solid. The window, sidebar and content cards share material surfaces; text, controls and overlays stay clear. The system blur radius is unchanged.",
+                ))
+                .disabled(pending),
+            );
+        }
     }
 }
 

@@ -10,6 +10,8 @@
 - [技术决策 0002](decisions/0002-native-fidelity-transient-merge.md)：原生格式保真、瞬时过滤、同文合并与 blob 存储。
 - [技术决策 0003](decisions/0003-core-paste-parity.md)：恢复剪贴板、去重策略、文本转换、按格式粘贴与条目备注。
 - [技术决策 0004](decisions/0004-sequence-paste.md)：多选记录逐条序列粘贴的设计与快捷键。
+- [设置窗口分组与布局方案](proposals/settings-layout.md)：未实现。把 11 页收成三段侧栏，并去掉分组上的双层卡片。
+- [主题层次与操作反馈](proposals/theme-feedback.md)：未实现。恢复焦点环、控件高度和弹簧，并分开材质模式下的分隔线与卡片描边。设置布局方案不包含这些。
 - [跨平台正确性修复验证](evidence/cross-platform-correctness-2026-10-27.md)：平台能力、粘贴目标与请求归属、格式编码和延迟采集修复的验证范围。
 - [默认数据目录迁移验证](evidence/data-directory-migration-2026-10-27.md)：历史记录。当前版本不再搬迁旧数据目录或开机启动项。
 - [普通文件仅保存路径](evidence/file-paths-only-2026-10-27.md)：移除文件副本、启动清理及旧备份兼容行为。

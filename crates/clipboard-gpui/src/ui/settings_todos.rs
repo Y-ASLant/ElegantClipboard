@@ -1,60 +1,117 @@
-use super::settings_common::{
-    choice_tabs, owner_state, pref_checkbox, pref_switch, settings_field, settings_inline,
-    settings_stack,
-};
+use super::settings_common::owner_state;
+use super::settings_fields::choice_field;
+use super::settings_kit::{checkbox_tile, settings_grid, switch_tile, tiles_item};
 use super::*;
+use gpui_kit::component::setting::SettingItem;
 
 impl SettingsWindowView {
-    pub(super) fn settings_todo_tab_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner_state) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
+    /// TODO entry and card toggles as tiles.
+    pub(super) fn settings_todo_items(&self, cx: &App) -> Vec<SettingItem> {
+        let Some(state) = owner_state(&self.owner, cx) else {
+            return Vec::new();
         };
-        let language = owner_state.language;
-        let preference = owner_state.todo_preference.value;
-        let pending = owner_state.todo_preference.pending;
-        settings_stack()
-            .child(pref_switch(
-                cx,
-                "todo-enabled",
-                tr(language, "显示待办", "Show TODO"),
-                preference.enabled,
-                pending,
-                &self.owner,
-                |owner| owner.todo_preference.value,
-                |next, checked| next.enabled = checked,
-                ClipboardView::save_todo_preference,
-            ))
-            .into_any_element()
+        let language = state.language;
+        let pending = state.todo_preference.pending;
+        let preference = state.todo_preference.value;
+        let owner = self.owner.clone();
+        let fields = [
+            (
+                ("显示创建时间", "Show created time"),
+                (|pref: &TodoPreference| pref.show_created) as fn(&TodoPreference) -> bool,
+                (|pref: &mut TodoPreference, value| pref.show_created = value)
+                    as fn(&mut TodoPreference, bool),
+            ),
+            (
+                ("显示最后编辑时间", "Show last edited time"),
+                |pref| pref.show_edited,
+                |pref, value| pref.show_edited = value,
+            ),
+            (
+                ("显示已完成", "Show completed"),
+                |pref| pref.show_completed,
+                |pref, value| pref.show_completed = value,
+            ),
+        ];
+        let values = fields.map(|(_, get, _)| get(&preference));
+        vec![tiles_item(
+            &["待办", "TODO", "显示", "Display"],
+            move |options, _, cx| {
+                settings_grid(2)
+                    .child(switch_tile(
+                        "settings-todo-enabled",
+                        tr(language, "显示待办", "Show TODO"),
+                        Some(SharedString::from(tr(
+                            language,
+                            "隐藏待办入口不会删除已有待办。",
+                            "Hiding the TODO tab does not delete existing TODOs.",
+                        ))),
+                        preference.enabled,
+                        pending || options.is_disabled(),
+                        options.size(),
+                        {
+                            let owner = owner.clone();
+                            move |enabled, _, cx| {
+                                let enabled = *enabled;
+                                let _ = owner.update(cx, |owner, cx| {
+                                    owner.save_todo_preference(
+                                        TodoPreference {
+                                            enabled,
+                                            ..owner.todo_preference.value
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }
+                        },
+                        cx,
+                    ))
+                    .children(fields.into_iter().zip(values).enumerate().map(
+                        |(index, ((label, _, set), checked))| {
+                            let owner = owner.clone();
+                            checkbox_tile(
+                                SharedString::from(format!("settings-todo-field-{index}")),
+                                tr(language, label.0, label.1),
+                                None,
+                                checked,
+                                pending || options.is_disabled(),
+                                options.size(),
+                                move |checked, _, cx| {
+                                    let checked = *checked;
+                                    let _ = owner.update(cx, |owner, cx| {
+                                        let mut next = owner.todo_preference.value;
+                                        set(&mut next, checked);
+                                        owner.save_todo_preference(next, cx);
+                                    });
+                                },
+                                cx,
+                            )
+                        },
+                    ))
+            },
+        )]
     }
 
-    pub(super) fn settings_todo_list_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(owner_state) = owner_state(&self.owner, cx) else {
-            return div().into_any_element();
+    /// TODO card density row.
+    pub(super) fn settings_todo_density_items(&self, cx: &App) -> Vec<SettingItem> {
+        let Some(state) = owner_state(&self.owner, cx) else {
+            return Vec::new();
         };
-        let language = owner_state.language;
-        let preference = owner_state.todo_preference.value;
-        let pending = owner_state.todo_preference.pending;
-        settings_stack()
-            .child(
-                settings_field(tr(language, "卡片密度", "Card density")).child(choice_tabs(
-                    "todo-density",
-                    &self.owner,
+        let language = state.language;
+        vec![
+            self.setting(
+                ("卡片密度", "Card density"),
+                choice_field(
                     [
-                        TodoDensity::FollowDisplay,
-                        TodoDensity::Compact,
-                        TodoDensity::Standard,
-                        TodoDensity::Spacious,
+                        (
+                            TodoDensity::FollowDisplay,
+                            tr(language, "跟随历史列表", "Match history"),
+                        ),
+                        (TodoDensity::Compact, tr(language, "紧凑", "Compact")),
+                        (TodoDensity::Standard, tr(language, "标准", "Standard")),
+                        (TodoDensity::Spacious, tr(language, "宽松", "Spacious")),
                     ],
-                    [
-                        tr(language, "跟随显示", "Match display"),
-                        tr(language, "紧凑", "Compact"),
-                        tr(language, "标准", "Standard"),
-                        tr(language, "宽松", "Spacious"),
-                    ],
-                    preference.density,
-                    pending,
-                    |owner| owner.todo_preference.value.density,
-                    |owner, density, cx| {
+                    state.todo_preference.value.density,
+                    self.update_owner(|owner, density, cx| {
                         owner.save_todo_preference(
                             TodoPreference {
                                 density,
@@ -62,49 +119,11 @@ impl SettingsWindowView {
                             },
                             cx,
                         );
-                    },
-                    cx,
-                )),
-            )
-            .child(
-                settings_inline().children(
-                    [
-                        (
-                            "todo-show-created",
-                            tr(language, "显示创建时间", "Show created time"),
-                            preference.show_created,
-                            (|next: &mut TodoPreference, checked| next.show_created = checked)
-                                as fn(&mut TodoPreference, bool),
-                        ),
-                        (
-                            "todo-show-edited",
-                            tr(language, "显示最后编辑时间", "Show last edited time"),
-                            preference.show_edited,
-                            |next: &mut TodoPreference, checked| next.show_edited = checked,
-                        ),
-                        (
-                            "todo-show-completed",
-                            tr(language, "显示已完成", "Show completed"),
-                            preference.show_completed,
-                            |next: &mut TodoPreference, checked| next.show_completed = checked,
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(id, label, selected, set_checked)| {
-                        pref_checkbox(
-                            cx,
-                            id,
-                            label,
-                            selected,
-                            pending,
-                            &self.owner,
-                            |owner| owner.todo_preference.value,
-                            set_checked,
-                            ClipboardView::save_todo_preference,
-                        )
                     }),
                 ),
             )
-            .into_any_element()
+            .layout(Axis::Vertical)
+            .disabled(state.todo_preference.pending),
+        ]
     }
 }

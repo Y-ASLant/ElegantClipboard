@@ -22,6 +22,45 @@ gpui_kit::assets::icon_assets!(
     EmptyStateIcons,
     [Clipboard, ClipboardList, SearchX, Type, Image, Link]
 );
+// Settings tiles draw icons outside the default component bundle.
+gpui_kit::assets::icon_assets!(
+    SettingsIcons,
+    [
+        MousePointer,
+        Monitor,
+        Languages,
+        Sparkles,
+        Volume2,
+        VolumeX,
+        Database,
+        Cloud,
+        KeyRound,
+        Ruler,
+        Clock,
+        SlidersHorizontal,
+        Wrench,
+        Shield,
+        Layers,
+        Tags,
+        Zap,
+        Lock,
+        LayoutGrid,
+        Rows3,
+        TextCursorInput,
+        Scan,
+        Timer,
+        AppWindow,
+        ListChecks,
+        Paintbrush,
+        Droplet,
+        Gauge,
+        ChartColumn,
+        Activity,
+        FolderCog,
+        CloudUpload,
+        CloudDownload
+    ]
+);
 
 struct AppAssets;
 
@@ -44,6 +83,9 @@ impl AssetSource for AppAssets {
         if let Some(icon) = EmptyStateIcons.load(path)? {
             return Ok(Some(icon));
         }
+        if let Some(icon) = SettingsIcons.load(path)? {
+            return Ok(Some(icon));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 
@@ -51,6 +93,7 @@ impl AssetSource for AppAssets {
         let mut paths = gpui_kit::assets::Assets.list(path)?;
         paths.extend(ActionIcons.list(path)?);
         paths.extend(EmptyStateIcons.list(path)?);
+        paths.extend(SettingsIcons.list(path)?);
         if PIN_BOOKMARK_ASSET.starts_with(path) {
             paths.push(PIN_BOOKMARK_ASSET.into());
         }
@@ -261,7 +304,7 @@ pub fn run(
                                 .timer(Duration::from_millis(250))
                                 .await;
                             settings_view.update(cx, |view, cx| {
-                                view.open_settings_window(SettingsPage::Data, cx);
+                                view.open_settings_window(SettingsPage::Storage, cx);
                             });
                         })
                         .detach();

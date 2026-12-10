@@ -1,14 +1,14 @@
 use super::*;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
-const COLORS: [ThemeColor; 4] = [
+pub(super) const COLORS: [ThemeColor; 4] = [
     ThemeColor::VibrantOrange,
     ThemeColor::Cyan,
     ThemeColor::GoogleBlue,
     ThemeColor::Rouge,
 ];
 
-fn color_name(language: LanguagePreference, color: ThemeColor) -> &'static str {
+pub(super) fn color_name(language: LanguagePreference, color: ThemeColor) -> &'static str {
     match color {
         ThemeColor::VibrantOrange => tr(language, "赭石", "Ochre"),
         ThemeColor::Cyan => tr(language, "鸭青", "Mallard"),
@@ -18,7 +18,7 @@ fn color_name(language: LanguagePreference, color: ThemeColor) -> &'static str {
 }
 
 impl ClipboardView {
-    pub(super) fn theme_color_tabs(
+    fn theme_color_tabs(
         &self,
         id: &'static str,
         owner: &WeakEntity<Self>,
@@ -95,7 +95,7 @@ impl ClipboardView {
             .into_any_element()
     }
 
-    fn save_theme_color(&mut self, color: ThemeColor, cx: &mut Context<Self>) {
+    pub(super) fn save_theme_color(&mut self, color: ThemeColor, cx: &mut Context<Self>) {
         if self.theme_color != color
             && !self.theme_color_pending
             && self.send(Command::SetThemeColor(color), cx)

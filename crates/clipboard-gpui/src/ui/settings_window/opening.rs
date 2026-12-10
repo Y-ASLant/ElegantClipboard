@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::setting::SelectIndex;
 
 pub(super) fn present(
     owner: &Entity<ClipboardView>,
@@ -12,17 +13,35 @@ pub(super) fn present(
     }
 
     let existing = owner.read(cx).settings_window;
-    let show = |handle: AnyWindowHandle, cx: &mut App| {
-        handle.update(cx, |_, window, _| {
-            native_window::set_window_visible(window, true)
-        })
-    };
-    if !existing.is_some_and(|handle| show(handle, cx).is_ok()) {
+    let reused = existing.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                let root = gpui_kit::base::Root::read(window, cx);
+                if let Ok(view) = root.view().clone().downcast::<SettingsWindowView>() {
+                    let navigation = view.read(cx).navigation.clone();
+                    navigation.update(cx, |navigation, cx| {
+                        navigation.set_query("", window, cx);
+                        navigation.set_selected_index(
+                            SelectIndex {
+                                page_ix: page as usize,
+                                group_ix: None,
+                            },
+                            cx,
+                        );
+                    });
+                }
+                native_window::set_window_visible(window, true);
+            })
+            .is_ok()
+    });
+    if !reused {
         if existing.is_some() {
             owner.update(cx, |this, _| this.settings_window = None);
         }
         let handle = create(owner, page, cx)?;
-        show(handle, cx)?;
+        handle.update(cx, |_, window, _| {
+            native_window::set_window_visible(window, true)
+        })?;
         owner.update(cx, |this, cx| {
             this.settings_window = Some(handle);
             this.refresh_data_size(cx);
@@ -49,16 +68,18 @@ fn create(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(800.), px(540.)),
+            size(px(1000.), px(660.)),
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
             title: Some(tr(language, "设置", "Settings").into()),
             ..TitleBar::title_bar_options()
         }),
-        window_min_size: Some(size(px(700.), px(420.))),
+        window_min_size: Some(size(px(820.), px(480.))),
         focus: false,
-        show: false,
+        // A hidden Win32 window is first measured at GPUI's work-area
+        // placeholder. Place at the requested size before laying out Settings.
+        show: cfg!(windows),
         app_id: Some("com.aslant.ElegantClipboard.settings".into()),
         ..TitleBar::window_options()
     };

@@ -1,13 +1,14 @@
+use super::settings_common::owner_state;
+use super::settings_fields::SettingLabel;
 use super::*;
 use clipboard_platform::http_proxy::ProxyMode;
 use clipboard_platform::translation::{
     TranslationConfig, TranslationLanguage, TranslationProvider,
 };
-use gpui_kit::component::{
-    IndexPath,
-    searchable_list::{SearchableListItem, SearchableVec},
-    select::{Select, SelectEvent, SelectState},
-};
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
+use gpui_kit::component::select::{SelectEvent, SelectState};
+
 mod content;
 
 #[derive(Clone, Copy)]
@@ -47,8 +48,8 @@ impl Field {
         }
     }
 
-    fn label(self, language: LanguagePreference) -> &'static str {
-        let (zh, en) = match self {
+    fn label(self) -> SettingLabel {
+        match self {
             Self::DeepLxEndpoint => ("DeepLX 接口地址", "DeepLX endpoint"),
             Self::GoogleApiKey => ("Google API 密钥", "Google API key"),
             Self::BaiduAppId => ("百度应用 ID", "Baidu App ID"),
@@ -57,8 +58,7 @@ impl Field {
             Self::OpenAiApiKey => ("OpenAI API 密钥", "OpenAI API key"),
             Self::OpenAiModel => ("OpenAI 模型", "OpenAI model"),
             Self::ProxyUrl => ("代理 URL", "Proxy URL"),
-        };
-        tr(language, zh, en)
+        }
     }
 
     fn masked(self) -> bool {
@@ -70,113 +70,6 @@ impl Field {
                 | Self::OpenAiApiKey
                 | Self::ProxyUrl
         )
-    }
-}
-
-#[derive(Clone)]
-struct Choice {
-    index: usize,
-    title: SharedString,
-}
-
-impl SearchableListItem for Choice {
-    type Value = usize;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.index
-    }
-}
-
-struct Picker<T: 'static> {
-    choices: &'static [T],
-    label: fn(T, LanguagePreference) -> &'static str,
-    select: Entity<SelectState<SearchableVec<Choice>>>,
-    _subscription: Subscription,
-}
-
-impl<T: Copy + Eq + 'static> Picker<T> {
-    fn new(
-        choices: &'static [T],
-        value: T,
-        label: fn(T, LanguagePreference) -> &'static str,
-        language: LanguagePreference,
-        window: &mut Window,
-        cx: &mut Context<SettingsWindowView>,
-    ) -> Self {
-        let selected = choices.iter().position(|&choice| choice == value).unwrap();
-        let select = cx.new(|cx| {
-            SelectState::new(
-                Self::items(choices, label, language),
-                Some(IndexPath::new(selected)),
-                window,
-                cx,
-            )
-        });
-        let subscription = cx.subscribe_in(
-            &select,
-            window,
-            |_, _, _: &SelectEvent<SearchableVec<Choice>>, _, cx| cx.notify(),
-        );
-        Self {
-            choices,
-            label,
-            select,
-            _subscription: subscription,
-        }
-    }
-
-    fn items(
-        choices: &[T],
-        label: fn(T, LanguagePreference) -> &'static str,
-        language: LanguagePreference,
-    ) -> SearchableVec<Choice> {
-        SearchableVec::new(
-            choices
-                .iter()
-                .enumerate()
-                .map(|(index, &value)| Choice {
-                    index,
-                    title: label(value, language).into(),
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    fn value(&self, cx: &App) -> T {
-        self.choices[*self.select.read(cx).selected_value().unwrap()]
-    }
-
-    fn set(&self, value: T, window: &mut Window, cx: &mut App) {
-        let selected = self
-            .choices
-            .iter()
-            .position(|&choice| choice == value)
-            .unwrap();
-        self.select.update(cx, |select, cx| {
-            if select.selected_value() != Some(&selected) {
-                select.set_selected_value(&selected, window, cx);
-            }
-        });
-    }
-
-    fn sync_language(&self, language: LanguagePreference, window: &mut Window, cx: &mut App) {
-        self.select.update(cx, |select, cx| {
-            let selected = *select.selected_value().unwrap();
-            select.set_items(Self::items(self.choices, self.label, language), window, cx);
-            select.set_selected_value(&selected, window, cx);
-        });
-    }
-
-    fn control(&self, label: &'static str, disabled: bool) -> Select<SearchableVec<Choice>> {
-        Select::new(&self.select)
-            .w_full()
-            .h(px(visual::CONTROL_HEIGHT_LARGE))
-            .disabled(disabled)
-            .accessibility_label(label)
     }
 }
 
@@ -232,18 +125,70 @@ const SOURCES: [TranslationLanguage; TranslationLanguage::TARGETS.len() + 1] = {
     choices
 };
 
+/// 下拉条目：值是稳定键（服务英文名、语言代码），标题跟随界面语言。
+#[derive(Clone)]
+pub(super) struct ChoiceItem {
+    value: SharedString,
+    label: SharedString,
+}
+
+impl SearchableListItem for ChoiceItem {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.value
+    }
+}
+
+pub(super) type ChoiceSelect = SelectState<SearchableVec<ChoiceItem>>;
+
+pub(super) fn provider_key(provider: TranslationProvider) -> &'static str {
+    provider_label(provider, LanguagePreference::English)
+}
+
+pub(super) fn provider_items(language: LanguagePreference) -> Vec<ChoiceItem> {
+    TranslationProvider::ALL
+        .into_iter()
+        .map(|provider| ChoiceItem {
+            value: provider_key(provider).into(),
+            label: provider_label(provider, language).into(),
+        })
+        .collect()
+}
+
+pub(super) fn language_items(
+    choices: &'static [TranslationLanguage],
+    language: LanguagePreference,
+) -> Vec<ChoiceItem> {
+    choices
+        .iter()
+        .map(|&choice| ChoiceItem {
+            value: choice.code().into(),
+            label: language_label(choice, language).into(),
+        })
+        .collect()
+}
+
 pub(super) struct TranslationForm {
     pub(super) revision: u64,
     enabled: bool,
     automatic: bool,
     record_translation: bool,
-    provider: Picker<TranslationProvider>,
-    source: Picker<TranslationLanguage>,
-    target: Picker<TranslationLanguage>,
-    proxy: Picker<ProxyMode>,
+    provider: TranslationProvider,
+    source: TranslationLanguage,
+    target: TranslationLanguage,
+    proxy: ProxyMode,
     pub(super) selection_shortcut: String,
+    pub(super) provider_select: Entity<ChoiceSelect>,
+    pub(super) source_select: Entity<ChoiceSelect>,
+    pub(super) target_select: Entity<ChoiceSelect>,
     inputs: [Entity<InputState>; Field::ALL.len()],
     _input_changes: [Subscription; Field::ALL.len()],
+    _select_changes: [Subscription; 3],
 }
 
 impl TranslationForm {
@@ -268,46 +213,154 @@ impl TranslationForm {
                 }
             })
         });
+        let provider_select = Self::bind_select(
+            provider_items(language),
+            provider_key(config.provider),
+            window,
+            cx,
+        );
+        let source_select = Self::bind_select(
+            language_items(&SOURCES, language),
+            config.source_language.code(),
+            window,
+            cx,
+        );
+        let target_select = Self::bind_select(
+            language_items(&TranslationLanguage::TARGETS, language),
+            config.target_language.code(),
+            window,
+            cx,
+        );
+        let select_changes = [
+            Self::subscribe_select(&provider_select, window, cx, |form, value| {
+                if let Some(provider) = TranslationProvider::ALL
+                    .into_iter()
+                    .find(|&provider| provider_key(provider) == value.as_ref())
+                {
+                    form.provider = provider;
+                }
+            }),
+            Self::subscribe_select(&source_select, window, cx, |form, value| {
+                if let Some(&choice) = SOURCES
+                    .iter()
+                    .find(|choice| choice.code() == value.as_ref())
+                {
+                    form.source = choice;
+                }
+            }),
+            Self::subscribe_select(&target_select, window, cx, |form, value| {
+                if let Some(&choice) = TranslationLanguage::TARGETS
+                    .iter()
+                    .find(|choice| choice.code() == value.as_ref())
+                {
+                    form.target = choice;
+                }
+            }),
+        ];
         Self {
             revision,
             enabled: config.enabled,
             automatic: config.automatic,
             record_translation: config.record_translation,
-            provider: Picker::new(
-                &TranslationProvider::ALL,
-                config.provider,
-                provider_label,
-                language,
-                window,
-                cx,
-            ),
-            source: Picker::new(
-                &SOURCES,
-                config.source_language,
-                language_label,
-                language,
-                window,
-                cx,
-            ),
-            target: Picker::new(
-                &TranslationLanguage::TARGETS,
-                config.target_language,
-                language_label,
-                language,
-                window,
-                cx,
-            ),
-            proxy: Picker::new(
-                &[ProxyMode::System, ProxyMode::None, ProxyMode::Custom],
-                config.proxy,
-                proxy_label,
-                language,
-                window,
-                cx,
-            ),
+            provider: config.provider,
+            source: config.source_language,
+            target: config.target_language,
+            proxy: config.proxy,
             selection_shortcut: config.selection_shortcut.clone(),
+            provider_select,
+            source_select,
+            target_select,
             inputs,
             _input_changes: input_changes,
+            _select_changes: select_changes,
+        }
+    }
+
+    fn bind_select(
+        items: Vec<ChoiceItem>,
+        selected: &str,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindowView>,
+    ) -> Entity<ChoiceSelect> {
+        let index = items
+            .iter()
+            .position(|item| item.value.as_str() == selected)
+            .unwrap_or(0);
+        cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(items),
+                Some(IndexPath::new(index)),
+                window,
+                cx,
+            )
+            .searchable(true)
+        })
+    }
+
+    fn subscribe_select(
+        select: &Entity<ChoiceSelect>,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindowView>,
+        apply: fn(&mut TranslationForm, &SharedString),
+    ) -> Subscription {
+        cx.subscribe_in(
+            select,
+            window,
+            move |this, _, event: &SelectEvent<SearchableVec<ChoiceItem>>, _, cx| {
+                let SelectEvent::Confirm(value) = event;
+                let Some(value) = value else {
+                    return;
+                };
+                if owner_state(&this.owner, cx).is_some_and(|owner| owner.translation.saving) {
+                    return;
+                }
+                apply(&mut this.translation, value);
+                cx.notify();
+            },
+        )
+    }
+
+    /// 草稿或语言变化后把三个选择器对齐到草稿值；`rebuild` 时重建条目以跟随语言。
+    pub(super) fn sync_selects(
+        &mut self,
+        language: LanguagePreference,
+        rebuild: bool,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindowView>,
+    ) {
+        let provider = provider_key(self.provider);
+        let source = self.source.code();
+        let target = self.target.code();
+        if rebuild {
+            self.provider_select.update(cx, |select, cx| {
+                select.set_items(SearchableVec::new(provider_items(language)), window, cx);
+            });
+            self.source_select.update(cx, |select, cx| {
+                select.set_items(
+                    SearchableVec::new(language_items(&SOURCES, language)),
+                    window,
+                    cx,
+                );
+            });
+            self.target_select.update(cx, |select, cx| {
+                select.set_items(
+                    SearchableVec::new(language_items(&TranslationLanguage::TARGETS, language)),
+                    window,
+                    cx,
+                );
+            });
+        }
+        for (select, value) in [
+            (&self.provider_select, provider),
+            (&self.source_select, source),
+            (&self.target_select, target),
+        ] {
+            select.update(cx, |select, cx| {
+                let value: SharedString = value.into();
+                if select.selected_value() != Some(&value) {
+                    select.set_selected_value(&value, window, cx);
+                }
+            });
         }
     }
 
@@ -322,12 +375,13 @@ impl TranslationForm {
         self.enabled = config.enabled;
         self.automatic = config.automatic;
         self.record_translation = config.record_translation;
-        self.provider.set(config.provider, window, cx);
-        self.source.set(config.source_language, window, cx);
-        self.target.set(config.target_language, window, cx);
-        self.proxy.set(config.proxy, window, cx);
+        self.provider = config.provider;
+        self.source = config.source_language;
+        self.target = config.target_language;
+        self.proxy = config.proxy;
         self.selection_shortcut
             .clone_from(&config.selection_shortcut);
+        self.sync_selects(LanguagePreference::Chinese, false, window, cx);
         for field in Field::ALL {
             let value = field.saved(config);
             let input = self.input(field);
@@ -337,18 +391,6 @@ impl TranslationForm {
                 });
             }
         }
-    }
-
-    pub(super) fn sync_language(
-        &self,
-        language: LanguagePreference,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.provider.sync_language(language, window, cx);
-        self.source.sync_language(language, window, cx);
-        self.target.sync_language(language, window, cx);
-        self.proxy.sync_language(language, window, cx);
     }
 
     fn input(&self, field: Field) -> &Entity<InputState> {
@@ -363,10 +405,10 @@ impl TranslationForm {
         self.enabled != config.enabled
             || self.record_translation != config.record_translation
             || self.automatic != config.automatic
-            || self.provider.value(cx) != config.provider
-            || self.source.value(cx) != config.source_language
-            || self.target.value(cx) != config.target_language
-            || self.proxy.value(cx) != config.proxy
+            || self.provider != config.provider
+            || self.source != config.source_language
+            || self.target != config.target_language
+            || self.proxy != config.proxy
             || self.selection_shortcut.trim() != config.selection_shortcut.trim()
             || Field::ALL
                 .into_iter()
@@ -378,10 +420,10 @@ impl TranslationForm {
         TranslationConfig {
             enabled: self.enabled,
             record_translation: self.record_translation,
-            provider: self.provider.value(cx),
+            provider: self.provider,
             automatic: self.automatic,
-            source_language: self.source.value(cx),
-            target_language: self.target.value(cx),
+            source_language: self.source,
+            target_language: self.target,
             deeplx_endpoint: text(Field::DeepLxEndpoint),
             google_api_key: text(Field::GoogleApiKey),
             baidu_app_id: text(Field::BaiduAppId),
@@ -389,7 +431,7 @@ impl TranslationForm {
             openai_endpoint: text(Field::OpenAiEndpoint),
             openai_api_key: text(Field::OpenAiApiKey),
             openai_model: text(Field::OpenAiModel),
-            proxy: self.proxy.value(cx),
+            proxy: self.proxy,
             proxy_url: text(Field::ProxyUrl),
             selection_shortcut: self.selection_shortcut.trim().to_owned(),
         }

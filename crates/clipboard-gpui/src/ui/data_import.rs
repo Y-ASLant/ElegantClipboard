@@ -122,8 +122,8 @@ impl ClipboardView {
         );
         let detail = tr(
             language,
-            "如需改路径，先到「本地数据」。",
-            "To change the path, go to Local data first.",
+            "如需改路径，先到「存储 → 本机」。",
+            "To change the path, go to Storage → Local first.",
         );
         open_settings_danger_dialog(
             window,

@@ -17,12 +17,9 @@ pub const CONTROL_HEIGHT: f32 = 32.;
 pub const CONTROL_HEIGHT_LARGE: f32 = 36.;
 pub const CONTROL_HEIGHT_COMPACT: f32 = 28.;
 
-/// Font-size spinbutton: `[-]` + three digits + `px` + `[+]`.
-pub const FONT_SIZE_STEPPER_WIDTH: f32 = 128.;
 pub const TEXT_SMALL: f32 = 12.;
 pub const TEXT_BODY: f32 = 14.;
 pub const TEXT_DIALOG: f32 = 16.;
-pub const TEXT_TITLE: f32 = 18.;
 pub const ICON_SMALL: f32 = 14.;
 pub const ICON_SIZE: f32 = 16.;
 pub const BORDER_WIDTH: f32 = 1.;

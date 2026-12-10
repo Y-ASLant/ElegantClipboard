@@ -459,6 +459,11 @@ struct AccentPalette {
     ring_light: u32,
 }
 
+/// Fill color of an accent choice, for swatches that preview the selection.
+pub fn accent_swatch(accent: AccentColor) -> Hsla {
+    color(accent_palette(accent).primary)
+}
+
 fn accent_palette(color: AccentColor) -> AccentPalette {
     match color {
         AccentColor::VibrantOrange => AccentPalette {

@@ -62,9 +62,11 @@ mod settings_capture_formats;
 mod settings_common;
 mod settings_data;
 mod settings_display;
+mod settings_fields;
 mod settings_fonts;
 mod settings_general;
 mod settings_hover;
+mod settings_kit;
 mod settings_layout;
 mod settings_positioning;
 mod settings_quick_paste;
@@ -544,18 +546,16 @@ struct ClipboardView {
     window_size_task: Option<Task<()>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
     General,
     Shortcuts,
-    Display,
-    Todos,
-    Theme,
-    Data,
-    WebDav,
     Translation,
-    AppFilter,
-    Audio,
+    Appearance,
+    List,
+    Capture,
+    Storage,
+    Sync,
     About,
 }
 
@@ -576,23 +576,23 @@ struct SettingsWindowView {
     _owner_subscription: Subscription,
     _owner_release_subscription: Subscription,
     language: LanguagePreference,
-    page: SettingsPage,
+    navigation: Entity<gpui_kit::component::setting::SettingsState>,
+    _navigation_subscription: Subscription,
     webdav: settings_webdav::WebDavForm,
     translation: settings_translation::TranslationForm,
     shortcut_input: Option<Entity<InputState>>,
     shortcut_editing: Option<ShortcutTarget>,
+    shortcut_edit_focus: Option<FocusHandle>,
     shortcut_capture_focus: FocusHandle,
     shortcut_recording: bool,
     shortcut_capture_error: Option<String>,
-    recent_shortcuts_expanded: bool,
-    favorite_shortcuts_expanded: bool,
     app_filter_input: Entity<InputState>,
     _app_filter_input_subscription: Subscription,
     retention_days_input: Entity<InputState>,
     retention_count_input: Entity<InputState>,
     retention_error: Option<String>,
     preview_lines: settings_window::BoundedNumberInput,
-    window_opacity: settings_window::BoundedSlider,
+    window_opacity: settings_window::opacity::OpacitySlider,
     ui_font_size: settings_window::BoundedNumberInput,
     card_font_size: settings_window::BoundedNumberInput,
     preview_font_size: settings_window::BoundedNumberInput,
@@ -604,7 +604,8 @@ struct SettingsWindowView {
     hover_zoom: settings_window::BoundedNumberInput,
     app_picker_open: bool,
     app_filter_error: bool,
-    capture_formats_expanded: bool,
+    running_app_list:
+        Entity<gpui_kit::component::list::ListState<settings_app_filter::RunningAppList>>,
     capture_format_input: Entity<InputState>,
     _capture_format_input_subscription: Subscription,
     capture_format_error: Option<settings_capture_formats::CaptureFormatInputError>,

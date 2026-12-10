@@ -1,8 +1,11 @@
+pub(super) mod opacity;
 mod opening;
 #[cfg(all(test, windows))]
 mod opening_tests;
 
 use super::*;
+use gpui_kit::component::setting::{SelectIndex, SettingsState};
+use opacity::OpacitySlider;
 
 impl ClipboardView {
     pub(super) fn open_settings_window(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
@@ -50,6 +53,30 @@ impl SettingsWindowView {
             .upgrade()
             .expect("settings window requires its owner view");
         let language = entity.read(cx).language;
+        let navigation = cx.new(|cx| {
+            let mut navigation = SettingsState::new(window, cx);
+            navigation.set_selected_index(
+                SelectIndex {
+                    page_ix: page as usize,
+                    group_ix: None,
+                },
+                cx,
+            );
+            navigation
+        });
+        let navigation_subscription = cx.observe(&navigation, |this, navigation, cx| {
+            if let Some(target) = this.shortcut_editing {
+                let page = if target == ShortcutTarget::Translation {
+                    SettingsPage::Translation
+                } else {
+                    SettingsPage::Shortcuts
+                };
+                if navigation.read(cx).selected_index().page_ix != page as usize {
+                    this.cancel_shortcut_edit(cx);
+                }
+            }
+            cx.notify();
+        });
         let subscription = cx.observe_in(&entity, window, |this, owner, window, cx| {
             let owner = owner.read(cx);
             let fonts = owner.fonts.value.clone();
@@ -59,8 +86,37 @@ impl SettingsWindowView {
             let translation_revision = owner.translation.revision;
             let translation = (translation_revision != this.translation.revision)
                 .then(|| owner.translation.config.clone());
+            let display = owner.display;
+            let effect = owner.window_effect;
+            let hover = owner.hover_preference;
+            let fonts_pending = owner.fonts.pending;
             let language_changed = language != this.language;
             this.language = language;
+            if language_changed {
+                window.set_window_title(tr(language, "设置", "Settings"));
+            }
+            this.preview_lines.sync(
+                i32::from(display.value.card_max_lines),
+                display.pending,
+                window,
+                cx,
+            );
+            this.window_opacity
+                .sync(i32::from(effect.value.opacity), effect.pending, window, cx);
+            this.hover_delay
+                .sync(i32::from(hover.value.delay_ms), hover.pending, window, cx);
+            this.hover_zoom
+                .sync(i32::from(hover.value.zoom_step), hover.pending, window, cx);
+            this.ui_font_size
+                .sync(i32::from(fonts.ui_font_size), fonts_pending, window, cx);
+            this.card_font_size
+                .sync(i32::from(fonts.card_font_size), fonts_pending, window, cx);
+            this.preview_font_size.sync(
+                i32::from(fonts.preview_font_size),
+                fonts_pending,
+                window,
+                cx,
+            );
             this.sync_font_selects(&fonts, language, language_changed, window, cx);
             if let Some(config) = webdav {
                 this.webdav.sync_saved(&config, revision, window, cx);
@@ -69,9 +125,8 @@ impl SettingsWindowView {
                 this.translation
                     .sync_saved(&config, translation_revision, window, cx);
             }
-            if language_changed {
-                this.translation.sync_language(language, window, cx);
-            }
+            this.translation
+                .sync_selects(language, language_changed, window, cx);
             cx.notify();
         });
         let release_subscription = cx.observe_release(&entity, |this, owner, cx| {
@@ -81,6 +136,14 @@ impl SettingsWindowView {
         window_lifecycle::bind_satellite_release(owner.clone(), window, cx);
         let app_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("notepad.exe or *browser*"));
+        let running_app_list = cx.new(|cx| {
+            gpui_kit::component::list::ListState::new(
+                settings_app_filter::RunningAppList::new(owner.clone()),
+                window,
+                cx,
+            )
+            .selectable(false)
+        });
         let capture_format_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("CF_UNICODETEXT"));
         let app_filter_input_subscription =
@@ -105,7 +168,7 @@ impl SettingsWindowView {
             cx.new(|cx| InputState::new(window, cx).default_value(retention.max_count.to_string()));
         let effect = entity.read(cx).window_effect.value;
         let hover = entity.read(cx).hover_preference.value;
-        let window_opacity = BoundedSlider::bind_opacity(window, cx, i32::from(effect.opacity));
+        let window_opacity = OpacitySlider::bind(window, cx, i32::from(effect.opacity));
         let hover_delay = BoundedNumberInput::bind(
             window,
             cx,
@@ -219,16 +282,16 @@ impl SettingsWindowView {
             _owner_subscription: subscription,
             _owner_release_subscription: release_subscription,
             language,
-            page,
+            navigation,
+            _navigation_subscription: navigation_subscription,
             webdav,
             translation,
             shortcut_input: None,
             shortcut_editing: None,
+            shortcut_edit_focus: None,
             shortcut_capture_focus: cx.focus_handle(),
             shortcut_recording: false,
             shortcut_capture_error: None,
-            recent_shortcuts_expanded: false,
-            favorite_shortcuts_expanded: false,
             app_filter_input,
             _app_filter_input_subscription: app_filter_input_subscription,
             retention_days_input,
@@ -251,7 +314,7 @@ impl SettingsWindowView {
             hover_zoom,
             app_picker_open: false,
             app_filter_error: false,
-            capture_formats_expanded: false,
+            running_app_list,
             capture_format_input,
             _capture_format_input_subscription: capture_format_input_subscription,
             capture_format_error: None,
@@ -405,104 +468,6 @@ impl BoundedNumberInput {
         }
     }
 }
-
-/// 0–100 density slider: drag previews tint, release persists.
-pub(super) struct BoundedSlider {
-    state: Entity<gpui_kit::component::slider::SliderState>,
-    _events: Subscription,
-    last_value: i32,
-    last_pending: bool,
-}
-
-impl BoundedSlider {
-    pub(super) fn bind_opacity(
-        window: &mut Window,
-        cx: &mut Context<SettingsWindowView>,
-        initial: i32,
-    ) -> Self {
-        use gpui_kit::component::slider::{SliderEvent, SliderState};
-        let min = i32::from(MIN_WINDOW_EFFECT_OPACITY);
-        let max = i32::from(MAX_WINDOW_EFFECT_OPACITY);
-        let initial = initial.clamp(min, max);
-        let state = cx.new(|_| {
-            SliderState::new()
-                .min(min as f32)
-                .max(max as f32)
-                .step(1.0)
-                .default_value(initial as f32)
-        });
-        let events = cx.subscribe_in(
-            &state,
-            window,
-            move |this, state, event: &SliderEvent, _, cx| {
-                let raw = state.read(cx).value().start().round() as i32;
-                let opacity = raw.clamp(min, max) as u8;
-                let Some(owner) = this.owner.upgrade() else {
-                    return;
-                };
-                match event {
-                    SliderEvent::Change(_) => {
-                        owner.update(cx, |owner, cx| {
-                            if owner.window_effect.pending {
-                                return;
-                            }
-                            window_effect::preview_opacity(opacity, cx);
-                            cx.refresh_windows();
-                        });
-                        cx.notify();
-                    }
-                    SliderEvent::Release(_) => {
-                        owner.update(cx, |owner, cx| {
-                            owner.save_window_effect(
-                                WindowEffectPreference {
-                                    opacity,
-                                    ..owner.window_effect.value
-                                },
-                                cx,
-                            );
-                        });
-                    }
-                }
-            },
-        );
-        Self {
-            state,
-            _events: events,
-            last_value: initial,
-            last_pending: false,
-        }
-    }
-
-    pub(super) fn state(&self) -> &Entity<gpui_kit::component::slider::SliderState> {
-        &self.state
-    }
-
-    pub(super) fn displayed(&self, cx: &App) -> i32 {
-        self.state.read(cx).value().start().round() as i32
-    }
-
-    pub(super) fn sync(
-        &mut self,
-        confirmed: i32,
-        pending: bool,
-        window: &mut Window,
-        cx: &mut Context<SettingsWindowView>,
-    ) {
-        let refresh = confirmed != self.last_value || (self.last_pending && !pending);
-        self.last_value = confirmed;
-        self.last_pending = pending;
-        if !refresh {
-            return;
-        }
-        let current = self.state.read(cx).value().start().round() as i32;
-        if current != confirmed {
-            self.state.update(cx, |state, cx| {
-                state.set_value(confirmed as f32, window, cx)
-            });
-        }
-    }
-}
-
 impl SettingsWindowView {
     pub(super) fn bind_font_size_inputs(
         window: &mut Window,
