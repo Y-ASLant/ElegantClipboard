@@ -1,10 +1,9 @@
 use super::settings_common::owner_state;
-use super::settings_fields::SettingLabel;
+use super::settings_fields::{SettingLabel, paired_columns};
 use super::settings_kit::{settings_grid, tiles_item};
 use super::*;
 use gpui_kit::component::{
-    badge::Badge, description_list::DescriptionList, link::Link, setting::SettingItem,
-    spinner::Spinner,
+    badge::Badge, link::Link, setting::SettingItem, spinner::Spinner, tooltip::Tooltip,
 };
 
 impl SettingsWindowView {
@@ -32,6 +31,10 @@ impl SettingsWindowView {
                 "Reopen guide",
                 "数据目录",
                 "Data folder",
+                "打开目录",
+                "Open folder",
+                "本机",
+                "This device",
                 "快捷键",
                 "Shortcuts",
             ],
@@ -42,82 +45,65 @@ impl SettingsWindowView {
                     .w_full()
                     .gap_3()
                     .child(about_hero(language, &owner, &view, cx))
-                    .child(
-                        settings_grid(2)
-                            .child(about_card(
-                                tr(language, "项目", "Project"),
-                                v_flex()
-                                    .w_full()
-                                    .gap_1()
-                                    .child(about_row(
-                                        IconName::User,
-                                        tr(language, "作者", "Author"),
-                                        external_link(
-                                            &view,
-                                            "about-author",
-                                            "ASLant",
-                                            ProjectLink::Author,
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(about_row(
-                                        IconName::Github,
-                                        "GitHub",
-                                        external_link(
-                                            &view,
-                                            "about-repository",
-                                            "ElegantClipboard",
-                                            ProjectLink::Repository,
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(about_row(
-                                        IconName::TriangleAlert,
-                                        tr(language, "反馈", "Feedback"),
-                                        external_link(
-                                            &view,
-                                            "about-issues",
-                                            tr(language, "提交问题", "Submit issue"),
-                                            ProjectLink::Issues,
-                                        ),
-                                        cx,
-                                    )),
-                                cx,
-                            ))
-                            .child(about_card(
-                                tr(language, "本机", "This device"),
-                                v_flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .child(about_facts(language, &owner, cx))
-                                    .child(
-                                        h_flex().w_full().min_w_0().items_center().gap_2().child(
-                                            Button::new("about-reopen-guide")
-                                                .outline()
-                                                .small()
-                                                .icon(IconName::BookOpen)
-                                                .label(tr(language, "重新打开引导", "Reopen guide"))
-                                                .on_click({
-                                                    let guide = view.clone();
-                                                    move |_, window, cx| {
-                                                        let _ = guide.update(cx, |this, cx| {
-                                                            this.reopen_guide(window, cx)
-                                                        });
-                                                    }
-                                                }),
-                                        ),
+                    .child(paired_columns([
+                        about_card(
+                            tr(language, "项目", "Project"),
+                            v_flex()
+                                .w_full()
+                                .gap_1()
+                                .child(about_row(
+                                    IconName::User,
+                                    tr(language, "作者", "Author"),
+                                    external_link(
+                                        &view,
+                                        "about-author",
+                                        "ASLant",
+                                        ProjectLink::Author,
                                     ),
-                                cx,
-                            )),
-                    )
+                                    cx,
+                                ))
+                                .child(about_row(
+                                    IconName::Github,
+                                    "GitHub",
+                                    external_link(
+                                        &view,
+                                        "about-repository",
+                                        "ElegantClipboard",
+                                        ProjectLink::Repository,
+                                    ),
+                                    cx,
+                                ))
+                                .child(about_row(
+                                    IconName::TriangleAlert,
+                                    tr(language, "反馈", "Feedback"),
+                                    external_link(
+                                        &view,
+                                        "about-issues",
+                                        tr(language, "提交问题", "Submit issue"),
+                                        ProjectLink::Issues,
+                                    ),
+                                    cx,
+                                )),
+                            cx,
+                        ),
+                        about_card(
+                            tr(language, "本机", "This device"),
+                            about_device(language, &owner, &view, cx),
+                            cx,
+                        ),
+                    ]))
                     .child(about_card(
                         tr(language, "常用快捷键", "Shortcuts"),
-                        settings_grid(2).children(about_shortcuts(language, &owner, cx)),
+                        settings_grid(2)
+                            .gap_x_6()
+                            .children(about_shortcuts(language, &owner, cx)),
                         cx,
                     ))
                     .child(about_card(
                         tr(language, "数据与隐私", "Data and privacy"),
-                        settings_grid(3).children(about_privacy(language, cx)),
+                        settings_grid(3)
+                            .gap_x_4()
+                            .children(about_privacy(language, cx)),
                         cx,
                     ))
                     .when_some(error.clone(), |column, error| {
@@ -170,8 +156,10 @@ fn about_hero(
             h_flex()
                 .min_w_0()
                 .flex_1()
+                .flex_wrap()
                 .items_center()
-                .gap_2()
+                .gap_x_2()
+                .gap_y_1()
                 .child(div().text_lg().font_semibold().child("ElegantClipboard"))
                 .child(
                     Badge::new()
@@ -205,26 +193,80 @@ fn about_card(title: impl Into<SharedString>, body: impl IntoElement, cx: &App) 
         )
 }
 
-fn about_facts(
+fn about_device(
     language: LanguagePreference,
     owner: &WeakEntity<ClipboardView>,
+    view: &WeakEntity<SettingsWindowView>,
     cx: &App,
-) -> impl IntoElement {
-    let data_dir = owner_state(owner, cx)
-        .map(|owner| clipboard_platform::display_path(&owner.service.data_dir))
-        .unwrap_or_default();
-    DescriptionList::vertical()
-        .bordered(false)
-        .small()
-        .item(
-            tr(language, "版本", "Version"),
-            concat!("v", env!("CARGO_PKG_VERSION")),
-            1,
+) -> Div {
+    let Some(state) = owner_state(owner, cx) else {
+        return div();
+    };
+    let path: SharedString = clipboard_platform::display_path(&state.service.data_dir).into();
+    let folder = owner.clone();
+    let guide = view.clone();
+    let height = px(visual::CONTROL_HEIGHT_COMPACT);
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1()
+        .child(
+            h_flex()
+                .min_h(height)
+                .gap_2()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(Icon::new(IconName::HardDrive).small())
+                .child(tr(language, "数据目录", "Data folder")),
         )
-        .item(
-            tr(language, "数据目录", "Data folder"),
-            SharedString::from(data_dir),
-            1,
+        .child(
+            div()
+                .id("about-data-path")
+                .w_full()
+                .min_w_0()
+                .min_h(height)
+                .text_sm()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .child(path.clone())
+                .tooltip(move |window, cx| {
+                    Tooltip::new(path.clone())
+                        .max_w(px(520.))
+                        .whitespace_normal()
+                        .build(window, cx)
+                }),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .child(
+                    Button::new("about-open-folder")
+                        .outline()
+                        .small()
+                        .h(height)
+                        .flex_1()
+                        .icon(IconName::FolderOpen)
+                        .label(tr(language, "打开目录", "Open folder"))
+                        .on_click(move |_, _, cx| {
+                            let _ = folder.update(cx, |owner, cx| {
+                                owner.send(Command::OpenDataDirectory, cx);
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("about-reopen-guide")
+                        .outline()
+                        .small()
+                        .h(height)
+                        .flex_1()
+                        .icon(IconName::BookOpen)
+                        .label(tr(language, "重新打开引导", "Reopen guide"))
+                        .on_click(move |_, window, cx| {
+                            let _ = guide.update(cx, |this, cx| this.reopen_guide(window, cx));
+                        }),
+                ),
         )
 }
 
@@ -273,11 +315,11 @@ fn about_shortcuts(
                 .items_center()
                 .justify_between()
                 .gap_2()
+                .text_sm()
                 .min_h(px(visual::CONTROL_HEIGHT_COMPACT))
                 .child(
                     div()
                         .min_w_0()
-                        .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
                 )
@@ -319,6 +361,8 @@ fn about_privacy(language: LanguagePreference, cx: &App) -> Vec<AnyElement> {
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_sm()
                     .whitespace_normal()
                     .child(tr(language, zh, en)),
