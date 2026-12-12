@@ -1,15 +1,12 @@
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, paired_columns};
+use super::settings_fields::SettingLabel;
 use super::*;
+use gpui_kit::component::setting::SettingItem;
 #[cfg(windows)]
-use gpui_kit::component::setting::SettingField;
-use gpui_kit::component::{
-    group_box::GroupBox, label::Label, setting::SettingItem, switch::Switch,
-};
+use gpui_kit::component::{setting::SettingField, switch::Switch};
 
 #[derive(Clone, Copy)]
 struct BehaviorSwitch {
-    id: &'static str,
     label: SettingLabel,
     search_terms: Option<SettingLabel>,
     read: fn(&ClipboardView) -> (bool, bool),
@@ -22,11 +19,8 @@ impl SettingsWindowView {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();
         };
-        let language = self.language;
-        let owner = self.owner.clone();
         let window = [
             BehaviorSwitch {
-                id: "settings-remember-size",
                 label: ("记住窗口大小", "Remember window size"),
                 search_terms: None,
                 read: |state| (state.persist_window_size, state.persist_window_size_pending),
@@ -37,7 +31,6 @@ impl SettingsWindowView {
                 },
             },
             BehaviorSwitch {
-                id: "settings-close-after-paste",
                 label: ("粘贴后关闭窗口", "Close after paste"),
                 search_terms: None,
                 read: |state| {
@@ -50,7 +43,6 @@ impl SettingsWindowView {
                 on_sent: |owner| owner.paste_close_window.pending = true,
             },
             BehaviorSwitch {
-                id: "settings-move-after-paste",
                 label: ("粘贴后移到列表首位", "Move to top after paste"),
                 search_terms: None,
                 read: |state| {
@@ -62,11 +54,9 @@ impl SettingsWindowView {
                 command: Command::SetPasteMoveToTop,
                 on_sent: |owner| owner.paste_move_to_top.pending = true,
             },
-        ]
-        .map(|setting| (setting, (setting.read)(state)));
+        ];
         let search = [
             BehaviorSwitch {
-                id: "settings-reset-search-on-hide",
                 label: (
                     "隐藏时重置搜索、筛选和滚动",
                     "Reset search, filters and scroll on hide",
@@ -80,7 +70,6 @@ impl SettingsWindowView {
                 on_sent: |owner| owner.auto_reset_state.pending = true,
             },
             BehaviorSwitch {
-                id: "settings-clear-search-on-show",
                 label: ("唤出时清空搜索", "Clear search when shown"),
                 search_terms: Some((
                     "只清空搜索词，不动筛选与滚动位置。",
@@ -97,7 +86,6 @@ impl SettingsWindowView {
             },
             #[cfg(not(windows))]
             BehaviorSwitch {
-                id: "settings-focus-search-on-show",
                 label: ("唤出时聚焦搜索", "Focus search when shown"),
                 search_terms: Some((
                     "唤出窗口时焦点落在搜索框；关闭则聚焦列表。",
@@ -112,77 +100,44 @@ impl SettingsWindowView {
                 command: Command::SetSearchAutoFocus,
                 on_sent: |owner| owner.search_auto_focus.pending = true,
             },
-        ]
-        .map(|setting| (setting, (setting.read)(state)));
-        vec![
-            SettingItem::render(move |options, _, _| {
-                let group = |id, (zh, en), rows: &[(BehaviorSwitch, (bool, bool))]| {
-                    GroupBox::new()
-                        .id(id)
-                        .title(tr(language, zh, en))
-                        .gap_2()
-                        .content_style(StyleRefinement::default().gap_2())
-                        .children(rows.iter().copied().map(|(setting, (checked, pending))| {
-                            let BehaviorSwitch {
-                                id,
-                                label,
-                                read,
-                                command,
-                                on_sent,
-                                ..
-                            } = setting;
-                            let owner = owner.clone();
-                            let title = tr(language, label.0, label.1);
-                            h_flex()
-                                .id(id)
-                                .min_w_0()
-                                .items_center()
-                                .min_h(px(visual::CONTROL_HEIGHT_COMPACT))
-                                .gap_3()
-                                .child(Label::new(title).text_sm().min_w_0().flex_1())
-                                .child(
-                                    Switch::new(id)
-                                        .flex_shrink_0()
-                                        .accessibility_label(title)
-                                        .with_size(options.size())
-                                        .checked(checked)
-                                        .disabled(pending || options.is_disabled())
-                                        .on_change(move |&enabled, _, cx| {
-                                            let _ = owner.update(cx, |owner, cx| {
-                                                let (current, pending) = read(owner);
-                                                if !pending
-                                                    && enabled != current
-                                                    && owner.send(command(enabled), cx)
-                                                {
-                                                    on_sent(owner);
-                                                    cx.notify();
-                                                }
-                                            });
-                                        }),
-                                )
-                        }))
-                };
-                paired_columns([
-                    group(
-                        "window-and-paste",
-                        ("窗口与粘贴", "Window and paste"),
-                        &window,
-                    ),
-                    group("search-behavior", ("搜索", "Search"), &search),
-                ])
-                .gap_x_6()
-            })
+        ];
+        let switches = |setting: BehaviorSwitch, (zh, en): SettingLabel| {
+            let BehaviorSwitch {
+                label,
+                read,
+                command,
+                on_sent,
+                search_terms,
+            } = setting;
+            self.setting(
+                label,
+                self.owner_switch(
+                    move |owner| read(owner).0,
+                    move |owner, enabled, cx| {
+                        let (current, pending) = read(owner);
+                        if !pending && enabled != current && owner.send(command(enabled), cx) {
+                            on_sent(owner);
+                            cx.notify();
+                        }
+                    },
+                ),
+            )
+            .disabled(read(state).1)
             .keywords(
-                window
+                [zh, en, label.0, label.1]
                     .into_iter()
-                    .chain(search)
-                    .flat_map(|(setting, _)| {
-                        std::iter::once(setting.label).chain(setting.search_terms)
-                    })
-                    .chain([("窗口与粘贴", "Window and paste"), ("搜索", "Search")])
-                    .flat_map(|(zh, en)| [zh, en]),
-            ),
-        ]
+                    .chain(search_terms.into_iter().flat_map(|(zh, en)| [zh, en])),
+            )
+        };
+        window
+            .into_iter()
+            .map(|item| switches(item, ("窗口与粘贴", "Window and paste")))
+            .chain(
+                search
+                    .into_iter()
+                    .map(|item| switches(item, ("搜索", "Search"))),
+            )
+            .collect()
     }
 
     pub(super) fn settings_diagnostics_items(&self, cx: &App) -> Vec<SettingItem> {

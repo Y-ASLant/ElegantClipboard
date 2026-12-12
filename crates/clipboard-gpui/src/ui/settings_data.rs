@@ -1,9 +1,8 @@
-use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, radio_group};
-use super::settings_kit::{
-    checkbox_tile, choice_card, settings_grid, stat_tile, switch_tile, tiles_item,
-};
+use super::settings_common::{owner_state, segmented_choice};
+use super::settings_fields::{SettingLabel, multi_toggle};
+use super::settings_kit::{settings_grid, stat_tile, tiles_item};
 use super::*;
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
     chart::BarChart,
     empty::{Empty, EmptyDescription},
@@ -11,7 +10,6 @@ use gpui_kit::component::{
 };
 
 impl SettingsWindowView {
-    /// Captured content types as checkbox tiles.
     pub(super) fn settings_monitor_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(owner) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -32,35 +30,48 @@ impl SettingsWindowView {
             (("图片", "Images"), |p| p.image, |p, value| p.image = value),
             (("文件", "Files"), |p| p.files, |p, value| p.files = value),
         ];
-        let values = choices.map(|(_, get, _)| get(saved.value));
-        vec![tiles_item(
-            &["内容类型", "Content types", "监听", "Monitor"],
-            move |options, _, cx| {
-                settings_grid(3).children(choices.into_iter().zip(values).enumerate().map(
-                    |(index, (((zh, en), _, set), checked))| {
-                        let owner = owner.clone();
+        let icons = [
+            KitIcon::FileText,
+            KitIcon::Globe,
+            KitIcon::Code,
+            KitIcon::ScrollText,
+            KitIcon::Image,
+            KitIcon::Files,
+        ];
+        vec![
+            SettingItem::render(move |options, _, _| {
+                let owner = owner.clone();
+                multi_toggle(
+                    "settings-monitor",
+                    std::array::from_fn::<_, 6, _>(|i| {
+                        let ((zh, en), get, set) = choices[i];
+                        let checked = get(saved.value);
                         let mut next = saved.value;
                         set(&mut next, !checked);
-                        checkbox_tile(
-                            SharedString::from(format!("settings-monitor-{index}")),
+                        (
+                            icons[i],
                             tr(language, zh, en),
                             checked,
                             saved.pending || !next.valid() || options.is_disabled(),
-                            options.size(),
-                            move |checked, _, cx| {
-                                let checked = *checked;
-                                let _ = owner.update(cx, |owner, cx| {
-                                    let mut next = owner.monitor_types.value;
-                                    set(&mut next, checked);
-                                    owner.save_monitor_types(next, cx);
-                                });
-                            },
-                            cx,
                         )
+                    }),
+                    options.size(),
+                    move |i, checked, cx| {
+                        let _ = owner.update(cx, |owner, cx| {
+                            let mut next = owner.monitor_types.value;
+                            choices[i].2(&mut next, checked);
+                            owner.save_monitor_types(next, cx);
+                        });
                     },
-                ))
-            },
-        )]
+                )
+            })
+            .keywords(
+                choices
+                    .into_iter()
+                    .flat_map(|((zh, en), ..)| [zh, en])
+                    .chain(["监听", "Monitor"]),
+            ),
+        ]
     }
 
     /// One deduplication strategy, independent of clipboard restoration.
@@ -71,17 +82,18 @@ impl SettingsWindowView {
         let language = owner.language;
         let strategy = owner.dedup_strategy.value;
         let strategy_pending = owner.dedup_strategy.pending;
-        let restore = owner.restore_clipboard.value;
         let restore_pending = owner.restore_clipboard.pending;
         let owner = self.owner.clone();
         let choices = [
             (
                 DedupStrategy::MoveToTop,
+                KitIcon::ArrowUp,
                 ("移到列表顶部", "Move to top"),
                 ("合并为同一条记录", "Merges copies into one entry"),
             ),
             (
                 DedupStrategy::AlwaysNew,
+                KitIcon::Copy,
                 ("各存一条", "Keep separate entries"),
                 (
                     "保留每次复制的独立时间线",
@@ -96,65 +108,59 @@ impl SettingsWindowView {
         );
         vec![
             SettingItem::render(move |options, _, cx| {
-                let save_strategy = owner.clone();
-                let save_restore = owner.clone();
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(radio_group(
-                        "settings-dedup",
-                        choices.map(|(value, (zh, en), _)| {
-                            (
-                                value,
-                                choice_card(
-                                    tr(language, zh, en),
-                                    strategy == value,
-                                    strategy_pending || options.is_disabled(),
-                                    options.size(),
-                                    cx,
-                                ),
-                            )
-                        }),
-                        strategy,
-                        move |value, cx| {
-                            let _ = save_strategy.update(cx, |owner, cx| {
-                                if !owner.dedup_strategy.pending
-                                    && owner.dedup_strategy.value != value
-                                    && owner.send(Command::SetDedupStrategy(value), cx)
-                                {
-                                    owner.dedup_strategy.pending = true;
-                                    cx.notify();
-                                }
-                            });
-                        },
-                    ))
-                    .child(switch_tile(
-                        "settings-restore-clipboard",
-                        tr(language, restore_label.0, restore_label.1),
-                        restore,
-                        restore_pending || options.is_disabled(),
-                        options.size(),
-                        move |&enabled, _, cx| {
-                            let _ = save_restore.update(cx, |owner, cx| {
-                                if !owner.restore_clipboard.pending
-                                    && owner.restore_clipboard.value != enabled
-                                    && owner.send(Command::SetRestoreClipboard(enabled), cx)
-                                {
-                                    owner.restore_clipboard.pending = true;
-                                    cx.notify();
-                                }
-                            });
-                        },
-                        cx,
-                    ))
+                let owner = owner.clone();
+                segmented_choice(
+                    "settings-dedup",
+                    choices.map(|(value, icon, (zh, en), _)| {
+                        (value, tr(language, zh, en), Some(icon), false)
+                    }),
+                    strategy,
+                    options.is_disabled(),
+                    cx,
+                    move |value, cx| {
+                        let _ = owner.update(cx, |owner, cx| {
+                            if !owner.dedup_strategy.pending
+                                && owner.dedup_strategy.value != value
+                                && owner.send(Command::SetDedupStrategy(value), cx)
+                            {
+                                owner.dedup_strategy.pending = true;
+                                cx.notify();
+                            }
+                        });
+                    },
+                )
             })
+            .disabled(strategy_pending)
             .keywords(
                 choices
                     .into_iter()
-                    .flat_map(|(_, label, description)| [label, description])
-                    .chain([restore_label, restore_description, ("监听", "Monitor")])
-                    .flat_map(|(zh, en)| [zh, en]),
+                    .flat_map(|(_, _, label, detail)| [label, detail])
+                    .flat_map(|(zh, en)| [zh, en])
+                    .chain(["监听", "Monitor"]),
             ),
+            self.setting(
+                restore_label,
+                self.owner_switch(
+                    |owner| owner.restore_clipboard.value,
+                    |owner, enabled, cx| {
+                        if !owner.restore_clipboard.pending
+                            && owner.restore_clipboard.value != enabled
+                            && owner.send(Command::SetRestoreClipboard(enabled), cx)
+                        {
+                            owner.restore_clipboard.pending = true;
+                            cx.notify();
+                        }
+                    },
+                ),
+            )
+            .disabled(restore_pending)
+            .keywords([
+                restore_label.0,
+                restore_label.1,
+                restore_description.0,
+                restore_description.1,
+                "Monitor",
+            ]),
         ]
     }
 

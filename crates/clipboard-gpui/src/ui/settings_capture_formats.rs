@@ -1,10 +1,6 @@
 use super::settings_common::owner_state;
 use super::*;
-use gpui_kit::component::{
-    empty::{Empty, EmptyDescription},
-    setting::{SettingField, SettingItem},
-    tag::Tag,
-};
+use gpui_kit::component::{setting::SettingItem, tag::Tag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CaptureFormatInputError {
@@ -29,7 +25,10 @@ impl SettingsWindowView {
             .capture_format_error
             .map(|error| error_text(language, error));
         let settings = cx.weak_entity();
-        let restore_owner = self.owner.clone();
+        let expanded = (!owner.capture_formats.value.all
+            && owner.capture_formats.value.names.is_empty())
+            || error.is_some()
+            || !self.navigation.read(cx).query(cx).trim().is_empty();
         vec![
             self.setting(
                 ("读取全部格式", "Read all formats"),
@@ -43,102 +42,68 @@ impl SettingsWindowView {
                 ),
             )
             .disabled(pending),
-            self.setting(
-                ("读取格式名单", "Read format list"),
-                SettingField::render(move |options, _, cx| {
-                    let Some(owner) = owner_state(&tags_owner, cx) else {
-                        return div().into_any_element();
-                    };
-                    let formats = &owner.capture_formats.value;
-                    if formats.names.is_empty() {
-                        let message = if formats.all {
-                            tr(language, "名单为空", "The list is empty")
-                        } else {
-                            tr(
-                                language,
-                                "名单为空。关闭“读取全部格式”后，不会采集新的剪贴板内容。",
-                                "The list is empty. New clipboard content is not captured while Read all formats is off.",
-                            )
-                        };
-                        return Empty::new()
-                            .p_0()
-                            .items_start()
-                            .text_left()
-                            .child(EmptyDescription::new().child(message))
-                            .into_any_element();
-                    }
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(formats.names.iter().map(|name| {
-                            let owner = tags_owner.clone();
-                            removable_tag(
-                                "capture-format-remove",
-                                name,
-                                language,
-                                options.is_disabled(),
-                                move |name, cx| {
+            SettingItem::render(move |options, window, cx| {
+                let Some(owner) = owner_state(&tags_owner, cx) else {
+                    return div().into_any_element();
+                };
+                let count = owner.capture_formats.value.names.len();
+                let label = tr(language, "读取格式名单", "Read format list");
+                let title = SharedString::from(format!("{label} · {count}"));
+                settings_kit::details(
+                    "capture-formats", title, expanded, options, window, cx, |cx| {
+                        let settings = settings.clone();
+                        let restore = tags_owner.clone();
+                        let disabled = options.is_disabled();
+                        let Some(owner) = owner_state(&tags_owner, cx) else { return div() };
+                        let formats = &owner.capture_formats.value;
+                        v_flex().w_full().gap_3().pt_1()
+                            .child(h_flex().w_full().gap_2()
+                                .child(div().flex_1().min_w_0().child(
+                                    Input::new(&input)
+                                        .aria_label(tr(language, "剪贴板格式名", "Clipboard format name"))
+                                        .with_size(options.size()).disabled(disabled).w_full()
+                                ))
+                                .child(Button::new("capture-format-add")
+                                    .outline().with_size(options.size())
+                                    .icon(IconName::Plus)
+                                    .label(tr(language, "添加", "Add"))
+                                    .accessibility_label(tr(language, "添加格式名", "Add format name"))
+                                    .disabled(disabled)
+                                    .on_click(move |_, window, cx| {
+                                        let _ = settings.update(cx, |view, cx| view.add_capture_format(window, cx));
+                                    }))
+                                .child(Button::new("capture-formats-restore")
+                                    .ghost().with_size(options.size())
+                                    .label(tr(language, "恢复默认", "Restore defaults"))
+                                    .disabled(disabled)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = restore.update(cx, |owner, cx| {
+                                            let next = owner.capture_formats.value.clone().with_default_names();
+                                            owner.save_capture_formats(next, cx);
+                                        });
+                                    })))
+                            .when_some(error, |row, error| {
+                                row.child(Alert::error("capture-format-error", error).small())
+                            })
+                            .when(!formats.all && formats.names.is_empty(), |row| {
+                                row.child(Alert::warning("capture-formats-empty", tr(language,
+                                    "名单为空，当前不会采集新的剪贴板内容。",
+                                    "The list is empty. New clipboard content will not be captured.",
+                                )).small())
+                            })
+                            .child(h_flex().flex_wrap().gap_2().children(formats.names.iter().map(|name| {
+                                let owner = tags_owner.clone();
+                                removable_tag(name, language, disabled, move |name, cx| {
                                     let _ = owner.update(cx, |owner, cx| {
-                                        let next =
-                                            owner.capture_formats.value.clone().without_name(name);
+                                        let next = owner.capture_formats.value.clone().without_name(name);
                                         owner.save_capture_formats(next, cx);
                                     });
-                                },
-                            )
-                        }))
-                        .into_any_element()
-                }),
-            )
-            .layout(Axis::Vertical)
-            .disabled(pending),
-            self.setting(
-                ("剪贴板格式名", "Clipboard format name"),
-                SettingField::render(move |options, _, _| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            Input::new(&input)
-                                .aria_label(tr(language, "剪贴板格式名", "Clipboard format name"))
-                                .with_size(options.size())
-                                .disabled(options.is_disabled())
-                                .w_full(),
-                        )
-                        .when_some(error, |row, error| {
-                            row.child(Alert::error("capture-format-error", error).small())
-                        })
-                }),
-            )
-            .layout(Axis::Vertical),
-            self.setting_action(("添加格式名", "Add format name"), move |options, _, _| {
-                let settings = settings.clone();
-                Button::new("capture-format-add")
-                    .outline()
-                    .with_size(options.size())
-                    .label(tr(language, "添加", "Add"))
-                    .accessibility_label(tr(language, "添加格式名", "Add format name"))
-                    .disabled(options.is_disabled())
-                    .on_click(move |_, window, cx| {
-                        let _ = settings.update(cx, |view, cx| view.add_capture_format(window, cx));
-                    })
+                                })
+                            })))
+                    }
+                ).into_any_element()
             })
-            .disabled(pending),
-            self.setting_action(("恢复默认", "Restore defaults"), move |options, _, _| {
-                let owner = restore_owner.clone();
-                Button::new("capture-formats-restore")
-                    .ghost()
-                    .with_size(options.size())
-                    .label(tr(language, "恢复默认", "Restore defaults"))
-                    .disabled(options.is_disabled())
-                    .on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |owner, cx| {
-                            let next = owner.capture_formats.value.clone().with_default_names();
-                            owner.save_capture_formats(next, cx);
-                        });
-                    })
-            })
+            .keywords(["读取格式名单", "Read format list", "剪贴板格式名", "Clipboard format name", "添加格式名", "Add format name", "恢复默认", "Restore defaults"])
             .disabled(pending),
         ]
     }
@@ -215,9 +180,7 @@ fn error_text(language: LanguagePreference, error: CaptureFormatInputError) -> &
     }
 }
 
-// Kit 0.12's Tag is presentational. Compose its close affordance with a Kit Button.
-pub(super) fn removable_tag(
-    id: &'static str,
+fn removable_tag(
     name: &str,
     language: LanguagePreference,
     disabled: bool,
@@ -234,7 +197,7 @@ pub(super) fn removable_tag(
         .gap_1()
         .child(div().min_w_0().truncate().child(name.clone()))
         .child(
-            Button::new(format!("{id}-{name}"))
+            Button::new(format!("capture-format-remove-{name}"))
                 .ghost()
                 .xsmall()
                 .flex_shrink_0()

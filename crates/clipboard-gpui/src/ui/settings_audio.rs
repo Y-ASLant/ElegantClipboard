@@ -1,5 +1,5 @@
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, labeled_radios, paired_columns};
+use super::settings_fields::{SettingLabel, paired_columns, segments};
 use super::*;
 use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
@@ -99,11 +99,7 @@ impl SettingsWindowView {
                             .w_full()
                             .min_w_0()
                             .h_full()
-                            .p_3()
-                            .gap_3()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().border)
+                            .gap_2()
                             .v_flex()
                             .child(
                                 h_flex()
@@ -150,7 +146,7 @@ impl SettingsWindowView {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        labeled_radios(
+                                        segments(
                                             match channel {
                                                 SoundChannel::Copy => "audio-timing-copy",
                                                 SoundChannel::Paste => "audio-timing-paste",
@@ -160,7 +156,8 @@ impl SettingsWindowView {
                                                 (SoundTiming::AfterSuccess, tr(language, "成功后", "After success")),
                                             ],
                                             channel.timing(audio),
-                                            options.size(),
+                                            pending || options.is_disabled() || !enabled,
+                                            cx,
                                             {
                                                 let owner = owner.clone();
                                                 move |timing, cx| {
@@ -172,8 +169,7 @@ impl SettingsWindowView {
                                                 }
                                             },
                                         )
-                                        .flex_1()
-                                        .disabled(pending || options.is_disabled() || !enabled),
+                                        .flex_1(),
                                     )
                                     .child(
                                 Button::new(SharedString::from(format!(

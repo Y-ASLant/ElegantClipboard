@@ -2,9 +2,9 @@ mod actions;
 
 use super::settings_common::owner_state;
 use super::settings_fields::{
-    PROXY_URL_EXAMPLE, SettingLabel, paired_columns, radio_field, settings_field, settings_form,
+    PROXY_URL_EXAMPLE, SettingLabel, multi_toggle, segment_field, settings_field, settings_form,
 };
-use super::settings_kit::{checkbox_tile, settings_grid, stat_tile, tiles_item};
+use super::settings_kit::{settings_grid, stat_tile, tiles_item};
 use super::*;
 use chrono::{DateTime, Local};
 use clipboard_core::webdav::SyncSelection;
@@ -12,6 +12,7 @@ use clipboard_platform::{
     http_proxy::ProxyMode,
     webdav::{WebDavAction, WebDavConfig, WebDavConnection},
 };
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
     input::{InputContentType, NumberInput},
     setting::{SettingField, SettingItem},
@@ -334,7 +335,7 @@ impl SettingsWindowView {
             .disabled(saving),
             self.setting(
                 ("代理模式", "Proxy mode"),
-                radio_field(
+                segment_field(
                     [
                         (ProxyMode::System, label("系统代理", "System proxy"), false),
                         (ProxyMode::None, label("不使用代理", "No proxy"), false),
@@ -362,10 +363,10 @@ impl SettingsWindowView {
                             .with_size(options.size())
                             .aria_label(label(zh, en))
                             .disabled(options.is_disabled())
-                            .w_72()
-                            .max_w_full()
+                            .w_full()
                     }),
                 )
+                .layout(Axis::Vertical)
                 .disabled(saving),
             );
         }
@@ -457,7 +458,6 @@ impl SettingsWindowView {
         )]
     }
 
-    /// Synced content types as checkbox tiles.
     pub(super) fn settings_webdav_selection_items(
         &self,
         cx: &mut Context<Self>,
@@ -491,31 +491,36 @@ impl SettingsWindowView {
                 |selection, value| selection.settings = value,
             ),
         ];
-        let fields = choices.map(|(title, current, set)| {
-            let apply = Self::change_webdav_draft(cx, move |form, value| {
-                set(&mut form.options.selection, value);
-            });
-            (title, current, apply)
+        let icons = [
+            KitIcon::FileText,
+            KitIcon::Image,
+            KitIcon::Files,
+            KitIcon::Settings,
+        ];
+        let update = Self::change_webdav_draft(cx, move |form, (i, value): (usize, bool)| {
+            choices[i].2(&mut form.options.selection, value);
         });
         let description = (
             "连接凭据和本机设置不会同步。",
             "Connection credentials and device-specific settings aren't synced.",
         );
         vec![
-            SettingItem::render(move |options, _, cx| {
-                paired_columns(fields.iter().cloned().enumerate().map(
-                    |(index, ((zh, en), current, apply))| {
-                        checkbox_tile(
-                            SharedString::from(format!("settings-webdav-selection-{index}")),
+            SettingItem::render(move |options, _, _| {
+                let update = update.clone();
+                multi_toggle(
+                    "settings-webdav-selection",
+                    std::array::from_fn::<_, 4, _>(|i| {
+                        let ((zh, en), checked, _) = choices[i];
+                        (
+                            icons[i],
                             label(zh, en),
-                            current,
+                            checked,
                             saving || options.is_disabled(),
-                            options.size(),
-                            move |checked, _, cx| apply(*checked, cx),
-                            cx,
                         )
-                    },
-                ))
+                    }),
+                    options.size(),
+                    move |i, value, cx| update((i, value), cx),
+                )
             })
             .keywords(
                 choices
@@ -567,8 +572,7 @@ impl SettingsWindowView {
                             .placeholder(label("0 不限", "0 = unlimited"))
                             .accessibility_label(title)
                             .disabled(options.is_disabled())
-                            .w_40()
-                            .max_w_full(),
+                            .w_full(),
                     )
                 }))
             })

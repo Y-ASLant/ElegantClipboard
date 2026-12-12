@@ -1,11 +1,76 @@
-use super::settings_common::owner_state;
-use super::settings_fields::SettingLabel;
 mod slots;
+mod table;
+
+use super::settings_common::owner_state;
 use super::*;
 use gpui_kit::component::{
     input::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
-    setting::{SettingField, SettingItem},
+    setting::SettingItem,
 };
+pub(super) use table::ShortcutTables;
+use table::{GENERAL, render_table};
+
+impl ShortcutTarget {
+    fn label(self, language: LanguagePreference) -> SharedString {
+        match self {
+            Self::Main => tr(language, "唤出历史记录", "Open history").into(),
+            Self::Sequence => tr(language, "序列粘贴推进", "Advance sequence").into(),
+            Self::BatchMode => tr(language, "多选", "Multi-select").into(),
+            Self::Paste(favorite, slot) => {
+                let name = if favorite {
+                    tr(language, "收藏", "Favorite")
+                } else {
+                    tr(language, "普通", "Recent")
+                };
+                format!("{name} {slot}").into()
+            }
+            Self::Translation => unreachable!("translation uses a draft"),
+        }
+    }
+
+    fn binding(self, owner: &ClipboardView) -> &str {
+        match self {
+            Self::Main => match owner.active_hotkey_choice() {
+                HotkeyPreference::Shortcut(value) => value,
+                HotkeyPreference::Disabled => "",
+            },
+            Self::Paste(favorite, slot) => owner
+                .paste_shortcuts
+                .slot(favorite, slot)
+                .unwrap_or_default(),
+            Self::Sequence => &owner.sequence_hotkey,
+            Self::BatchMode => &owner.batch_hotkey.value,
+            Self::Translation => unreachable!("translation uses a draft"),
+        }
+    }
+
+    fn unset(self, language: LanguagePreference) -> &'static str {
+        if matches!(self, Self::Paste(..)) {
+            tr(language, "未设置", "Not set")
+        } else {
+            tr(language, "已停用", "Disabled")
+        }
+    }
+
+    fn locked(self, owner: &ClipboardView) -> bool {
+        match self {
+            Self::Main => {
+                owner.shortcut_change_pending()
+                    || owner.replaces_win_v()
+                    || crate::capabilities::global_shortcut_unavailable_reason(owner.language)
+                        .is_some()
+            }
+            Self::Sequence => {
+                owner.shortcut_change_pending()
+                    || crate::capabilities::paste_unavailable_reason(owner.language).is_some()
+            }
+            Self::BatchMode => owner.batch_hotkey.pending,
+            // Paste capability is checked once for the entire slot group.
+            Self::Paste(..) => owner.shortcut_change_pending(),
+            Self::Translation => unreachable!("translation uses a draft"),
+        }
+    }
+}
 
 impl SettingsWindowView {
     pub(super) fn begin_shortcut_edit(
@@ -18,19 +83,10 @@ impl SettingsWindowView {
             return;
         };
         let state = owner.read(cx);
-        let shortcut = match target {
-            ShortcutTarget::Main => match &state.hotkey_choice {
-                HotkeyPreference::Shortcut(value) => value.clone(),
-                HotkeyPreference::Disabled => String::new(),
-            },
-            ShortcutTarget::Paste(favorite, slot) => state
-                .paste_shortcuts
-                .slot(favorite, slot)
-                .unwrap_or_default()
-                .to_owned(),
-            ShortcutTarget::Sequence => state.sequence_hotkey.clone(),
-            ShortcutTarget::BatchMode => state.batch_hotkey.value.clone(),
-            ShortcutTarget::Translation => self.translation.selection_shortcut.clone(),
+        let shortcut = if target == ShortcutTarget::Translation {
+            self.translation.selection_shortcut.clone()
+        } else {
+            target.binding(state).to_owned()
         };
         let shortcut_input = self.shortcut_input.get_or_insert_with(|| {
             cx.new(|cx| InputState::new(window, cx).placeholder("Ctrl+Alt+1"))
@@ -38,6 +94,7 @@ impl SettingsWindowView {
         shortcut_input.update(cx, |input, cx| input.set_value(shortcut, window, cx));
         self.shortcut_edit_focus = window.focused(cx);
         self.shortcut_editing = Some(target);
+        self.shortcut_tables.reveal_editor.set(true);
         self.shortcut_recording = false;
         self.shortcut_capture_error = None;
         shortcut_input.update(cx, |input, cx| input.focus(window, cx));
@@ -51,7 +108,13 @@ impl SettingsWindowView {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
-        if owner.read(cx).shortcut_change_pending() {
+        let state = owner.read(cx);
+        if target == ShortcutTarget::Translation
+            || state.shortcut_change_pending()
+            || target.locked(state)
+            || (matches!(target, ShortcutTarget::Paste(..))
+                && crate::capabilities::paste_unavailable_reason(self.language).is_some())
+        {
             return;
         }
         let Some(shortcut_input) = &self.shortcut_input else {
@@ -110,6 +173,7 @@ impl SettingsWindowView {
     pub(super) fn cancel_shortcut_edit(&mut self, cx: &mut Context<Self>) {
         self.shortcut_edit_focus = None;
         self.shortcut_editing = None;
+        self.shortcut_tables.reveal_editor.set(false);
         self.shortcut_recording = false;
         self.shortcut_capture_error = None;
         cx.notify();
@@ -118,6 +182,8 @@ impl SettingsWindowView {
     pub(super) fn start_shortcut_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shortcut_editing == Some(ShortcutTarget::Translation) {
             self.shortcut_edit_focus = window.focused(cx);
+        } else {
+            self.shortcut_tables.reveal_editor.set(true);
         }
         self.shortcut_recording = true;
         self.shortcut_capture_error = None;
@@ -210,8 +276,15 @@ impl SettingsWindowView {
         }
     }
 
-    fn shortcut_editor(&self, pending: bool, cx: &Context<Self>) -> impl Fn(&App) -> Div + use<> {
+    fn shortcut_editor(
+        &self,
+        target: ShortcutTarget,
+        pending: bool,
+        cx: &Context<Self>,
+    ) -> impl Fn(&App) -> Div + use<> {
         let language = self.language;
+        let label = target.label(language);
+        let reveal = self.shortcut_tables.reveal_editor.clone();
         let input = self.shortcut_input.clone();
         let recording = self.shortcut_recording;
         let error = self
@@ -221,7 +294,13 @@ impl SettingsWindowView {
         let listen = self.shortcut_listen_renderer("shortcut-recorder", language, cx);
         let settings = cx.weak_entity();
         move |cx| {
-            let mut editor = v_flex().w_full().min_w_0().gap_2();
+            let reveal = reveal.clone();
+            let mut editor = v_flex()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .child(div().text_sm().font_medium().child(label.clone()));
             if let Some(input) = &input {
                 let record = settings.clone();
                 let save = settings.clone();
@@ -275,149 +354,18 @@ impl SettingsWindowView {
             editor
                 .when(recording, |editor| editor.child(listen(cx)))
                 .when_some(error.clone(), |editor, error| {
-                    editor.child(Alert::error("shortcut-capture-error", error).small())
-                })
-        }
-    }
-
-    /// `compact` drops the button labels to an icon so a slot fits a half-width
-    /// tile; the tooltip and accessible name keep the action discoverable.
-    fn shortcut_controls(
-        &self,
-        target: ShortcutTarget,
-        binding: SharedString,
-        pending: bool,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> impl Fn(Option<u8>, &App) -> Div + use<> {
-        let language = self.language;
-        let owner = self.owner.clone();
-        let settings = cx.weak_entity();
-        let editor =
-            (self.shortcut_editing == Some(target)).then(|| self.shortcut_editor(pending, cx));
-        let has_binding = !binding.is_empty();
-        let kbd = shortcut_kbd(&binding);
-        let action = match target {
-            ShortcutTarget::Main => "main".to_string(),
-            ShortcutTarget::Paste(favorite, slot) => format!("paste-{favorite}-{slot}"),
-            ShortcutTarget::Sequence => "sequence".to_string(),
-            ShortcutTarget::BatchMode => "batch".to_string(),
-            ShortcutTarget::Translation => "translation".to_string(),
-        };
-        move |slot, cx| {
-            let edit = settings.clone();
-            let owner = owner.clone();
-            let action = action.clone();
-            let disable_label = if target == ShortcutTarget::Main {
-                tr(language, "关闭", "Disable")
-            } else {
-                tr(language, "停用", "Disable")
-            };
-            let binding_element = if let Some(kbd) = &kbd {
-                kbd.clone().into_any_element()
-            } else if has_binding {
-                binding.clone().into_any_element()
-            } else {
-                match target {
-                    ShortcutTarget::Main => tr(language, "关闭", "Disabled"),
-                    ShortcutTarget::Paste(..) => tr(language, "未设置", "Not set"),
-                    _ => tr(language, "已停用", "Disabled"),
-                }
-                .into_any_element()
-            };
-            let edit_button = Button::new(SharedString::from(format!("shortcut-edit-{action}")))
-                .outline()
-                .small()
-                .label(tr(language, "修改", "Edit"))
-                .disabled(pending)
-                .on_click(move |_, window, cx| {
-                    let _ =
-                        edit.update(cx, |this, cx| this.begin_shortcut_edit(target, window, cx));
-                });
-            let disable_button =
-                Button::new(SharedString::from(format!("shortcut-disable-{action}")))
-                    .ghost()
-                    .small()
-                    .disabled(pending || !has_binding)
-                    .on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |owner, cx| match target {
-                            ShortcutTarget::Main => {
-                                owner.select_hotkey(HotkeyPreference::Disabled, cx)
-                            }
-                            ShortcutTarget::Paste(favorite, slot) => {
-                                owner.save_paste_shortcut(favorite, slot, "", cx)
-                            }
-                            ShortcutTarget::Sequence => {
-                                owner.select_sequence_hotkey(String::new(), cx)
-                            }
-                            ShortcutTarget::BatchMode => {
-                                owner.select_batch_hotkey(String::new(), cx)
-                            }
-                            ShortcutTarget::Translation => {
-                                unreachable!("translation shortcut is a draft")
-                            }
-                        });
-                    });
-            let row = h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap_2()
-                .when_some(slot, |row, slot| {
-                    row.child(
-                        div()
-                            .w(px(if compact { 20. } else { 28. }))
-                            .flex_none()
-                            .text_right()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(slot.to_string()),
+                    editor.child(
+                        Alert::error("shortcut-capture-error", error)
+                            .small()
+                            .whitespace_normal(),
                     )
                 })
-                .child(div().flex_none().min_w_0().child(binding_element))
-                .child(div().flex_1())
-                .child(if compact {
-                    h_flex()
-                        .flex_none()
-                        .gap_1()
-                        .child(edit_button)
-                        .child(
-                            disable_button
-                                .icon(IconName::Ban)
-                                .tooltip(disable_label)
-                                .accessibility_label(disable_label),
-                        )
-                        .into_any_element()
-                } else {
-                    ButtonGroup::new(SharedString::from(format!("shortcut-actions-{action}")))
-                        .small()
-                        .flex_none()
-                        .child(edit_button)
-                        .child(disable_button.label(disable_label))
-                        .into_any_element()
-                });
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .child(row)
-                .when_some(editor.as_ref(), |column, render| column.child(render(cx)))
+                .on_prepaint(move |bounds, window, _| {
+                    if reveal.replace(false) {
+                        window.request_autoscroll(bounds);
+                    }
+                })
         }
-    }
-
-    pub(super) fn shortcut_setting(
-        &self,
-        label: SettingLabel,
-        target: ShortcutTarget,
-        binding: SharedString,
-        pending: bool,
-        cx: &Context<Self>,
-    ) -> SettingItem {
-        let render = self.shortcut_controls(target, binding, pending, false, cx);
-        self.setting(
-            label,
-            SettingField::render(move |_, _, cx| render(None, cx)),
-        )
-        .layout(Axis::Vertical)
     }
 
     pub(super) fn settings_shortcut_items(&self, cx: &Context<Self>) -> Vec<SettingItem> {
@@ -426,20 +374,59 @@ impl SettingsWindowView {
         };
         let language = self.language;
         let unavailable = crate::capabilities::global_shortcut_unavailable_reason(language);
-        let pending = state.shortcut_change_pending() || unavailable.is_some();
-        let binding = state.active_hotkey_choice();
-        let mut items = vec![self.shortcut_setting(
-            ("唤出快捷键", "Open history shortcut"),
-            ShortcutTarget::Main,
-            match binding {
-                HotkeyPreference::Shortcut(value) => value.as_str().into(),
-                HotkeyPreference::Disabled => SharedString::default(),
-            },
-            pending || state.replaces_win_v(),
-            cx,
-        )];
+        let table = self.shortcut_tables.general.clone();
+        let editor = self
+            .shortcut_editing
+            .filter(|target| GENERAL.contains(target))
+            .map(|target| {
+                self.shortcut_editor(
+                    target,
+                    target.locked(state) || state.shortcut_change_pending(),
+                    cx,
+                )
+            });
+        let mut items = vec![
+            SettingItem::render(move |options, _, cx| {
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_2()
+                    .child(render_table(&table, options.is_disabled(), cx))
+                    .when_some(editor.as_ref(), |body, render| body.child(render(cx)))
+            })
+            .keywords(
+                [
+                    "唤出快捷键",
+                    "唤出历史记录",
+                    "Open history shortcut",
+                    "序列粘贴推进键",
+                    "Sequence paste advance key",
+                    "Advance sequence",
+                    "多选快捷键",
+                    "Multi-select shortcut",
+                    "快捷键组合",
+                    "Shortcut combination",
+                    "录制快捷键",
+                    "Record shortcut",
+                    "停用",
+                    "Disable",
+                ]
+                .into_iter()
+                .map(SharedString::from)
+                .chain(
+                    GENERAL
+                        .into_iter()
+                        .map(|target| target.binding(state))
+                        .filter(|value| !value.is_empty())
+                        .map(SharedString::from),
+                ),
+            ),
+        ];
         #[cfg(windows)]
-        items.push(self.win_v_setting(state, pending));
+        items.push(self.win_v_setting(
+            state,
+            state.shortcut_change_pending() || unavailable.is_some(),
+        ));
         #[cfg(any(windows, target_os = "linux"))]
         if cfg!(windows) || state.key_interceptor.is_some() {
             items.push(
@@ -462,9 +449,20 @@ impl SettingsWindowView {
             );
         }
         if let Some(reason) = unavailable {
-            items.push(SettingItem::render(move |_, _, _| {
-                Alert::warning("global-shortcut-capability", reason).small()
-            }));
+            items.push(
+                SettingItem::render(move |_, _, _| {
+                    Alert::warning("global-shortcut-capability", reason)
+                        .small()
+                        .whitespace_normal()
+                })
+                .keywords([
+                    "全局快捷键",
+                    "Global shortcuts",
+                    "Wayland",
+                    "X11",
+                    reason,
+                ]),
+            );
         }
         items
     }

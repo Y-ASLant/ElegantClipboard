@@ -26,6 +26,13 @@ gpui_kit::assets::icon_assets!(
 gpui_kit::assets::icon_assets!(
     SettingsIcons,
     [
+        Keyboard,
+        List,
+        LocateFixed,
+        Files,
+        Hash,
+        Pencil,
+        ScrollText,
         MousePointer,
         Monitor,
         Languages,

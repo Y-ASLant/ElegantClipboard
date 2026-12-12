@@ -1,7 +1,6 @@
-use super::settings_common::owner_state;
-use super::settings_fields::radio_group;
-use super::settings_kit::choice_card;
+use super::settings_common::{owner_state, segmented_choice};
 use super::*;
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
 
 impl SettingsWindowView {
@@ -17,6 +16,7 @@ impl SettingsWindowView {
         let choices = [
             (
                 WindowPositionPreference::FollowCursor,
+                KitIcon::MousePointer,
                 ("跟随光标", "Follow cursor"),
                 (
                     "在光标所在的屏幕唤出",
@@ -25,11 +25,13 @@ impl SettingsWindowView {
             ),
             (
                 WindowPositionPreference::ScreenCenter,
+                KitIcon::LocateFixed,
                 ("当前屏幕居中", "Center on screen"),
                 ("在当前屏幕正中唤出", "Opens centered on the current screen"),
             ),
             (
                 WindowPositionPreference::FixedPosition,
+                KitIcon::Pin,
                 ("保持位置", "Keep position"),
                 (
                     "沿用上次关闭窗口时的位置",
@@ -40,23 +42,19 @@ impl SettingsWindowView {
         let mut items = vec![
             SettingItem::render(move |options, _, cx| {
                 let owner = owner.clone();
-                radio_group(
+                segmented_choice(
                     "settings-position",
-                    choices.map(|(value, (zh, en), _)| {
+                    choices.map(|(value, icon, (zh, en), _)| {
                         (
                             value,
-                            choice_card(
-                                tr(language, zh, en),
-                                current == value,
-                                pending
-                                    || (reason.is_some()
-                                        && value != WindowPositionPreference::FixedPosition),
-                                options.size(),
-                                cx,
-                            ),
+                            tr(language, zh, en),
+                            Some(icon),
+                            reason.is_some() && value != WindowPositionPreference::FixedPosition,
                         )
                     }),
                     current,
+                    pending || options.is_disabled(),
+                    cx,
                     move |value, cx| {
                         let _ = owner.update(cx, |owner, cx| {
                             owner.save_pending(
@@ -73,7 +71,7 @@ impl SettingsWindowView {
             .keywords(
                 choices
                     .into_iter()
-                    .flat_map(|(_, (zh, en), (detail_zh, detail_en))| {
+                    .flat_map(|(_, _, (zh, en), (detail_zh, detail_en))| {
                         [zh, en, detail_zh, detail_en]
                     })
                     .chain(["唤出位置", "Open at"]),

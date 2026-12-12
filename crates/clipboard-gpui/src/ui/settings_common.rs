@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::assets::IconName as KitIcon;
 
 pub(super) fn settings_stack() -> Div {
     div()
@@ -46,6 +47,51 @@ pub(super) fn owner_state<'a>(
     Some(owner.upgrade()?.read(cx))
 }
 
+pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
+    id: impl Into<ElementId>,
+    choices: [(T, &'static str, Option<KitIcon>, bool); N],
+    current: T,
+    disabled: bool,
+    cx: &App,
+    apply: impl Fn(T, &mut App) + 'static,
+) -> TabBar {
+    let font_family = crate::design_system::ui_font_family(cx);
+    let selected = choices.iter().position(|&(value, ..)| value == current);
+    let values = choices.map(|(value, ..)| value);
+    TabBar::new(id)
+        .w_full()
+        .min_w_0()
+        .large()
+        .h(px(visual::CONTROL_HEIGHT_LARGE))
+        .segmented()
+        .last_empty_space(div().w_0())
+        // An existing custom radius may not match any preset.
+        .when_some(selected, |bar, index| bar.selected_index(index))
+        .on_click(move |&index, _, cx| {
+            if Some(index) != selected {
+                apply(values[index], cx);
+            }
+        })
+        .children(choices.map(|(_, label, icon, unavailable)| {
+            let tab = Tab::new()
+                .text_size(px(visual::TEXT_BODY))
+                .font_family(font_family.clone())
+                .aria_label(label)
+                .disabled(disabled || unavailable)
+                .flex_1();
+            // Tab::icon is icon-only; keep the label and icon inside the same indicator.
+            match icon {
+                Some(icon) => tab.child(
+                    h_flex()
+                        .gap_1p5()
+                        .child(Icon::new(icon).small())
+                        .child(label),
+                ),
+                None => tab.label(label),
+            }
+        }))
+}
+
 /// 枚举选择 TabBar 的统一构建。`choices` 与 `labels` 等长且顺序一致；
 /// 点击时重新读取 `current_of`，值确实变化后才调用 `apply` 保存。
 #[allow(clippy::too_many_arguments)]
@@ -63,41 +109,19 @@ pub(super) fn choice_tabs<T, const N: usize>(
 where
     T: Copy + PartialEq + 'static,
 {
-    let font_family = crate::design_system::ui_font_family(cx);
     let owner = owner.clone();
-    TabBar::new(id)
-        .w_full()
-        .min_w_0()
-        .large()
-        .h(px(visual::CONTROL_HEIGHT_LARGE))
-        .segmented()
-        .last_empty_space(div().w_0())
-        .selected_index(
-            choices
-                .iter()
-                .position(|&choice| choice == current)
-                .unwrap_or(0),
-        )
-        .on_click(move |index: &usize, _, cx| {
-            if disabled {
-                return;
-            }
-            let Some(&value) = choices.get(*index) else {
-                return;
-            };
+    segmented_choice(
+        id,
+        std::array::from_fn::<_, N, _>(|i| (choices[i], labels[i], None, false)),
+        current,
+        disabled,
+        cx,
+        move |value, cx| {
             let _ = owner.update(cx, |owner, cx| {
                 if current_of(owner) != value {
                     apply(owner, value, cx);
                 }
             });
-        })
-        .children(labels.map(|label| {
-            Tab::new()
-                .label(label)
-                .text_size(px(visual::TEXT_BODY))
-                .font_family(font_family.clone())
-                .aria_label(label)
-                .disabled(disabled)
-                .flex_1()
-        }))
+        },
+    )
 }

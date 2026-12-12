@@ -492,6 +492,8 @@ pub enum ThemeColor {
     Rouge,
     #[default]
     GoogleBlue,
+    /// Opaque sRGB, kept distinct from the named palettes.
+    Custom([u8; 3]),
 }
 
 /// 主窗口与设置窗口的跨平台背景材质；平台层选择原生实现与安全回退。

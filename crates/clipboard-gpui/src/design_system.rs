@@ -11,6 +11,9 @@ use gpui_kit::{
 };
 use std::time::Duration;
 
+mod accent;
+use accent::accent_palette;
+
 #[derive(Clone)]
 struct FontSettings(FontPreference);
 impl Global for FontSettings {}
@@ -241,7 +244,7 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     } else {
         border
     };
-    let palette = accent_palette(accent);
+    let palette = accent_palette(accent, dark);
     let primary = color(palette.primary);
     // Light text reuses the button hover step. Primary itself is too light for
     // text on the frosted selection wash (orange 4.18:1, 鸭青 4.06:1).
@@ -250,16 +253,24 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     } else {
         palette.hover
     });
-    let accent_subtle = color(if dark {
-        palette.subtle_dark
-    } else {
-        palette.subtle_light
-    });
+    let (accent_subtle, stroke) = palette.selection(dark);
     let white = color(0xffffff);
     // Foreground on bright semantic fills in dark mode (meets contrast vs. light fills).
     let status_on_bright = color(0x18181b);
     let status_fill_foreground = if dark { status_on_bright } else { white };
-    let selection_surface = tint(accent_subtle, color(palette.ring), 0.45);
+    // A custom palette also adapts its fill to the current surface. Keep
+    // selection contrast independent of the desktop behind a material window.
+    let custom = matches!(accent, AccentColor::Custom(_));
+    let on_primary = if custom {
+        status_fill_foreground
+    } else {
+        white
+    };
+    let selection_surface = if custom {
+        accent_subtle
+    } else {
+        tint(accent_subtle, color(palette.ring), 0.45)
+    };
 
     // Kit inputs (including Settings' internal search) use this surface.
     // Dialogs, menus, notifications and passive previews use popover instead.
@@ -276,11 +287,11 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.accent = selection_surface;
     colors.accent_foreground = primary_text;
     colors.primary = primary;
-    colors.primary_foreground = white;
+    colors.primary_foreground = on_primary;
     colors.primary_hover = color(palette.hover);
     colors.primary_active = color(palette.active);
     colors.button_primary = colors.primary;
-    colors.button_primary_foreground = white;
+    colors.button_primary_foreground = on_primary;
     colors.button_primary_hover = colors.primary_hover;
     colors.button_primary_active = colors.primary_active;
     colors.secondary = control_muted;
@@ -297,14 +308,6 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.button_active = control_pressed;
     colors.muted = control_muted;
     colors.muted_foreground = secondary_text;
-    // Light stroke is a darker step of the same hue: a 1px selected border
-    // has to clear 3:1 on white and on the selection wash. Dark keeps the
-    // muted ring; those surfaces already clear 3:1.
-    let stroke = color(if dark {
-        palette.ring
-    } else {
-        palette.ring_light
-    });
     colors.ring = stroke;
     colors.caret = primary_text;
     colors.selection = stroke.opacity(if dark { 0.35 } else { 0.2 });
@@ -323,7 +326,7 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.sidebar_accent = selection_surface;
     colors.sidebar_accent_foreground = primary_text;
     colors.sidebar_primary = primary;
-    colors.sidebar_primary_foreground = white;
+    colors.sidebar_primary_foreground = on_primary;
     colors.tab = control;
     colors.tab_foreground = secondary_text;
     colors.tab_active = control_selected;
@@ -372,8 +375,13 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.scrollbar = surface.opacity(0.);
     colors.scrollbar_thumb = secondary_text.opacity(0.45);
     colors.scrollbar_thumb_hover = secondary_text;
-    colors.switch = tint(emphasized, ink, 0.55);
-    colors.switch_thumb = white;
+    colors.switch = if custom && dark {
+        // The dark thumb must also stand out when the switch is off.
+        color(0x71717a)
+    } else {
+        tint(emphasized, ink, 0.55)
+    };
+    colors.switch_thumb = on_primary;
     colors.slider_bar = control_muted;
     colors.slider_thumb = primary;
     colors.progress_bar = primary;
@@ -419,11 +427,11 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     colors.button_warning_hover = colors.warning_hover;
     colors.button_warning_active = colors.warning_active;
     colors.info = primary_text;
-    colors.info_foreground = white;
+    colors.info_foreground = on_primary;
     colors.info_hover = colors.primary_hover;
     colors.info_active = colors.primary_active;
     colors.button_info = primary;
-    colors.button_info_foreground = white;
+    colors.button_info_foreground = on_primary;
     colors.button_info_hover = colors.primary_hover;
     colors.button_info_active = colors.primary_active;
     colors.blue = primary_text;
@@ -448,70 +456,23 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
     );
 }
 
-struct AccentPalette {
-    primary: u32,
-    text_dark: u32,
-    hover: u32,
-    active: u32,
-    subtle_light: u32,
-    subtle_dark: u32,
-    ring: u32,
-    ring_light: u32,
-}
-
-/// Fill color of an accent choice, for swatches that preview the selection.
+/// Show the picked RGB, not the contrast-adjusted control fill.
 pub fn accent_swatch(accent: AccentColor) -> Hsla {
-    color(accent_palette(accent).primary)
+    match accent {
+        AccentColor::Custom([r, g, b]) => color(u32::from_be_bytes([0, r, g, b])),
+        _ => color(accent_palette(accent, false).primary),
+    }
 }
 
-fn accent_palette(color: AccentColor) -> AccentPalette {
-    match color {
-        AccentColor::VibrantOrange => AccentPalette {
-            // Saturated fill keeps white label above 4.5:1 on `#ffffff` (sRGB).
-            primary: 0xc2410c,
-            text_dark: 0xfdba74,
-            hover: 0x9a3412,
-            active: 0x7c2d12,
-            subtle_light: 0xffedd5,
-            subtle_dark: 0x3b1d0b,
-            ring: 0xfb923c,
-            ring_light: 0xcc6a00,
-        },
-        AccentColor::Cyan => AccentPalette {
-            // 鸭青. Fill keeps white label at 5.36:1 on `#ffffff` (sRGB).
-            // Light stroke stays on this hue and clears 3:1 on white and on the wash.
-            primary: 0x1a7770,
-            text_dark: 0x9bc8c3,
-            hover: 0x17625c,
-            active: 0x18524e,
-            subtle_light: 0xe3f0ee,
-            subtle_dark: 0x1c3330,
-            ring: 0x6d9591,
-            ring_light: 0x698986,
-        },
-        AccentColor::Rouge => AccentPalette {
-            // 胭脂 `#9d2933`. White label is 7.5:1 on `#ffffff` (sRGB).
-            primary: 0x9d2933,
-            text_dark: 0xe6b7b5,
-            hover: 0x8d1726,
-            active: 0x741721,
-            subtle_light: 0xfee4e3,
-            subtle_dark: 0x4d2525,
-            ring: 0xea9796,
-            ring_light: 0xb96a6a,
-        },
-        AccentColor::GoogleBlue => AccentPalette {
-            // Primary tuned so white fill text clears ~4.5:1 on `#ffffff` (sRGB).
-            primary: 0x185abc,
-            text_dark: 0x8ab4f8,
-            hover: 0x164e96,
-            active: 0x143e78,
-            subtle_light: 0xe8f0fe,
-            subtle_dark: 0x1b2a4a,
-            ring: 0x8ab4f8,
-            ring_light: 0x5d85c6,
-        },
-    }
+/// Convert Kit's floating-point channels back to the bytes the user picked.
+/// GPUI's packed u32 conversion truncates and can lose one step per round trip.
+pub(crate) fn accent_rgb(value: Hsla) -> [u8; 3] {
+    let rgb = value.to_rgb();
+    [rgb.r, rgb.g, rgb.b].map(|v| (v * 255.).round() as u8)
+}
+
+pub(crate) fn preview_selection(accent: AccentColor, dark: bool) -> (Hsla, Hsla) {
+    accent_palette(accent, dark).selection(dark)
 }
 
 #[cfg(test)]
@@ -544,9 +505,37 @@ mod contrast {
             (AccentColor::GoogleBlue, 0xe8f0fe),
             (AccentColor::Rouge, 0xfee4e3),
         ] {
-            let stroke: Rgba = color(accent_palette(accent).ring_light).into();
+            let stroke: Rgba = color(accent_palette(accent, false).ring_light).into();
             assert!(ratio(stroke, color(0xffffff).into()) >= 3.0);
             assert!(ratio(stroke, color(wash).into()) >= 3.0);
+        }
+    }
+
+    #[test]
+    fn custom_accents_keep_controls_and_selected_rows_readable() {
+        for rgb in [
+            [0, 0, 0],
+            [255, 255, 255],
+            [128, 128, 128],
+            [0, 0, 255],
+            [255, 255, 0],
+            [0, 255, 0],
+            [255, 0, 0],
+            [1, 35, 171],
+        ] {
+            let accent = AccentColor::Custom(rgb);
+            assert_eq!(super::accent_rgb(super::accent_swatch(accent)), rgb);
+            for dark in [false, true] {
+                let mut colors = ThemeColor::default();
+                apply_colors(&mut colors, dark, WindowEffect::Frosted, accent);
+                for fill in [colors.primary, colors.primary_hover, colors.primary_active] {
+                    assert!(ratio(fill.into(), colors.primary_foreground.into()) >= 4.5);
+                }
+                for text in [colors.accent_foreground, colors.link, colors.primary] {
+                    assert!(ratio(text.into(), colors.list_active.into()) >= 4.5);
+                }
+                assert!(ratio(colors.ring.into(), colors.list_active.into()) >= 3.);
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-use super::settings_fields::radio_field;
+use super::settings_fields::segment_field;
 use super::*;
 use clipboard_platform::window_effect::{WindowEffectBackend, WindowEffectCapabilities};
 use gpui_kit::component::{
@@ -45,10 +45,10 @@ impl SettingsWindowView {
             }
         });
         let field = match (visible(WindowEffect::Frosted), visible(WindowEffect::Mica)) {
-            (true, true) => radio_field([opaque, frosted, mica], preference.effect, apply),
-            (true, false) => radio_field([opaque, frosted], preference.effect, apply),
-            (false, true) => radio_field([opaque, mica], preference.effect, apply),
-            (false, false) => radio_field([opaque], preference.effect, apply),
+            (true, true) => segment_field([opaque, frosted, mica], preference.effect, apply),
+            (true, false) => segment_field([opaque, frosted], preference.effect, apply),
+            (false, true) => segment_field([opaque, mica], preference.effect, apply),
+            (false, false) => segment_field([opaque], preference.effect, apply),
         };
         let material_label = if supported && backend == WindowEffectBackend::LegacyAcrylic {
             (

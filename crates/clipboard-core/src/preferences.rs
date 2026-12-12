@@ -126,20 +126,34 @@ impl Preferences {
             Some("orange") => ThemeColor::VibrantOrange,
             Some("cyan") => ThemeColor::Cyan,
             Some("rouge") => ThemeColor::Rouge,
-            _ => ThemeColor::GoogleBlue,
+            Some(value) if value.starts_with('#') && value.len() == 7 => {
+                let hex = &value[1..];
+                if hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && let Ok(rgb) = u32::from_str_radix(hex, 16)
+                {
+                    let [_, r, g, b] = rgb.to_be_bytes();
+                    ThemeColor::Custom([r, g, b])
+                } else {
+                    ThemeColor::default()
+                }
+            }
+            _ => ThemeColor::default(),
         })
     }
 
     pub fn set_theme_color(&self, color: ThemeColor) -> Result<()> {
-        Ok(self.repository.set(
-            THEME_COLOR_KEY,
-            match color {
-                ThemeColor::VibrantOrange => "orange",
-                ThemeColor::Cyan => "cyan",
-                ThemeColor::Rouge => "rouge",
-                ThemeColor::GoogleBlue => "google_blue",
-            },
-        )?)
+        let custom;
+        let value = match color {
+            ThemeColor::VibrantOrange => "orange",
+            ThemeColor::Cyan => "cyan",
+            ThemeColor::Rouge => "rouge",
+            ThemeColor::GoogleBlue => "google_blue",
+            ThemeColor::Custom([r, g, b]) => {
+                custom = format!("#{r:02X}{g:02X}{b:02X}");
+                &custom
+            }
+        };
+        Ok(self.repository.set(THEME_COLOR_KEY, value)?)
     }
 
     pub fn language(&self) -> Result<LanguagePreference> {

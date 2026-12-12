@@ -1,9 +1,9 @@
-use super::settings_common::owner_state;
+use super::settings_common::{owner_state, segmented_choice};
 use super::*;
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
     Size,
     form::{Field, Form},
-    radio::{Radio, RadioGroup},
     setting::{AnySettingField, RenderOptions, SettingField, SettingItem},
 };
 
@@ -95,38 +95,61 @@ pub(super) fn settings_form(options: &RenderOptions) -> Form {
         .gap_y_3()
 }
 
-pub(super) fn radio_group<T: Copy + PartialEq + 'static, const N: usize>(
-    id: impl Into<ElementId>,
-    choices: [(T, Radio); N],
-    current: T,
-    apply: impl Fn(T, &mut App) + 'static,
-) -> RadioGroup {
-    let values = choices.each_ref().map(|(value, _)| *value);
-    RadioGroup::horizontal(id)
+pub(super) fn multi_toggle<const N: usize>(
+    id: &'static str,
+    options: [(KitIcon, &'static str, bool, bool); N],
+    size: Size,
+    apply: impl Fn(usize, bool, &mut App) + 'static,
+) -> ToggleGroup {
+    let current = options.map(|(_, _, checked, _)| checked);
+    ToggleGroup::new(id)
+        .with_size(size)
+        .outline()
         .w_full()
-        .min_w_0()
-        .flex_none()
-        .selected_index(values.iter().position(|&value| value == current))
-        .children(choices.map(|(_, radio)| radio))
-        .on_change(move |&index, _, cx| {
-            let value = values[index];
-            if value != current {
-                apply(value, cx);
+        .flex_wrap()
+        .children(
+            options
+                .into_iter()
+                .enumerate()
+                .map(|(i, (icon, label, checked, disabled))| {
+                    Toggle::new((id, i))
+                        .icon(Icon::new(icon).small())
+                        .label(label)
+                        .gap_1p5()
+                        .checked(checked)
+                        .disabled(disabled)
+                        .flex_1()
+                        .min_w_0()
+                        .when(N == 6, |item| item.flex_basis(relative(0.29)))
+                        .when(N == 5, |item| item.min_w(rems(7.)))
+                        .when(N == 4, |item| {
+                            item.flex_basis(relative(0.2)).min_w(rems(10.))
+                        })
+                        .when(disabled, |item| item.opacity(0.55))
+                        .when(checked, |item| item.font_semibold())
+                }),
+        )
+        .on_click(move |next, _, cx| {
+            if let Some(i) = next.iter().zip(current).position(|(&a, b)| a != b) {
+                apply(i, next[i], cx);
             }
         })
 }
 
-pub(super) fn labeled_radios<T: Copy + PartialEq + 'static, const N: usize>(
+pub(super) fn segments<T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
     choices: [(T, &'static str); N],
     current: T,
-    size: Size,
+    disabled: bool,
+    cx: &App,
     apply: impl Fn(T, &mut App) + 'static,
-) -> RadioGroup {
-    radio_group(
+) -> TabBar {
+    segmented_choice(
         id,
-        choices.map(|(value, label)| (value, Radio::new(label).label(label).with_size(size))),
+        choices.map(|(v, label)| (v, label, None, false)),
         current,
+        disabled,
+        cx,
         apply,
     )
 }
@@ -136,20 +159,20 @@ pub(super) fn choice_field<T: Copy + PartialEq + 'static, const N: usize>(
     current: T,
     apply: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
-    radio_field(
+    segment_field(
         choices.map(|(value, label)| (value, label, false)),
         current,
         apply,
     )
 }
 
-pub(super) fn radio_field<T: Copy + PartialEq + 'static, const N: usize>(
+pub(super) fn segment_field<T: Copy + PartialEq + 'static, const N: usize>(
     choices: [(T, &'static str, bool); N],
     current: T,
     apply: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
     let apply = Rc::new(apply);
-    SettingField::render(move |options, _, _| {
+    SettingField::render(move |options, _, cx| {
         let apply = apply.clone();
         let id = SharedString::from(format!(
             "settings-choice-{}-{}-{}",
@@ -157,21 +180,16 @@ pub(super) fn radio_field<T: Copy + PartialEq + 'static, const N: usize>(
             options.group_ix(),
             options.item_ix(),
         ));
-        radio_group(
-            id,
-            choices.map(|(value, label, disabled)| {
-                (
-                    value,
-                    Radio::new(label)
-                        .label(label)
-                        .with_size(options.size())
-                        .disabled(disabled),
-                )
-            }),
-            current,
-            move |value, cx| apply(value, cx),
-        )
-        .disabled(options.is_disabled())
+        div()
+            .when(options.layout().is_horizontal(), |field| field.w_64())
+            .child(segmented_choice(
+                id,
+                choices.map(|(value, label, disabled)| (value, label, None, disabled)),
+                current,
+                options.is_disabled(),
+                cx,
+                move |value, cx| apply(value, cx),
+            ))
     })
 }
 

@@ -31,16 +31,36 @@ fn theme_color_roundtrips_and_falls_back_on_unknown_values() -> Result<()> {
     let db = Database::new(directory.path().join("clipboard.db"))?;
     let preferences = Preferences::new(&db);
     assert_eq!(preferences.theme_color()?, ThemeColor::default());
-    for color in [
-        ThemeColor::Cyan,
-        ThemeColor::VibrantOrange,
-        ThemeColor::Rouge,
+    let repository = SettingsRepository::new(&db);
+    for (color, stored) in [
+        (ThemeColor::Cyan, "cyan"),
+        (ThemeColor::VibrantOrange, "orange"),
+        (ThemeColor::Rouge, "rouge"),
+        (ThemeColor::GoogleBlue, "google_blue"),
+        (ThemeColor::Custom([0, 0, 0]), "#000000"),
+        (ThemeColor::Custom([0x01, 0x23, 0xab]), "#0123AB"),
+        (ThemeColor::Custom([255, 255, 255]), "#FFFFFF"),
     ] {
         preferences.set_theme_color(color)?;
+        assert_eq!(repository.get(THEME_COLOR_KEY)?.as_deref(), Some(stored));
         assert_eq!(preferences.theme_color()?, color);
     }
-    SettingsRepository::new(&db).set(THEME_COLOR_KEY, "unknown")?;
-    assert_eq!(preferences.theme_color()?, ThemeColor::default());
+    repository.set(THEME_COLOR_KEY, "#aBcD00")?;
+    assert_eq!(
+        preferences.theme_color()?,
+        ThemeColor::Custom([0xab, 0xcd, 0])
+    );
+    for invalid in [
+        "unknown",
+        "112233",
+        "#123",
+        "#GG0000",
+        "#+45678",
+        "#12345678",
+    ] {
+        repository.set(THEME_COLOR_KEY, invalid)?;
+        assert_eq!(preferences.theme_color()?, ThemeColor::default());
+    }
     Ok(())
 }
 

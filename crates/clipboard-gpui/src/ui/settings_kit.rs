@@ -1,10 +1,8 @@
 use super::*;
 use gpui_kit::component::{
-    Size,
+    accordion::Accordion,
     checkbox::Checkbox,
-    radio::Radio,
     setting::{RenderOptions, SettingItem},
-    switch::Switch,
 };
 
 /// Equal-track grid for dense setting tiles. Tiles stretch to the tallest
@@ -14,50 +12,50 @@ pub(super) fn settings_grid(columns: u16) -> Div {
     div().w_full().min_w_0().grid().grid_cols(columns).gap_2()
 }
 
-pub(super) fn tile_frame(cx: &App) -> Div {
+/// Search opens the details without changing how the unfiltered page was left.
+pub(super) fn details(
+    id: &'static str,
+    title: impl IntoElement,
+    expanded: bool,
+    options: &RenderOptions,
+    window: &mut Window,
+    cx: &mut App,
+    content: impl FnOnce(&App) -> Div,
+) -> Accordion {
+    let state = window.use_keyed_state((id, usize::from(expanded)), cx, |_, _| expanded);
+    let open = *state.read(cx);
+    Accordion::new(id)
+        .bordered(false)
+        .disabled(options.is_disabled())
+        .with_size(options.size())
+        .w_full()
+        .h_auto()
+        .item(|item| {
+            item.open(open)
+                .title(title)
+                .title_style(StyleRefinement::default().px_0())
+                .content_style(StyleRefinement::default().px_0())
+                .child(content(cx))
+        })
+        .on_toggle_click(move |indices, _, cx| {
+            let expanded = indices.contains(&0);
+            if open != expanded {
+                state.update(cx, |value, cx| {
+                    *value = expanded;
+                    cx.notify();
+                });
+            }
+        })
+}
+
+fn tile_frame(cx: &App) -> Div {
     div()
         .w_full()
         .min_w_0()
         .h_full()
         .p_3()
         .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(cx.theme().border)
-}
-
-pub(super) fn switch_tile(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    checked: bool,
-    disabled: bool,
-    size: Size,
-    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let title: SharedString = title.into();
-    tile_frame(cx)
-        .h_flex()
-        .items_center()
-        .gap_3()
-        .py_2()
-        .when(disabled, |tile| tile.opacity(0.5))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .whitespace_normal()
-                .child(title.clone()),
-        )
-        .child(
-            Switch::new(id)
-                .flex_shrink_0()
-                .checked(checked)
-                .disabled(disabled)
-                .with_size(size)
-                .accessibility_label(title)
-                .on_change(on_change),
-        )
+        .bg(cx.theme().muted.opacity(0.5))
 }
 
 pub(super) fn settings_checkbox(id: impl Into<ElementId>, label: &'static str) -> Checkbox {
@@ -69,59 +67,6 @@ pub(super) fn settings_checkbox(id: impl Into<ElementId>, label: &'static str) -
         .pb(inset)
         .accessibility_label(label)
         .child(div().pt(inset).whitespace_normal().child(label))
-}
-
-pub(super) fn checkbox_tile(
-    id: impl Into<ElementId>,
-    title: &'static str,
-    checked: bool,
-    disabled: bool,
-    size: Size,
-    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    tile_frame(cx)
-        .h_flex()
-        .items_center()
-        .py_2()
-        .when(disabled, |tile| tile.opacity(0.5))
-        .child(
-            settings_checkbox(id, title)
-                .w_full()
-                .checked(checked)
-                .disabled(disabled)
-                .with_size(size)
-                .on_change(on_change),
-        )
-}
-
-pub(super) fn choice_card(
-    title: &'static str,
-    selected: bool,
-    disabled: bool,
-    size: Size,
-    cx: &App,
-) -> Radio {
-    let primary = cx.theme().primary;
-    Radio::new(title)
-        .label(title)
-        .with_size(size)
-        .disabled(disabled)
-        .flex_1()
-        .flex_basis(rems(10.))
-        .self_stretch()
-        .min_w_0()
-        .px_3()
-        .py_2()
-        .font_medium()
-        .whitespace_normal()
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(if selected { primary } else { cx.theme().border })
-        .when(selected, |radio| radio.bg(cx.theme().accent))
-        .when(!disabled, |radio| {
-            radio.hover(move |style| style.border_color(primary))
-        })
 }
 
 /// Read-only metric tile: a caption, the value, and an optional hint.
@@ -166,15 +111,4 @@ where
     F: Fn(&RenderOptions, &mut Window, &mut App) -> E + 'static,
 {
     SettingItem::render(render).keywords(keywords.iter().copied())
-}
-
-/// Sub-heading inside a group of tiles, so related tiles read as one block.
-pub(super) fn tiles_heading(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .w_full()
-        .pt_1()
-        .text_xs()
-        .font_semibold()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }

@@ -1,101 +1,141 @@
+mod choices;
+
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, choice_field};
-use super::settings_kit::{checkbox_tile, settings_grid, tiles_heading, tiles_item};
+use super::settings_fields::{SettingLabel, add_setting_keywords, choice_field, multi_toggle};
 use super::*;
-use gpui_kit::component::{
-    input::NumberInput,
-    setting::{SettingField, SettingItem},
-};
+pub(super) use choices::HoverChoices;
+use gpui_kit::assets::IconName as KitIcon;
+use gpui_kit::component::setting::{RenderOptions, SettingField, SettingItem};
 
 #[derive(Clone, Copy)]
 struct DetailToggle {
+    icon: KitIcon,
     label: SettingLabel,
-    get: fn(&HoverPreviewDetails) -> bool,
-    set: fn(&mut HoverPreviewDetails, bool),
+    field: fn(&mut HoverPreviewDetails) -> &mut bool,
     requires_source: bool,
 }
 
-fn detail_toggle(
+const fn detail(
+    icon: KitIcon,
     label: SettingLabel,
-    get: fn(&HoverPreviewDetails) -> bool,
-    set: fn(&mut HoverPreviewDetails, bool),
+    field: fn(&mut HoverPreviewDetails) -> &mut bool,
 ) -> DetailToggle {
     DetailToggle {
+        icon,
         label,
-        get,
-        set,
+        field,
         requires_source: false,
     }
 }
 
-fn detail_toggles() -> [DetailToggle; 12] {
-    [
-        detail_toggle(
-            ("显示类型", "Show type"),
-            |details| details.kind,
-            |details, checked| details.kind = checked,
-        ),
-        detail_toggle(
-            ("显示存储大小", "Show stored size"),
-            |details| details.size,
-            |details, checked| details.size = checked,
-        ),
-        detail_toggle(
-            ("显示分辨率", "Show resolution"),
-            |details| details.resolution,
-            |details, checked| details.resolution = checked,
-        ),
-        detail_toggle(
-            ("显示数量", "Show counts"),
-            |details| details.amount,
-            |details, checked| details.amount = checked,
-        ),
-        detail_toggle(
-            ("显示名称", "Show name"),
-            |details| details.name,
-            |details, checked| details.name = checked,
-        ),
-        detail_toggle(
-            ("显示路径", "Show path"),
-            |details| details.path,
-            |details, checked| details.path = checked,
-        ),
-        detail_toggle(
-            ("显示扩展名", "Show extension"),
-            |details| details.extension,
-            |details, checked| details.extension = checked,
-        ),
-        detail_toggle(
-            ("显示数据格式", "Show data format"),
-            |details| details.formats,
-            |details, checked| details.formats = checked,
-        ),
-        detail_toggle(
-            ("显示来源", "Show source"),
-            |details| details.source,
-            |details, checked| details.source = checked,
-        ),
-        DetailToggle {
-            label: ("显示来源网址", "Show source URL"),
-            get: |details| details.source_url,
-            set: |details, checked| details.source_url = checked,
-            requires_source: true,
-        },
-        detail_toggle(
-            ("显示采集时间", "Show capture time"),
-            |details| details.captured_at,
-            |details, checked| details.captured_at = checked,
-        ),
-        detail_toggle(
-            ("显示操作提示", "Show hints"),
-            |details| details.hint,
-            |details, checked| details.hint = checked,
-        ),
-    ]
+struct DetailGroup {
+    id: &'static str,
+    label: SettingLabel,
+    toggles: [DetailToggle; 3],
+}
+
+const DETAIL_GROUPS: [DetailGroup; 4] = [
+    DetailGroup {
+        id: "hover-content-details",
+        label: ("内容", "Content"),
+        toggles: [
+            detail(KitIcon::Tags, ("类型", "Type"), |d| &mut d.kind),
+            detail(KitIcon::Database, ("存储大小", "Size"), |d| &mut d.size),
+            detail(KitIcon::Layers, ("数量", "Count"), |d| &mut d.amount),
+        ],
+    },
+    DetailGroup {
+        id: "hover-file-details",
+        label: ("文件", "Files"),
+        toggles: [
+            detail(KitIcon::File, ("名称", "Name"), |d| &mut d.name),
+            detail(KitIcon::Folder, ("路径", "Path"), |d| &mut d.path),
+            detail(KitIcon::FileText, ("扩展名", "Extension"), |d| {
+                &mut d.extension
+            }),
+        ],
+    },
+    DetailGroup {
+        id: "hover-origin-details",
+        label: ("来源", "Source"),
+        toggles: [
+            detail(KitIcon::AppWindow, ("应用", "App"), |d| &mut d.source),
+            DetailToggle {
+                requires_source: true,
+                ..detail(KitIcon::Link, ("网址", "URL"), |d| &mut d.source_url)
+            },
+            detail(KitIcon::Clock, ("采集时间", "Capture time"), |d| {
+                &mut d.captured_at
+            }),
+        ],
+    },
+    DetailGroup {
+        id: "hover-display-details",
+        label: ("显示", "Display"),
+        toggles: [
+            detail(KitIcon::Scan, ("分辨率", "Resolution"), |d| {
+                &mut d.resolution
+            }),
+            detail(KitIcon::Code, ("数据格式", "Formats"), |d| {
+                &mut d.formats
+            }),
+            detail(KitIcon::MousePointer, ("操作提示", "Hints"), |d| {
+                &mut d.hint
+            }),
+        ],
+    },
+];
+
+impl DetailGroup {
+    fn row(
+        self,
+        owner: WeakEntity<ClipboardView>,
+        language: LanguagePreference,
+        mut details: HoverPreviewDetails,
+        options: &RenderOptions,
+        cx: &App,
+    ) -> Div {
+        let choices = self.toggles.map(|toggle| {
+            let (zh, en) = toggle.label;
+            (
+                toggle.icon,
+                tr(language, zh, en),
+                *(toggle.field)(&mut details),
+                options.is_disabled() || (toggle.requires_source && !details.source),
+            )
+        });
+        let controls = multi_toggle(
+            self.id,
+            choices,
+            options.size(),
+            move |index, checked, cx| {
+                let toggle = self.toggles[index];
+                let _ = owner.update(cx, |owner, cx| {
+                    let mut next = owner.hover_preference.value;
+                    if !toggle.requires_source || next.details.source {
+                        *(toggle.field)(&mut next.details) = checked;
+                        owner.save_hover_preference(next, cx);
+                    }
+                });
+            },
+        );
+        let (zh, en) = self.label;
+        h_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                div()
+                    .w(rems(5.))
+                    .flex_shrink_0()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr(language, zh, en)),
+            )
+            .child(div().flex_1().min_w_0().child(controls))
+    }
 }
 
 impl SettingsWindowView {
-    /// Hover preview content and detail toggles as tile grids.
     pub(super) fn settings_hover_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -121,112 +161,113 @@ impl SettingsWindowView {
 
         let preference = state.hover_preference.value;
         let pending = state.hover_preference.pending;
-        let owner = self.owner.clone();
-        let content = [
-            (
-                ("预览图片", "Preview images"),
-                (|pref: &HoverPreviewPreference| pref.image) as fn(&HoverPreviewPreference) -> bool,
-                (|pref: &mut HoverPreviewPreference, value| pref.image = value)
-                    as fn(&mut HoverPreviewPreference, bool),
-                false,
-            ),
-            (
-                ("预览文本", "Preview text"),
-                |pref| pref.text,
-                |pref, value| pref.text = value,
-                false,
-            ),
-            (
-                ("预览文件", "Preview files"),
-                |pref| pref.files,
-                |pref, value| pref.files = value,
-                false,
-            ),
-            (
-                ("大图使用更大浮窗", "Expand image hover window"),
-                |pref| pref.expanded_image,
-                |pref, value| pref.expanded_image = value,
-                !preference.image,
-            ),
-        ];
-        let content_values = content.map(|(_, get, _, _)| get(&preference));
-        let details = detail_toggles();
-        let detail_values = details.map(|toggle| (toggle.get)(&preference.details));
-        let source_on = preference.details.source;
-        vec![tiles_item(
-            &[
-                "悬停预览",
-                "Hover preview",
-                "预览内容",
-                "Preview content",
-                "预览信息",
-                "Preview details",
-            ],
-            move |options, _, cx| {
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(tiles_heading(
-                        tr(language, "预览内容", "Preview content"),
-                        cx,
-                    ))
-                    .child(settings_grid(2).children(
-                        content.into_iter().zip(content_values).enumerate().map(
-                            |(index, ((label, _, set, unavailable), checked))| {
-                                let owner = owner.clone();
-                                checkbox_tile(
-                                    SharedString::from(format!("settings-hover-content-{index}")),
-                                    tr(language, label.0, label.1),
-                                    checked,
-                                    pending || unavailable || options.is_disabled(),
-                                    options.size(),
-                                    move |checked, _, cx| {
-                                        let checked = *checked;
-                                        let _ = owner.update(cx, |owner, cx| {
-                                            let mut next = owner.hover_preference.value;
-                                            set(&mut next, checked);
-                                            owner.save_hover_preference(next, cx);
-                                        });
-                                    },
-                                    cx,
-                                )
+        let content = self.setting(("预览内容", "Preview content"), self.hover_choices.field());
+        let expanded_image = self.setting(
+            ("大图使用更大浮窗", "Larger image preview"),
+            self.owner_switch(
+                |owner| owner.hover_preference.value.expanded_image,
+                |owner, expanded_image, cx| {
+                    let current = owner.hover_preference.value;
+                    if current.image {
+                        owner.save_hover_preference(
+                            HoverPreviewPreference {
+                                expanded_image,
+                                ..current
                             },
-                        ),
-                    ))
-                    .child(tiles_heading(
-                        tr(language, "预览信息", "Preview details"),
-                        cx,
-                    ))
-                    .child(settings_grid(3).children(
-                        details.into_iter().zip(detail_values).enumerate().map(
-                            |(index, (toggle, checked))| {
-                                let owner = owner.clone();
-                                checkbox_tile(
-                                    SharedString::from(format!("settings-hover-detail-{index}")),
-                                    tr(language, toggle.label.0, toggle.label.1),
-                                    checked,
-                                    pending
-                                        || (toggle.requires_source && !source_on)
-                                        || options.is_disabled(),
-                                    options.size(),
-                                    move |checked, _, cx| {
-                                        let checked = *checked;
-                                        let _ = owner.update(cx, |owner, cx| {
-                                            let mut next = owner.hover_preference.value;
-                                            (toggle.set)(&mut next.details, checked);
-                                            owner.save_hover_preference(next, cx);
-                                        });
-                                    },
-                                    cx,
-                                )
-                            },
-                        ),
-                    ))
-            },
-        )]
+                            cx,
+                        );
+                    }
+                },
+            ),
+        );
+        vec![
+            add_setting_keywords(
+                content,
+                &[
+                    "预览图片",
+                    "Preview images",
+                    "预览文本",
+                    "Preview text",
+                    "预览文件",
+                    "Preview files",
+                    "内容类型",
+                    "Content types",
+                ],
+            )
+            .disabled(pending),
+            add_setting_keywords(
+                expanded_image,
+                &["放大镜", "Loupe", "Expand image hover window", "图片预览"],
+            )
+            .disabled(pending || !preference.image),
+            self.hover_detail_item(preference.details, cx)
+                .disabled(pending),
+        ]
     }
 
-    /// Hover timing and placement rows.
+    fn hover_detail_item(&self, details: HoverPreviewDetails, cx: &App) -> SettingItem {
+        let language = self.language;
+        let owner = self.owner.clone();
+        let searching = !self.navigation.read(cx).query(cx).trim().is_empty();
+        SettingItem::render(move |options, window, cx| {
+            settings_kit::details(
+                "settings-hover-details",
+                tr(language, "预览信息", "Preview details"),
+                searching,
+                options,
+                window,
+                cx,
+                |cx| {
+                    v_flex().w_full().gap_2().pt_1().children(
+                        DETAIL_GROUPS
+                            .map(|group| group.row(owner.clone(), language, details, options, cx)),
+                    )
+                },
+            )
+        })
+        .keywords([
+            "悬停预览",
+            "Hover preview",
+            "预览信息",
+            "Preview details",
+            "高级显示",
+            "Advanced display",
+            "内容",
+            "Content",
+            "文件",
+            "Files",
+            "显示",
+            "Display",
+            "显示类型",
+            "Show type",
+            "显示存储大小",
+            "Show stored size",
+            "显示分辨率",
+            "Show resolution",
+            "显示数量",
+            "Show counts",
+            "显示名称",
+            "Show name",
+            "显示路径",
+            "Show path",
+            "显示扩展名",
+            "Show extension",
+            "显示数据格式",
+            "Show data format",
+            "Formats",
+            "显示来源",
+            "Show source",
+            "来源应用",
+            "Source app",
+            "显示来源网址",
+            "Show source URL",
+            "显示采集时间",
+            "Show capture time",
+            "显示操作提示",
+            "Show hints",
+        ])
+    }
+
     pub(super) fn settings_hover_behavior_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -237,22 +278,18 @@ impl SettingsWindowView {
         }
         let preference = state.hover_preference.value;
         let pending = state.hover_preference.pending;
-        let delay_input = self.hover_delay.input().clone();
+        let delay_input = self.hover_delay.control();
         let delay_label = ("停留延时（毫秒）", "Hover delay (ms)");
-        let zoom_input = self.hover_zoom.input().clone();
+        let zoom_input = self.hover_zoom.control();
         let zoom_label = ("图片缩放步进", "Image zoom step");
         vec![
             self.setting(
                 delay_label,
                 SettingField::render(move |options, _, _| {
-                    NumberInput::new(&delay_input)
-                        .with_size(options.size())
-                        .w(rems(9.))
-                        .max_w_full()
-                        .accessibility_label(tr(language, delay_label.0, delay_label.1))
-                        .disabled(options.is_disabled())
+                    delay_input(options, tr(language, delay_label.0, delay_label.1))
                 }),
             )
+            .layout(Axis::Vertical)
             .disabled(pending),
             self.setting(
                 ("浮窗位置", "Position"),
@@ -274,19 +311,14 @@ impl SettingsWindowView {
                     }),
                 ),
             )
-            .layout(Axis::Vertical)
             .disabled(pending),
             self.setting(
                 zoom_label,
                 SettingField::render(move |options, _, _| {
-                    NumberInput::new(&zoom_input)
-                        .with_size(options.size())
-                        .w(rems(9.))
-                        .max_w_full()
-                        .accessibility_label(tr(language, zoom_label.0, zoom_label.1))
-                        .disabled(options.is_disabled())
+                    zoom_input(options, tr(language, zoom_label.0, zoom_label.1))
                 }),
             )
+            .layout(Axis::Vertical)
             .disabled(pending),
         ]
     }

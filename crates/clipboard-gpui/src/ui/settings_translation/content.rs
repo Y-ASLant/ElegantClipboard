@@ -1,9 +1,7 @@
 use super::super::settings_common::{owner_state, settings_description};
 use super::super::settings_fields::{
-    add_setting_keywords, labeled_radios, paired_columns, settings_actions, settings_field,
-    settings_form,
+    add_setting_keywords, segments, settings_actions, settings_field, settings_form,
 };
-use super::super::settings_kit::{checkbox_tile, switch_tile, tiles_item};
 use super::super::translation_events::{TranslationUi, translation_error};
 use super::super::*;
 use super::{Field, TranslationForm, proxy_label};
@@ -16,7 +14,6 @@ use gpui_kit::component::{
 };
 
 impl SettingsWindowView {
-    /// Enable and history switches as tiles.
     pub(in crate::ui) fn settings_translation_toggle_items(
         &self,
         cx: &mut Context<Self>,
@@ -26,50 +23,31 @@ impl SettingsWindowView {
         };
         let form = &self.translation;
         let saving = owner.translation.saving;
-        let language = self.language;
         let enabled = form.enabled;
         let record = form.record_translation;
-        let set_enabled = Self::change_translation_draft(cx, |form, value| form.enabled = value);
-        let set_record =
-            Self::change_translation_draft(cx, |form, value| form.record_translation = value);
-        vec![tiles_item(
-            &[
-                "翻译开关",
-                "Translation switches",
-                "启用翻译",
-                "Enable translation",
-                "将复制的译文保存到历史记录",
-                "Save copied translations to history",
-            ],
-            move |options, _, cx| {
-                let set_enabled = set_enabled.clone();
-                let set_record = set_record.clone();
-                paired_columns([
-                    switch_tile(
-                        "settings-translation-enabled",
-                        tr(language, "启用翻译", "Enable translation"),
-                        enabled,
-                        saving || options.is_disabled(),
-                        options.size(),
-                        move |checked, _, cx| set_enabled(*checked, cx),
-                        cx,
-                    ),
-                    checkbox_tile(
-                        "settings-translation-record",
-                        tr(
-                            language,
-                            "将复制的译文保存到历史记录",
-                            "Save copied translations to history",
-                        ),
-                        record,
-                        saving || options.is_disabled(),
-                        options.size(),
-                        move |checked, _, cx| set_record(*checked, cx),
-                        cx,
-                    ),
-                ])
-            },
-        )]
+        vec![
+            self.setting(
+                ("启用翻译", "Enable translation"),
+                SettingField::switch(
+                    move |_| enabled,
+                    Self::change_translation_draft(cx, |form, value| form.enabled = value),
+                ),
+            )
+            .disabled(saving),
+            self.setting(
+                (
+                    "将复制的译文保存到历史记录",
+                    "Save copied translations to history",
+                ),
+                SettingField::switch(
+                    move |_| record,
+                    Self::change_translation_draft(cx, |form, value| {
+                        form.record_translation = value
+                    }),
+                ),
+            )
+            .disabled(saving),
+        ]
     }
 
     pub(in crate::ui) fn settings_translation_service_items(
@@ -87,7 +65,7 @@ impl SettingsWindowView {
         let proxy = form.proxy;
         let set_proxy = Self::change_translation_draft(cx, |form, value| form.proxy = value);
         let mut items = vec![
-            SettingItem::render(move |options, _, _| {
+            SettingItem::render(move |options, _, cx| {
                 settings_form(options)
                     .child(
                         settings_field().label(provider_label_text).child(
@@ -103,17 +81,15 @@ impl SettingsWindowView {
                     .child(
                         settings_field()
                             .label(tr(language, "代理模式", "Proxy mode"))
-                            .child(
-                                labeled_radios(
-                                    "settings-translation-proxy",
-                                    [ProxyMode::System, ProxyMode::None, ProxyMode::Custom]
-                                        .map(|mode| (mode, proxy_label(mode, language))),
-                                    proxy,
-                                    options.size(),
-                                    set_proxy.clone(),
-                                )
-                                .disabled(options.is_disabled()),
-                            ),
+                            .child(segments(
+                                "settings-translation-proxy",
+                                [ProxyMode::System, ProxyMode::None, ProxyMode::Custom]
+                                    .map(|mode| (mode, proxy_label(mode, language))),
+                                proxy,
+                                options.is_disabled(),
+                                cx,
+                                set_proxy.clone(),
+                            )),
                     )
             })
             .keywords(["翻译服务", "Translation provider", "代理模式", "Proxy mode"])

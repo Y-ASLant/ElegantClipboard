@@ -1,11 +1,10 @@
 use super::settings_common::owner_state;
-use super::settings_fields::choice_field;
-use super::settings_kit::{checkbox_tile, settings_grid, switch_tile, tiles_item};
+use super::settings_fields::{choice_field, multi_toggle};
 use super::*;
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
 
 impl SettingsWindowView {
-    /// TODO entry and card toggles as tiles.
     pub(super) fn settings_todo_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -32,57 +31,54 @@ impl SettingsWindowView {
                 |pref, value| pref.show_completed = value,
             ),
         ];
-        let values = fields.map(|(_, get, _)| get(&preference));
-        vec![tiles_item(
-            &["待办", "TODO", "显示", "Display"],
-            move |options, _, cx| {
-                settings_grid(2)
-                    .child(switch_tile(
-                        "settings-todo-enabled",
-                        tr(language, "显示待办", "Show TODO"),
-                        preference.enabled,
-                        pending || options.is_disabled(),
-                        options.size(),
-                        {
-                            let owner = owner.clone();
-                            move |enabled, _, cx| {
-                                let enabled = *enabled;
-                                let _ = owner.update(cx, |owner, cx| {
-                                    owner.save_todo_preference(
-                                        TodoPreference {
-                                            enabled,
-                                            ..owner.todo_preference.value
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }
-                        },
-                        cx,
-                    ))
-                    .children(fields.into_iter().zip(values).enumerate().map(
-                        |(index, ((label, _, set), checked))| {
-                            let owner = owner.clone();
-                            checkbox_tile(
-                                SharedString::from(format!("settings-todo-field-{index}")),
-                                tr(language, label.0, label.1),
-                                checked,
-                                pending || options.is_disabled(),
-                                options.size(),
-                                move |checked, _, cx| {
-                                    let checked = *checked;
-                                    let _ = owner.update(cx, |owner, cx| {
-                                        let mut next = owner.todo_preference.value;
-                                        set(&mut next, checked);
-                                        owner.save_todo_preference(next, cx);
-                                    });
-                                },
-                                cx,
-                            )
-                        },
-                    ))
-            },
-        )]
+        let labels = [
+            (KitIcon::Calendar, "创建时间", "Created"),
+            (KitIcon::Pencil, "编辑时间", "Last edited"),
+            (KitIcon::CircleCheck, "已完成", "Completed"),
+        ];
+        vec![
+            self.setting(
+                ("显示待办", "Show TODO"),
+                self.owner_switch(
+                    |owner| owner.todo_preference.value.enabled,
+                    |owner, enabled, cx| {
+                        owner.save_todo_preference(
+                            TodoPreference {
+                                enabled,
+                                ..owner.todo_preference.value
+                            },
+                            cx,
+                        )
+                    },
+                ),
+            )
+            .disabled(pending),
+            SettingItem::render(move |options, _, _| {
+                let owner = owner.clone();
+                multi_toggle(
+                    "settings-todo-field",
+                    std::array::from_fn::<_, 3, _>(|i| {
+                        let (icon, zh, en) = labels[i];
+                        (
+                            icon,
+                            tr(language, zh, en),
+                            fields[i].1(&preference),
+                            options.is_disabled(),
+                        )
+                    }),
+                    options.size(),
+                    move |i, checked, cx| {
+                        let _ = owner.update(cx, |owner, cx| {
+                            let mut next = owner.todo_preference.value;
+                            fields[i].2(&mut next, checked);
+                            owner.save_todo_preference(next, cx);
+                        });
+                    },
+                )
+            })
+            .disabled(pending)
+            .keywords(fields.into_iter().flat_map(|((zh, en), ..)| [zh, en])),
+        ]
     }
 
     /// TODO card density row.

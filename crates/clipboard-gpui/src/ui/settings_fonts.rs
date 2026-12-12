@@ -3,7 +3,6 @@ use super::settings_fields::{settings_field, settings_form};
 use super::*;
 use clipboard_core::preferences::FontPreference;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::NumberInput;
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::setting::SettingItem;
@@ -176,7 +175,6 @@ impl SettingsWindowView {
                 &self.ui_font_select,
                 &self.ui_font_size,
                 &fonts.ui_font,
-                fonts.ui_font_size,
             ),
             (
                 ("卡片字体", "Card font"),
@@ -185,7 +183,6 @@ impl SettingsWindowView {
                 &self.card_font_select,
                 &self.card_font_size,
                 &fonts.card_font,
-                fonts.card_font_size,
             ),
             (
                 ("预览字体", "Preview font"),
@@ -194,7 +191,6 @@ impl SettingsWindowView {
                 &self.preview_font_select,
                 &self.preview_font_size,
                 &fonts.preview_font,
-                fonts.preview_font_size,
             ),
         ];
         let mut items = Vec::with_capacity(roles.len() + 1);
@@ -205,16 +201,16 @@ impl SettingsWindowView {
             select,
             input,
             family,
-            size,
         ) in roles
         {
             let select = select.clone();
-            let input = input.input().clone();
+            let size = input.displayed(cx);
+            let control = input.control();
             let family = family.clone();
             let font_label = tr(language, font_zh, font_en);
             let size_label = tr(language, size_zh, size_en);
             items.push(
-                SettingItem::render(move |options, _, cx| {
+                SettingItem::render(move |options, _, _| {
                     let family = family.clone();
                     settings_form(options)
                         .child(
@@ -236,23 +232,15 @@ impl SettingsWindowView {
                                 .description_fn(move |_, _| {
                                     div()
                                         .font_family(family.clone())
-                                        .text_size(px(f32::from(size)))
+                                        .text_size(px(size as f32))
                                         .whitespace_normal()
                                         .child(tr(language, sample_zh, sample_en))
                                 }),
                         )
                         .child(
-                            settings_field().label(size_label).child(
-                                NumberInput::new(&input)
-                                    .with_size(options.size())
-                                    .w(rems(10.))
-                                    .max_w_full()
-                                    .disabled(options.is_disabled())
-                                    .accessibility_label(size_label)
-                                    .suffix(
-                                        div().text_color(cx.theme().muted_foreground).child("px"),
-                                    ),
-                            ),
+                            settings_field()
+                                .label(format!("{size_label} · px"))
+                                .child(control(options, size_label)),
                         )
                 })
                 .keywords([

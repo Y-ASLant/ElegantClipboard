@@ -4,7 +4,11 @@ mod opening;
 mod opening_tests;
 
 use super::*;
-use gpui_kit::component::setting::{SelectIndex, SettingsState};
+use gpui_kit::component::{
+    input::NumberInput,
+    setting::{RenderOptions, SelectIndex, SettingsState},
+    slider::{Slider, SliderEvent, SliderState},
+};
 use opacity::OpacitySlider;
 
 impl ClipboardView {
@@ -85,6 +89,8 @@ impl SettingsWindowView {
             let effect = owner.window_effect;
             let hover = owner.hover_preference;
             let fonts_pending = owner.fonts.pending;
+            let color = owner.theme_color;
+            let color_pending = owner.theme_color_pending;
             let language_changed = language != this.language;
             this.language = language;
             if language_changed {
@@ -113,6 +119,10 @@ impl SettingsWindowView {
                 window,
                 cx,
             );
+            this.accent.sync(color, color_pending, window, cx);
+            this.hover_choices.sync(window, cx);
+            this.shortcut_tables.sync(window, cx);
+            this.app_tables.sync(window, cx);
             this.sync_font_selects(&fonts, language, language_changed, window, cx);
             if let Some(config) = webdav {
                 this.webdav.sync_saved(&config, revision, window, cx);
@@ -130,16 +140,7 @@ impl SettingsWindowView {
             cx.notify();
         });
         window_lifecycle::bind_satellite_release(owner.clone(), window, cx);
-        let app_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("notepad.exe or *browser*"));
-        let running_app_list = cx.new(|cx| {
-            gpui_kit::component::list::ListState::new(
-                settings_app_filter::RunningAppList::new(owner.clone()),
-                window,
-                cx,
-            )
-            .selectable(false)
-        });
+        let app_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("*browser*"));
         let capture_format_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("CF_UNICODETEXT"));
         let app_filter_input_subscription =
@@ -274,6 +275,10 @@ impl SettingsWindowView {
         let translation =
             settings_translation::TranslationForm::new(&config, revision, language, window, cx);
         Self {
+            accent: theme_color::AccentPicker::new(entity.read(cx).theme_color, window, cx),
+            hover_choices: settings_hover::HoverChoices::new(&entity, window, cx),
+            shortcut_tables: settings_shortcuts::ShortcutTables::new(&entity, window, cx),
+            app_tables: settings_app_filter::AppTables::new(&entity, window, cx),
             owner,
             _owner_subscription: subscription,
             _owner_release_subscription: release_subscription,
@@ -308,9 +313,7 @@ impl SettingsWindowView {
             ),
             hover_delay,
             hover_zoom,
-            app_picker_open: false,
             app_filter_error: false,
-            running_app_list,
             capture_format_input,
             _capture_format_input_subscription: capture_format_input_subscription,
             capture_format_error: None,
@@ -401,6 +404,8 @@ pub(super) struct NumberSpec {
 
 pub(super) struct BoundedNumberInput {
     input: Entity<InputState>,
+    slider: Entity<SliderState>,
+    _drag: Subscription,
     _edits: Subscription,
     _steps: Subscription,
     last_value: i32,
@@ -431,8 +436,35 @@ impl BoundedNumberInput {
                 this.commit_bounded(input, spec, Some(*action), window, cx);
             },
         );
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(spec.min as f32)
+                .max(spec.max as f32)
+                .step(1.)
+                .default_value(initial as f32)
+        });
+        let preview = input.clone();
+        let drag = cx.subscribe_in(
+            &slider,
+            window,
+            move |this, slider, event: &SliderEvent, window, cx| {
+                let value = slider.read(cx).value().start().round() as i32;
+                if matches!(event, SliderEvent::Change(_)) {
+                    if preview.read(cx).value().parse::<i32>().ok() != Some(value) {
+                        preview.update(cx, |input, cx| {
+                            input.set_value(value.to_string(), window, cx)
+                        });
+                        cx.notify();
+                    }
+                } else {
+                    this.commit_bounded(&preview, spec, None, window, cx);
+                }
+            },
+        );
         Self {
             input,
+            slider,
+            _drag: drag,
             _edits: edits,
             _steps: steps,
             last_value: initial,
@@ -440,8 +472,35 @@ impl BoundedNumberInput {
         }
     }
 
-    pub(super) fn input(&self) -> &Entity<InputState> {
-        &self.input
+    pub(super) fn displayed(&self, cx: &App) -> i32 {
+        self.slider.read(cx).value().start().round() as i32
+    }
+
+    pub(super) fn control(&self) -> impl Fn(&RenderOptions, &'static str) -> Div + use<> {
+        let slider = self.slider.clone();
+        let input = self.input.clone();
+        move |options, label| {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_3()
+                .child(
+                    Slider::new(&slider)
+                        .flex_1()
+                        .min_w(rems(5.))
+                        .disabled(options.is_disabled())
+                        .accessibility_label(label),
+                )
+                .child(
+                    NumberInput::new(&input)
+                        .w(rems(8.))
+                        .flex_none()
+                        .with_size(options.size())
+                        .disabled(options.is_disabled())
+                        .accessibility_label(label),
+                )
+        }
     }
 
     pub(super) fn sync(
@@ -456,6 +515,11 @@ impl BoundedNumberInput {
         self.last_pending = pending;
         if !refresh {
             return;
+        }
+        if self.displayed(cx) != confirmed {
+            self.slider.update(cx, |slider, cx| {
+                slider.set_value(confirmed as f32, window, cx)
+            });
         }
         let text = confirmed.to_string();
         if self.input.read(cx).value() != text {

@@ -1,81 +1,70 @@
-use super::super::settings_common::owner_state;
-use super::super::settings_fields::paired_columns;
-use super::super::settings_kit::tile_frame;
-use super::super::*;
-use gpui_kit::component::setting::SettingItem;
+use super::*;
 
 impl SettingsWindowView {
-    /// Recent and favorite paste slots behind one tab rail, so the page shows
-    /// ten slots at a time instead of twenty stacked rows.
     pub(in crate::ui) fn settings_paste_slots_item(&self, cx: &Context<Self>) -> SettingItem {
         let Some(state) = owner_state(&self.owner, cx) else {
-            return SettingItem::render(|_, _, _| div());
+            return SettingItem::render(|_, _, _| div()).keywords(["粘贴槽位", "Paste slots"]);
         };
         let language = self.language;
         let pending = state.shortcut_change_pending()
             || crate::capabilities::paste_unavailable_reason(language).is_some();
-        let owner = self.owner.clone();
-        let rows_for = |favorite: bool| {
-            (1..=10)
-                .map(|slot| {
-                    let binding = state
-                        .paste_shortcuts
-                        .slot(favorite, slot)
-                        .unwrap_or_default()
-                        .to_owned();
-                    let render = self.shortcut_controls(
-                        ShortcutTarget::Paste(favorite, slot),
-                        binding.into(),
-                        pending,
-                        true,
-                        cx,
-                    );
-                    move |cx: &App| render(Some(slot), cx)
-                })
-                .collect::<Vec<_>>()
+        let table = self.shortcut_tables.slots.clone();
+        let favorite = self.shortcut_tables.favorite(cx);
+        let slots = &state.paste_shortcuts;
+        let group = if favorite {
+            &slots.favorites
+        } else {
+            &slots.recent
         };
-        let recent = rows_for(false);
-        let favorites = rows_for(true);
-        let recent_empty = state.paste_shortcuts.recent.iter().all(String::is_empty);
-        let favorite_empty = state.paste_shortcuts.favorites.iter().all(String::is_empty);
-        SettingItem::render(move |options, window, cx| {
-            let tab = window.use_keyed_state(
-                SharedString::from("settings-paste-slots-tab"),
-                cx,
-                |_, _| false,
-            );
-            let favorite = *tab.read(cx);
-            let rows = if favorite { &favorites } else { &recent };
-            let disable_owner = owner.clone();
-            let disabled = pending
-                || options.is_disabled()
-                || if favorite {
-                    favorite_empty
-                } else {
-                    recent_empty
-                };
+        let empty = group.iter().all(String::is_empty);
+        let settings = cx.weak_entity();
+        let owner = self.owner.clone();
+        let editor = self
+            .shortcut_editing
+            .filter(
+                |target| matches!(target, ShortcutTarget::Paste(group, _) if *group == favorite),
+            )
+            .map(|target| self.shortcut_editor(target, pending, cx));
+        let status = state
+            .paste_shortcut_status
+            .as_ref()
+            .filter(|_| editor.is_none() || self.shortcut_capture_error.is_none())
+            .map(|(message, error)| (SharedString::from(message.as_str()), *error));
+        SettingItem::render(move |options, _, cx| {
+            let settings = settings.clone();
+            let owner = owner.clone();
+            let disabled = pending || options.is_disabled();
             v_flex()
                 .w_full()
                 .min_w_0()
                 .gap_2()
                 .child(
                     h_flex()
-                        .gap_3()
+                        .w_full()
+                        .min_w_0()
+                        .justify_between()
+                        .gap_2()
                         .child(
                             TabBar::new("settings-paste-slots-tabs")
                                 .flex_1()
                                 .min_w_0()
+                                .max_w(px(340.))
                                 .segmented()
                                 .selected_index(usize::from(favorite))
-                                .on_click({
-                                    let tab = tab.clone();
-                                    move |index: &usize, _, cx| {
-                                        let favorite = *index == 1;
-                                        tab.update(cx, |state, cx| {
-                                            if *state != favorite {
-                                                *state = favorite;
-                                                cx.notify();
+                                .on_click(move |index: &usize, _, cx| {
+                                    let next = *index == 1;
+                                    if next != favorite {
+                                        let _ = settings.update(cx, |this, cx| {
+                                            // Leave the draft intact for the return trip, but never
+                                            // capture a key for an editor on the inactive tab.
+                                            if matches!(
+                                                this.shortcut_editing,
+                                                Some(ShortcutTarget::Paste(..))
+                                            ) {
+                                                this.shortcut_recording = false;
                                             }
+                                            this.shortcut_tables.show_slots(next, cx);
+                                            cx.notify();
                                         });
                                     }
                                 })
@@ -98,18 +87,25 @@ impl SettingsWindowView {
                                 .ghost()
                                 .flex_shrink_0()
                                 .with_size(options.size())
-                                .label(tr(language, "停用本组", "Disable this group"))
-                                .disabled(disabled)
+                                .label(tr(language, "停用本组", "Disable group"))
+                                .disabled(disabled || empty)
                                 .on_click(move |_, _, cx| {
-                                    let _ = disable_owner.update(cx, |owner, cx| {
+                                    let _ = owner.update(cx, |owner, cx| {
                                         owner.disable_paste_shortcut_group(favorite, cx)
                                     });
                                 }),
                         ),
                 )
-                .child(paired_columns(
-                    rows.iter().map(|render| tile_frame(cx).child(render(cx))),
-                ))
+                .child(render_table(&table, disabled, cx))
+                .when_some(editor.as_ref(), |body, render| body.child(render(cx)))
+                .when_some(status.clone(), |body, (message, error)| {
+                    let alert = if error {
+                        Alert::error("paste-shortcut-status", message)
+                    } else {
+                        Alert::info("paste-shortcut-status", message)
+                    };
+                    body.child(alert.small().whitespace_normal())
+                })
         })
         .keywords(
             [
@@ -119,6 +115,14 @@ impl SettingsWindowView {
                 "Favorite slots",
                 "快速粘贴",
                 "Quick paste",
+                "粘贴槽位",
+                "Paste slots",
+                "停用本组",
+                "Disable group",
+                "录制快捷键",
+                "Record shortcut",
+                "数字小键盘",
+                "Numpad",
             ]
             .into_iter()
             .map(SharedString::from)
@@ -129,7 +133,15 @@ impl SettingsWindowView {
                     SharedString::from(format!("收藏 {slot}")),
                     SharedString::from(format!("Favorite {slot}")),
                 ]
-            })),
+            }))
+            .chain(
+                slots
+                    .recent
+                    .iter()
+                    .chain(&slots.favorites)
+                    .filter(|binding| !binding.is_empty())
+                    .map(|binding| SharedString::from(binding.as_str())),
+            ),
         )
     }
 }

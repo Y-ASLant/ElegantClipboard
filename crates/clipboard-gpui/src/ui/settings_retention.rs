@@ -89,8 +89,7 @@ impl SettingsWindowView {
                         let label = tr(language, zh, en);
                         settings_field().label(label).child(
                             NumberInput::new(input)
-                                .w_40()
-                                .max_w_full()
+                                .w_full()
                                 .accessibility_label(label)
                                 .placeholder(tr(language, "0 不限", "0 = unlimited"))
                                 .with_size(options.size())

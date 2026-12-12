@@ -5,7 +5,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 
 /// 分类标签的静态描述：(筛选值, 中文, 英文显示名, 英文无障碍名)。
 /// 「收藏」用 `None` 与 `favorites` 开关配对，且无障碍名更长（Favorites vs Favs）。
-/// 主窗口工具栏的可见标签与设置页可见性复选框共用同一份文案。
+/// 主窗口工具栏的可见标签与设置页的多选按钮共用同一份文案。
 pub(super) const CATEGORY_TAB_SPECS: &[(Option<ContentCategory>, &str, &str, &str)] = &[
     (Some(ContentCategory::All), "全部", "All", "All"),
     (None, "收藏", "Favs", "Favorites"),

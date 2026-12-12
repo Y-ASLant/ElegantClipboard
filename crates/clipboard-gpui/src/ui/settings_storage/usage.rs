@@ -50,10 +50,6 @@ pub(super) fn data_usage(
                 .min_w_0()
                 .items_center()
                 .gap_4()
-                .p_3()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
                 .child(
                     v_flex()
                         .w(relative(0.32))
