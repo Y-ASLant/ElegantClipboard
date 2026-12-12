@@ -31,7 +31,7 @@ ElegantClipboard 是使用 Rust、GPUI 和 gpui-kit 构建的原生剪贴板管�
 
 | 平台 | 集成与限制 |
 |---|---|
-| Windows | 剪贴板原生格式、热键、托盘、OLE 拖放、受控粘贴与 DWM 材质 |
+| Windows | 剪贴板原生格式、热键、托盘、OLE 拖放、受控粘贴与 DWM 材质。将普通文本卡片拖到桌面或资源管理器文件夹即可生成 UTF-8 `.txt` 文件，拖到支持文本拖放的输入框仍可插入原文。 |
 | macOS | Carbon 热键、菜单栏托盘、LaunchAgent 登录启动、AppKit 拖放；自动粘贴使用 `Cmd+V`，需授予辅助功能权限，不支持 `Shift+Insert`；来源应用为前台应用的尽力归因；材质支持模糊，不支持 Mica |
 | Linux X11 | X11 热键、XTEST 粘贴、XInput2 外部点击、XDND 拖放、XDG 自动启动；来源优先按 selection owner 的 XRes PID 识别，无法确定时保持未知；需要支持相应扩展的 X server |
 | Linux Wayland | 需要 compositor 的 data-control 协议，不退回 XWayland 采集；全局快捷键、自动粘贴、来源识别和精确定位不可用；保留内部排序及文件/图片拖出；重复复制完全相同内容无法被识别为新事件 |

@@ -31,7 +31,7 @@ See [cross-platform GPUI status](docs/WINDOWS_MVP.md) for implementation details
 
 | Platform | Integration and limits |
 |---|---|
-| Windows | Native clipboard formats, hotkeys, tray, OLE drag-and-drop, controlled paste, and DWM materials |
+| Windows | Native clipboard formats, hotkeys, tray, OLE drag-and-drop, controlled paste, and DWM materials. Drag a plain-text card to the desktop or a File Explorer folder to create a UTF-8 `.txt` file, or to a text field that accepts drops to insert the original text. |
 | macOS | Carbon hotkeys, menu-bar tray, LaunchAgent login startup, AppKit drag-and-drop; automatic paste uses `Cmd+V` and needs Accessibility permission (`Shift+Insert` unavailable); source attribution is best-effort from the frontmost app; blur supported, Mica not |
 | Linux X11 | X11 hotkeys, XTEST paste, XInput2 outside clicks, XDND drag, XDG autostart; source attribution prefers the selection owner's XRes PID and stays unknown when unresolved; requires an X server with the needed extensions |
 | Linux Wayland | Needs the compositor's data-control protocol — no XWayland fallback; global shortcuts, automatic paste, source identification, and exact positioning are unavailable; internal sorting plus file/image drag-out remain; repeated copies of identical content cannot be detected as new events |

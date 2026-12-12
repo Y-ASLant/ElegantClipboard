@@ -6,7 +6,11 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::{
+    Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+    System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
+    UI::Shell::{FD_ATTRIBUTES, FD_FILESIZE, FD_UNICODE, FILEDESCRIPTORW, FILEGROUPDESCRIPTORW},
+};
 
 /// QQ reads a dropped image after `DoDragDrop` returns. Keep that file alive.
 const IMAGE_DROP_RETENTION: Duration = Duration::from_secs(30);
@@ -15,6 +19,7 @@ const IMAGE_DROP_RETENTION: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug)]
 pub struct PreparedExternalDrag {
     pub(super) formats: Arc<Vec<(u16, Vec<u8>)>>,
+    pub(super) file_contents: Option<(u16, Arc<str>)>,
     image_file: Option<Arc<ImageDropFile>>,
 }
 
@@ -70,6 +75,7 @@ static RETAINED_IMAGE_DROPS: Mutex<Vec<RetainedImageDrop>> = Mutex::new(Vec::new
 pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDrag> {
     let mut formats = Vec::new();
     let mut image_file = None;
+    let mut file_contents = None;
     match item.content_type.as_str() {
         "files" => {
             let paths = History::file_paths_for_copy(item)?;
@@ -97,6 +103,14 @@ pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDra
         "text" | "url" | "html" | "rtf" => {
             if let Some(text) = item.text_content.as_deref().filter(|text| !text.is_empty()) {
                 formats.push((CF_UNICODETEXT.0, unicode_text(text)?));
+                // 保留文本为首选格式；资源管理器按需读取虚拟文件，不向编辑器提供临时路径。
+                if item.content_type == "text" {
+                    formats.push((
+                        registered_format("FileGroupDescriptorW")?,
+                        text_descriptor(text)?,
+                    ));
+                    file_contents = Some((registered_format("FileContents")?, Arc::from(text)));
+                }
             }
             if let Some(html) = item.html_content.as_deref().filter(|html| !html.is_empty()) {
                 formats.push((registered_format("HTML Format")?, html_format(html)?));
@@ -116,8 +130,37 @@ pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDra
     }
     Ok(PreparedExternalDrag {
         formats: Arc::new(formats),
+        file_contents,
         image_file,
     })
+}
+
+fn text_descriptor(text: &str) -> Result<Vec<u8>> {
+    let name = chrono::Local::now()
+        .format("EC-%Y%m%d-%H%M%S-%3f.txt")
+        .to_string();
+    let mut filename = [0; 260];
+    for (unit, value) in filename.iter_mut().zip(name.encode_utf16()) {
+        *unit = value;
+    }
+    let group = FILEGROUPDESCRIPTORW {
+        cItems: 1,
+        fgd: [FILEDESCRIPTORW {
+            dwFlags: (FD_ATTRIBUTES.0 | FD_FILESIZE.0 | FD_UNICODE.0) as u32,
+            dwFileAttributes: FILE_ATTRIBUTE_NORMAL.0,
+            nFileSizeLow: text
+                .len()
+                .try_into()
+                .context("拖放文本超过内存流大小限制")?,
+            cFileName: filename,
+            ..Default::default()
+        }],
+    };
+    // 两个结构均为 packed(1)，未指定的字段已清零，可按 Shell 的原生布局复制。
+    Ok(unsafe {
+        std::slice::from_raw_parts(std::ptr::from_ref(&group).cast::<u8>(), size_of_val(&group))
+    }
+    .to_vec())
 }
 
 pub fn prepare_plain_text(text: &str) -> Result<PreparedExternalDrag> {
@@ -127,6 +170,7 @@ pub fn prepare_plain_text(text: &str) -> Result<PreparedExternalDrag> {
     }
     Ok(PreparedExternalDrag {
         formats: Arc::new(vec![(CF_UNICODETEXT.0, unicode_text(text)?)]),
+        file_contents: None,
         image_file: None,
     })
 }
@@ -136,6 +180,7 @@ impl PreparedExternalDrag {
     pub(super) fn formats_only(formats: Vec<(u16, Vec<u8>)>) -> Self {
         Self {
             formats: Arc::new(formats),
+            file_contents: None,
             image_file: None,
         }
     }

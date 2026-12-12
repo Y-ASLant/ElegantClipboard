@@ -54,6 +54,65 @@ fn text_item(text: &str) -> Result<ClipboardItem> {
 }
 
 #[test]
+fn plain_text_offers_one_utf8_file_after_unicode_text() -> Result<()> {
+    use windows::Win32::UI::Shell::FILEGROUPDESCRIPTORW;
+
+    let text = "中文 😀\r\nsecond line\nend";
+    let object = data_object::data_object(prepare_external_drag(&text_item(text)?)?);
+    let enumeration = unsafe { object.EnumFormatEtc(DATADIR_GET.0 as u32) }?;
+    let mut formats = [FORMATETC::default(); 3];
+    let mut fetched = 0;
+    assert_eq!(
+        unsafe { enumeration.Next(&mut formats, Some(&mut fetched)) },
+        S_OK
+    );
+    assert_eq!(formats[0].cfFormat, CF_UNICODETEXT.0);
+    let descriptor = clipboard_win::register_format("FileGroupDescriptorW").unwrap();
+    let bytes = get(&object, descriptor.get() as u16).bytes();
+    assert!(bytes.len() >= size_of::<FILEGROUPDESCRIPTORW>());
+    let group = unsafe {
+        bytes
+            .as_ptr()
+            .cast::<FILEGROUPDESCRIPTORW>()
+            .read_unaligned()
+    };
+    let count = group.cItems;
+    assert_eq!(count, 1);
+    let file = group.fgd[0];
+    let name = file.cFileName;
+    let name = String::from_utf16(&name[..name.iter().position(|&unit| unit == 0).unwrap()])?;
+    assert!(name.ends_with(".txt") && !name.contains(['/', '\\', ':']));
+    let size = (u64::from(file.nFileSizeHigh) << 32) | u64::from(file.nFileSizeLow);
+    assert_eq!(size, text.len() as u64);
+
+    let contents = clipboard_win::register_format("FileContents").unwrap();
+    let mut request = formats
+        .into_iter()
+        .find(|f| f.cfFormat == contents.get() as u16)
+        .unwrap();
+    assert_eq!(request.lindex, 0);
+    assert_eq!(unsafe { object.QueryGetData(&request) }, S_OK);
+    let medium = Medium(unsafe { object.GetData(&request) }?);
+    request.lindex = 1;
+    assert_eq!(unsafe { object.QueryGetData(&request) }, DV_E_LINDEX);
+    drop(object);
+    assert_eq!(medium.0.tymed, TYMED_ISTREAM.0 as u32);
+    let stream = unsafe { &medium.0.u.pstm }.as_ref().unwrap();
+    let mut bytes = vec![0u8; text.len() + 1];
+    let mut read = 0;
+    unsafe {
+        stream.Read(
+            bytes.as_mut_ptr().cast(),
+            bytes.len() as u32,
+            Some(&mut read),
+        )
+    }
+    .ok()?;
+    assert_eq!(&bytes[..read as usize], text.as_bytes());
+    Ok(())
+}
+
+#[test]
 fn data_medium_outlives_object_and_repeated_requests_are_independent() -> Result<()> {
     let item = text_item("文本 😀\r\nsecond line")?;
     let payload = prepare_external_drag(&item)?;
@@ -146,6 +205,11 @@ fn rich_payload_preserves_utf8_fragment_boundaries_and_rtf_bytes() -> Result<()>
     )?;
     let item = history.item(id)?;
     let object = data_object::data_object(prepare_external_drag(&item)?);
+    let descriptor = clipboard_win::register_format("FileGroupDescriptorW").unwrap();
+    assert_eq!(
+        unsafe { object.QueryGetData(&data_object::format_etc(descriptor.get() as u16)) },
+        DV_E_FORMATETC
+    );
     let html_id = clipboard_win::register_format("HTML Format").unwrap().get() as u16;
     let html = get(&object, html_id).bytes();
     let text = std::str::from_utf8(&html)?.trim_end_matches('\0');
