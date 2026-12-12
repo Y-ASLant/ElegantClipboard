@@ -3,6 +3,22 @@ use window_lifecycle::log_window_geometry;
 
 impl ClipboardView {
     pub(super) fn show_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window_show_task = None;
+        let reveal_panel = self.panel_reveal.hide_pending
+            || !native_window::is_window_shown(window)
+            || native_window::is_window_minimized(window);
+        if reveal_panel {
+            self.panel_reveal.primed = false;
+            self.panel_reveal.hide_pending = false;
+            if !cx.reduce_motion() {
+                self.panel_reveal.generation = self.panel_reveal.generation.wrapping_add(1);
+            }
+            cx.notify();
+        }
+        self.show_window_now(window, cx);
+    }
+
+    fn show_window_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         log_window_geometry(window, cx, "main_show_requested");
         self.window_show_task = None;
         let interrupted = self.paste_state.show();

@@ -29,6 +29,14 @@ pub const TOGGLE_PADDING_Y: f32 = 6.;
 pub const DIALOG_WIDTH_COMPACT: f32 = 400.;
 pub const DIALOG_WIDTH: f32 = 448.;
 pub const COPY_LINE_HEIGHT: f32 = 1.6;
+const PANEL_REVEAL_OFFSET: f32 = 6.;
+
+#[derive(Default)]
+pub struct PanelReveal {
+    pub generation: u64,
+    pub primed: bool,
+    pub hide_pending: bool,
+}
 
 pub fn popover_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.2)).blur_radius(px(12.))]
@@ -253,6 +261,33 @@ pub fn reveal(element: Div, id: impl Into<ElementId>, cx: &App) -> AnyElement {
         .with_animation(id, motion(cx), |element, progress| {
             element.top(px(SPACE_1 * (1. - progress))).opacity(progress)
         })
+        .into_any_element()
+}
+
+/// Main-panel entrance shares the hover-preview cadence while the window shell
+/// keeps the material background stable underneath it.
+pub fn panel_reveal(
+    element: Div,
+    id: impl Into<ElementId>,
+    force_transparent: bool,
+    cx: &App,
+) -> AnyElement {
+    if cx.reduce_motion() {
+        return element.into_any_element();
+    }
+    let easing = cx.theme().motion.easing_enter.clone();
+    element
+        .relative()
+        .with_animation(
+            id,
+            Animation::new(crate::design_system::PREVIEW_REVEAL)
+                .with_easing(move |progress| easing.sample(progress)),
+            move |element, progress| {
+                element
+                    .top(px(PANEL_REVEAL_OFFSET * (1. - progress)))
+                    .opacity(if force_transparent { 0. } else { progress })
+            },
+        )
         .into_any_element()
 }
 

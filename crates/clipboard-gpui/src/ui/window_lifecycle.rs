@@ -307,6 +307,9 @@ impl ClipboardView {
     }
 
     pub(super) fn hide_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel_reveal.hide_pending {
+            return;
+        }
         if self.main_hide_blocker(cx).is_some()
             || (self.note_original.is_some() && !self.close_editor(window, cx))
         {
@@ -314,6 +317,30 @@ impl ClipboardView {
         }
         self.prepare_to_hide(window, cx);
         log_window_geometry(window, cx, "main_hide_requested");
+        if cx.reduce_motion() {
+            self.hide_native_window(window, cx);
+            return;
+        }
+        if self.panel_reveal.primed {
+            return;
+        }
+        self.panel_reveal.primed = true;
+        self.panel_reveal.hide_pending = true;
+        cx.notify();
+        // Next-frame callbacks run before that frame's draw. The first callback
+        // therefore only arms the second one; when the second runs, the fully
+        // transparent frame has already been presented into the backing store.
+        cx.on_next_frame(window, |_this, window, cx| {
+            cx.on_next_frame(window, |this, window, cx| {
+                if this.panel_reveal.hide_pending {
+                    this.panel_reveal.hide_pending = false;
+                    this.hide_native_window(window, cx);
+                }
+            });
+        });
+    }
+
+    fn hide_native_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         native_window::set_window_visible(window, false);
         log_window_geometry(window, cx, "main_hidden");
         self.schedule_image_release(cx);

@@ -430,6 +430,7 @@ impl ClipboardView {
             image_sync_pending: false,
             image_release_task: None,
             window_show_task: None,
+            panel_reveal: visual::PanelReveal::default(),
             #[cfg(windows)]
             initial_window_bounds: None,
             thumbnails: thumbnail_cache::ThumbnailCache::default(),

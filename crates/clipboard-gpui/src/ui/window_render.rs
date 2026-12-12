@@ -135,9 +135,10 @@ impl Render for ClipboardView {
                 view.sync_confirmation_dialog(window, cx);
             });
         }
-        window_shell(cx)
-            .child(pointer_press_layer(cx))
-            .children(self.history_menu_probe(cx))
+        let panel = div()
+            .flex()
+            .flex_col()
+            .size_full()
             .child(
                 div()
                     .id("window-drag-handle")
@@ -161,7 +162,16 @@ impl Render for ClipboardView {
                     .flex_1()
                     .min_h_0()
                     .child(self.render_content(window, cx)),
-            )
+            );
+        window_shell(cx)
+            .child(pointer_press_layer(cx))
+            .children(self.history_menu_probe(cx))
+            .child(visual::panel_reveal(
+                panel,
+                ("main-panel-reveal", self.panel_reveal.generation as usize),
+                self.panel_reveal.primed,
+                cx,
+            ))
     }
 }
 

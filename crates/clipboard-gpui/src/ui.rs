@@ -400,6 +400,7 @@ struct ClipboardView {
     image_sync_pending: bool,
     image_release_task: Option<Task<()>>,
     window_show_task: Option<Task<()>>,
+    panel_reveal: visual::PanelReveal,
     #[cfg(windows)]
     initial_window_bounds: Option<Bounds<Pixels>>,
     thumbnails: thumbnail_cache::ThumbnailCache,
