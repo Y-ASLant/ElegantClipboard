@@ -250,6 +250,7 @@ impl ClipboardView {
             self.history.invalidate_all_view();
         }
         self.close_memo_preview(cx);
+        self.list_smooth_scroll.reset();
         self.todos_open = false;
         self.selected_todo = None;
         self.sync_search_prompt(window, cx);
@@ -324,8 +325,7 @@ impl ClipboardView {
     }
 
     fn center_row(&mut self, index: usize) {
-        self.scroll_to_top_task = None;
-        self.list_smooth_scroll.reset();
+        self.stop_history_scroll();
         if let Some(top) =
             centered_row_scroll(&self.row_offsets, index, self.scroll.bounds().size.height)
         {
@@ -386,15 +386,21 @@ impl ClipboardView {
             self.select_toolbar_tab(tab, window, cx);
         }
     }
-    pub(super) fn scroll_to_top(&mut self) {
+
+    fn stop_history_scroll(&mut self) {
         self.scroll_to_top_task = None;
-        self.list_smooth_scroll.reset();
+        // Background history updates must not cancel a wheel gesture in Todos.
+        if !self.todos_open {
+            self.list_smooth_scroll.reset();
+        }
+    }
+
+    pub(super) fn scroll_to_top(&mut self) {
+        self.stop_history_scroll();
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     pub(super) fn animate_scroll_to_top(&mut self, cx: &mut Context<Self>) {
-        self.scroll_to_top_task = None;
-        self.list_smooth_scroll.reset();
         self.close_hover_preview("scroll_to_top", cx);
         let start = self.scroll.offset();
         if cx.reduce_motion() || start.y >= px(0.) {
@@ -402,6 +408,7 @@ impl ClipboardView {
             cx.notify();
             return;
         }
+        self.stop_history_scroll();
         self.scroll_to_top_task = Some(cx.spawn(async move |view, cx| {
             let started = std::time::Instant::now();
             let mut expected = start;
@@ -435,8 +442,7 @@ impl ClipboardView {
     }
 
     pub(super) fn scroll_to_row(&mut self, index: usize) {
-        self.scroll_to_top_task = None;
-        self.list_smooth_scroll.reset();
+        self.stop_history_scroll();
         if let Some(offset) = self.row_offsets.get(index) {
             self.scroll.set_offset(point(px(0.), -*offset));
         }
@@ -456,7 +462,7 @@ impl ClipboardView {
         strategy: ScrollStrategy,
         cx: &mut Context<Self>,
     ) {
-        self.scroll_to_top_task = None;
+        self.stop_history_scroll();
         self.keyboard_row_actions = true;
         if let Some(index) = self.history.select_relative(direction) {
             self.scroll.scroll_to_item(index, strategy);
@@ -481,6 +487,7 @@ impl ClipboardView {
             let Some(&id) = self.todo_layout.borrow().ids.first() else {
                 return;
             };
+            self.list_smooth_scroll.reset();
             self.selected_todo = Some(id);
             self.todo_scroll.scroll_to_item(0, ScrollStrategy::Top);
             window.focus(&self.list_focus, cx);
@@ -500,12 +507,12 @@ impl ClipboardView {
         strategy: ScrollStrategy,
         cx: &mut Context<Self>,
     ) {
-        self.scroll_to_top_task = None;
         self.keyboard_row_actions = true;
         if let Some(index) = self.history.select_index(index) {
             if strategy == ScrollStrategy::Top {
                 self.scroll_to_row(index);
             } else {
+                self.stop_history_scroll();
                 self.scroll.scroll_to_item(index, strategy);
             }
         }

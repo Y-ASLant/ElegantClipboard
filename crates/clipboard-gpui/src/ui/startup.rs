@@ -59,6 +59,7 @@ gpui_kit::assets::icon_assets!(
         AppWindow,
         ListChecks,
         Paintbrush,
+        RotateCcw,
         Droplet,
         Gauge,
         ChartColumn,

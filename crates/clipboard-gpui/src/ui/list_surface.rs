@@ -21,9 +21,16 @@ impl Render for ListSurface {
         let content = self
             .owner
             .update(cx, |view, cx| {
-                if view.todos_open {
-                    view.list_smooth_scroll.reset();
+                let scroll = if view.todos_open {
                     view.sync_todo_layout(window, cx);
+                    &view.todo_scroll
+                } else {
+                    &view.scroll
+                };
+                if view.list_smooth_scroll.advance(scroll) {
+                    window.request_animation_frame();
+                }
+                if view.todos_open {
                     let request = if view.card_drag_active(cx) {
                         view.todo_drag_source_id().zip(view.todo_drop_target)
                     } else if view.todo_reorder_pending {
@@ -40,9 +47,6 @@ impl Render for ListSurface {
                     drop(layout);
                     view.render_todos(cx).into_any_element()
                 } else {
-                    if view.list_smooth_scroll.advance(&view.scroll) {
-                        window.request_animation_frame();
-                    }
                     let request = if view.card_drag_active(cx) {
                         view.drag_source_id().zip(view.drop_target)
                     } else if view.reorder_pending {

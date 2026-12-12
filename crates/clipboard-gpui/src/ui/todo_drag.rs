@@ -66,6 +66,7 @@ impl ClipboardView {
     }
 
     pub(super) fn scroll_todo_drag(&mut self, cx: &mut Context<Self>) {
+        self.list_smooth_scroll.reset();
         let current = self.todo_scroll.offset();
         let layout = self.todo_layout.borrow();
         let height = self

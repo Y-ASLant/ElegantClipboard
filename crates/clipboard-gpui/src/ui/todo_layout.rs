@@ -26,6 +26,7 @@ pub(super) struct TodoListLayout {
     pub sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     pub offsets: Vec<Pixels>,
     pub drag_offsets: Vec<Pixels>,
+    pub expanded_body_bounds: Option<Bounds<Pixels>>,
     // Pinned then unpinned within each status section.
     order_ends: [usize; 4],
     order_sources: [Vec<usize>; 4],
@@ -315,7 +316,8 @@ impl ClipboardView {
             self.drag_motion = DragMotionState::default();
             self.todo_drop_target = None;
         }
-        if projection_changed || style_changed {
+        if projection_changed || style_changed || expansion_changed {
+            self.list_smooth_scroll.reset();
             self.todo_move_offsets.clear();
         }
     }

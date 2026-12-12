@@ -57,12 +57,15 @@ impl SmoothScroll {
         if delta.is_zero() {
             return false;
         }
+        let max_offset = scroll.max_offset().y;
+        if max_offset <= px(0.) {
+            self.reset();
+            return false;
+        }
         let page = page_step(scroll.bounds().size.height);
         let delta = delta.clamp(-page, page);
-
         let current_offset = scroll.offset();
         let current = current_offset.y;
-        let max_offset = scroll.max_offset().y;
         if animations_enabled {
             let pending = self
                 .animation
@@ -129,20 +132,91 @@ fn step_progress(elapsed: f32) -> f32 {
 }
 
 impl ClipboardView {
-    pub(super) fn handle_history_scroll_wheel(
+    pub(super) fn list_viewport(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let viewport = self.drag_viewport.clone();
+        let owner = cx.weak_entity();
+        canvas(
+            move |bounds, window, _| {
+                viewport.set(Some(bounds));
+                window.insert_hitbox(bounds, HitboxBehavior::Normal).id
+            },
+            move |_, hitbox, window, _| {
+                // Capture before VirtualList applies the same wheel delta immediately.
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture
+                        || event.modifiers.control
+                        || !hitbox.should_handle_scroll(window)
+                    {
+                        return;
+                    }
+                    let _ = owner.update(cx, |view, cx| {
+                        view.handle_list_scroll_wheel(event, window, cx);
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    pub(super) fn list_scrollbar(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let (id, scroll) = if self.todos_open {
+            ("todo-scrollbar-rail", &self.todo_scroll)
+        } else {
+            ("history-scrollbar-rail", &self.scroll)
+        };
+        div()
+            .id(id)
+            .absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .w(px(visual::SCROLLBAR_RAIL_WIDTH))
+            .when(scroll.max_offset().y > px(0.), |rail| {
+                rail.block_mouse_except_scroll()
+            })
+            .when(!self.todos_open, |rail| {
+                rail.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if *hovered && this.scroll.max_offset().y > px(0.) {
+                        this.close_hover_preview("scrollbar_hovered", cx);
+                    }
+                }))
+            })
+            .vertical_scrollbar(scroll)
+    }
+
+    fn handle_list_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let scroll = if self.todos_open {
+            // Expanded markdown owns its wheel events, including native touchpad inertia.
+            if self
+                .todo_layout
+                .borrow()
+                .expanded_body_bounds
+                .is_some_and(|bounds| bounds.contains(&event.position))
+            {
+                self.list_smooth_scroll.reset();
+                return;
+            }
+            &self.todo_scroll
+        } else {
+            &self.scroll
+        };
         if self.list_smooth_scroll.handle_wheel(
-            &self.scroll,
+            scroll,
             event,
             window.line_height(),
             !cx.reduce_motion(),
         ) {
-            self.scroll_to_top_task = None;
-            self.close_hover_preview("history_scrolled", cx);
+            if !self.todos_open {
+                self.scroll_to_top_task = None;
+                self.close_hover_preview("history_scrolled", cx);
+            }
+            self.list_surface.update(cx, |_, cx| cx.notify());
             cx.stop_propagation();
         }
     }

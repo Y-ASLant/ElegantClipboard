@@ -308,6 +308,7 @@ pub enum PinMarkerStyle {
     #[default]
     Swallowtail,
     FoldedCorner,
+    SideBars,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

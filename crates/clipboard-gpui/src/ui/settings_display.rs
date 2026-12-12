@@ -327,7 +327,18 @@ impl SettingsWindowView {
         let owner = self.owner.clone();
         vec![
             tiles_item(
-                &["卡片密度", "Card density", "置顶标识", "Pin marker"],
+                &[
+                    "卡片密度",
+                    "Card density",
+                    "置顶标识",
+                    "Pin marker",
+                    "燕尾缺口",
+                    "Swallowtail",
+                    "折角",
+                    "Folded corner",
+                    "双侧色条",
+                    "Side bars",
+                ],
                 {
                     let owner = owner.clone();
                     move |options, _, cx| {
@@ -379,6 +390,10 @@ impl SettingsWindowView {
                                             (
                                                 PinMarkerStyle::FoldedCorner,
                                                 tr(language, "折角", "Folded corner"),
+                                            ),
+                                            (
+                                                PinMarkerStyle::SideBars,
+                                                tr(language, "双侧色条", "Side bars"),
                                             ),
                                         ],
                                         display.pin_marker_style,

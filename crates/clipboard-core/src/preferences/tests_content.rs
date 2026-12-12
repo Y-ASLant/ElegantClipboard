@@ -100,7 +100,7 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
         },
         card_density: CardDensity::Compact,
         card_max_lines: 5,
-        pin_marker_style: PinMarkerStyle::FoldedCorner,
+        pin_marker_style: PinMarkerStyle::SideBars,
         show_time: false,
         time_format: TimeFormat::Relative,
         show_char_count: false,

@@ -2,6 +2,7 @@ use super::settings_common::{form_control, owner_state};
 use super::settings_fields::settings_form;
 use super::*;
 use clipboard_core::preferences::FontPreference;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::form::Field;
 use gpui_kit::component::input::NumberInput;
@@ -271,15 +272,18 @@ impl SettingsWindowView {
             );
         }
         let owner = self.owner.clone();
+        let can_reset = !pending && *fonts != FontPreference::default();
         items.push(self.setting_action(
             ("恢复默认", "Reset to defaults"),
             move |options, _, _| {
                 let owner = owner.clone();
                 Button::new("reset-fonts")
-                    .label(tr(language, "恢复默认", "Reset to defaults"))
-                    .with_size(options.size())
+                    .ml_auto()
                     .ghost()
-                    .disabled(pending)
+                    .with_size(options.size())
+                    .icon(AssetIcon::RotateCcw)
+                    .label(tr(language, "恢复默认", "Reset to defaults"))
+                    .disabled(!can_reset || options.is_disabled())
                     .on_click(move |_, _, cx| {
                         let _ = owner.update(cx, |owner, cx| {
                             owner.save_fonts(FontPreference::default(), cx);

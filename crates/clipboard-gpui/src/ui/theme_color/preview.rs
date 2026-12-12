@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::drag_visual::{CardText, HistoryCardSnapshot};
+use crate::ui::drag_visual::{CardSurface, CardText, HistoryCardSnapshot};
 
 /// A sample, never a row from the user's clipboard. The history renderer owns
 /// typography, density, metadata placement and the independent card radius.
@@ -41,7 +41,7 @@ pub(super) fn card(
         selected,
     };
     let card = sample
-        .surface(false, None, cx)
+        .surface(CardSurface::Sample, cx)
         .w_full()
         .font_normal()
         .when_some(accent, |card, accent| {

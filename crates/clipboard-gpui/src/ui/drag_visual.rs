@@ -4,54 +4,90 @@ use super::*;
 
 use clipboard_core::preferences::PinMarkerStyle;
 
-struct PinMarker {
-    style: PinMarkerStyle,
-    inset: Pixels,
-    size: gpui_kit::Size<Pixels>,
+enum PinMarker {
+    Swallowtail {
+        inset: Pixels,
+        size: gpui_kit::Size<Pixels>,
+    },
+    FoldedCorner {
+        side: Pixels,
+    },
+    SideBars,
 }
 
 impl PinMarker {
     fn new(style: PinMarkerStyle, cx: &App) -> Self {
-        let em = cx.theme().font_size;
-        let radius = crate::card_radius::card_radius(cx);
         match style {
-            PinMarkerStyle::Swallowtail => Self {
-                style,
-                inset: (em * 0.875).max(radius),
-                size: size(em * 0.6875, em * 1.25),
-            },
-            PinMarkerStyle::FoldedCorner => {
-                // Both ends of the fold meet the straight edges, even at a large radius.
-                let side = (em * 1.125).max(radius);
-                Self {
-                    style,
-                    inset: px(0.),
-                    size: size(side, side),
+            PinMarkerStyle::Swallowtail => {
+                let em = cx.theme().font_size;
+                Self::Swallowtail {
+                    inset: (em * 0.875).max(crate::card_radius::card_radius(cx)),
+                    size: size(em * 0.6875, em * 1.25),
                 }
             }
+            PinMarkerStyle::FoldedCorner => Self::FoldedCorner {
+                // Both ends of the fold meet the straight edges, even at a large radius.
+                side: (cx.theme().font_size * 1.125).max(crate::card_radius::card_radius(cx)),
+            },
+            PinMarkerStyle::SideBars => Self::SideBars,
         }
     }
 
     fn clearance(&self, cx: &App) -> Pixels {
-        self.inset + self.size.width + cx.theme().font_size * 0.25
+        let width = match self {
+            Self::Swallowtail { inset, size } => *inset + size.width,
+            Self::FoldedCorner { side } => *side,
+            Self::SideBars => return px(0.),
+        };
+        width + cx.theme().font_size * 0.25
     }
 
-    fn render(&self, language: LanguagePreference, cx: &App) -> impl IntoElement {
+    fn decorate(&self, card: Div, language: LanguagePreference, cx: &App) -> Div {
         let marker = div()
             .id("pin-marker")
             .aria_label(tr(language, "置顶", "Pinned"))
-            .absolute()
-            .top_0()
-            .right(self.inset)
-            .w(self.size.width)
-            .h(self.size.height);
-        if self.style == PinMarkerStyle::FoldedCorner {
-            return marker.child(folded_corner(cx));
-        }
+            .absolute();
+        let marker = match self {
+            Self::SideBars => {
+                let width = px(3.);
+                let border = px(visual::BORDER_WIDTH);
+                let offset = (border - width) * 0.5;
+                let bar = || {
+                    div()
+                        .w(width)
+                        .h(relative(0.9))
+                        .rounded_full()
+                        .bg(cx.theme().primary)
+                };
+                let bars = marker
+                    .left(offset)
+                    .right(offset)
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(bar())
+                    .child(bar());
+                // GPUI paints a border after its children. Bars must overlay the stroke.
+                return div().relative().h_full().child(card).child(bars);
+            }
+            Self::FoldedCorner { side } => {
+                return card.child(
+                    marker
+                        .top_0()
+                        .right_0()
+                        .size(*side)
+                        .child(folded_corner(cx)),
+                );
+            }
+            Self::Swallowtail { inset, size } => {
+                marker.top_0().right(*inset).w(size.width).h(size.height)
+            }
+        };
         let theme = cx.theme();
-        let dark = theme.is_dark();
         let shadow_offset = theme.font_size * 0.09;
-        let (shadow, ribbon) = if dark {
+        let (shadow, ribbon) = if theme.is_dark() {
             (
                 theme.popover.opacity(0.65),
                 theme.accent_foreground.opacity(0.86),
@@ -59,22 +95,18 @@ impl PinMarker {
         } else {
             (theme.foreground.opacity(0.22), theme.primary)
         };
-        marker
-            .child(
-                svg()
-                    .path(startup::PIN_BOOKMARK_ASSET)
-                    .absolute()
-                    .top(shadow_offset)
-                    .left(-shadow_offset)
-                    .size_full()
-                    .text_color(shadow),
-            )
-            .child(
-                svg()
-                    .path(startup::PIN_BOOKMARK_ASSET)
-                    .size_full()
-                    .text_color(ribbon),
-            )
+        let bookmark = || svg().path(startup::PIN_BOOKMARK_ASSET).size_full();
+        card.child(
+            marker
+                .child(
+                    bookmark()
+                        .absolute()
+                        .top(shadow_offset)
+                        .left(-shadow_offset)
+                        .text_color(shadow),
+                )
+                .child(bookmark().text_color(ribbon)),
+        )
     }
 }
 
@@ -204,6 +236,12 @@ pub(super) struct HistoryCardSnapshot {
     pub(super) file_warning: bool,
     pub(super) file_icon: IconName,
     pub(super) selected: bool,
+}
+
+pub(super) enum CardSurface {
+    History { background: Hsla, border: Hsla },
+    Drag(Option<&'static str>),
+    Sample,
 }
 
 impl HistoryCardSnapshot {
@@ -400,7 +438,28 @@ impl HistoryCardSnapshot {
         )
     }
 
-    pub(super) fn surface(&self, preview: bool, drop_hint: Option<&'static str>, cx: &App) -> Div {
+    pub(super) fn surface(&self, surface: CardSurface, cx: &App) -> Div {
+        let preview = matches!(surface, CardSurface::Drag(_));
+        let (background, border, drop_hint) = match surface {
+            CardSurface::History { background, border } => (background, border, None),
+            CardSurface::Drag(hint) => (
+                cx.theme().popover,
+                if self.selected {
+                    cx.theme().list_active_border
+                } else {
+                    crate::design_system::container_border(cx)
+                },
+                hint,
+            ),
+            CardSurface::Sample if self.selected => {
+                (cx.theme().list_active, cx.theme().list_active_border, None)
+            }
+            CardSurface::Sample => (
+                cx.theme().colors.list,
+                crate::design_system::container_border(cx),
+                None,
+            ),
+        };
         let media_layout = self.is_image || self.is_files;
         let spacing = visual::card_spacing(self.display.card_density);
         let padding = visual::card_padding(self.display.card_density);
@@ -426,18 +485,8 @@ impl HistoryCardSnapshot {
             .rounded(crate::card_radius::card_radius(cx))
             .overflow_hidden()
             .border(px(visual::BORDER_WIDTH))
-            .border_color(if self.selected {
-                cx.theme().list_active_border
-            } else {
-                crate::design_system::container_border(cx)
-            })
-            .bg(if preview {
-                cx.theme().popover
-            } else if self.selected {
-                cx.theme().list_active
-            } else {
-                cx.theme().colors.list
-            })
+            .border_color(border)
+            .bg(background)
             .relative()
             .flex()
             .flex_col()
@@ -446,9 +495,7 @@ impl HistoryCardSnapshot {
                 body.pr((pin.clearance(cx) - px(padding)).max(px(0.)))
             }))
             .child(self.metadata_row(drop_hint, cx))
-            .when_some(pin.as_ref(), |card, pin| {
-                card.child(pin.render(self.language, cx))
-            })
+            .when_some(pin, |card, pin| pin.decorate(card, self.language, cx))
     }
 }
 
@@ -476,7 +523,7 @@ impl HistoryDrag {
             .get()
             .then(|| favorite_drop::release_hint(self.card.language, self.favorite_only));
         drag_card(self.size(), self.card.display.card_density, cx)
-            .child(self.card.surface(true, drop_hint, cx))
+            .child(self.card.surface(CardSurface::Drag(drop_hint), cx))
             .into_any_element()
     }
 }

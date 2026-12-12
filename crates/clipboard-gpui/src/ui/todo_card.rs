@@ -34,7 +34,7 @@ impl TodoDragSnapshot {
         &self,
         id: i64,
         text: Option<TextView>,
-        expanded_body: Option<Pixels>,
+        expanded_body: Option<Div>,
         selected: bool,
         controls: Option<(Checkbox, Option<Button>)>,
         cx: &App,
@@ -62,9 +62,10 @@ impl TodoDragSnapshot {
                 // Card clicks expand the TODO rather than following embedded links.
                 text.max_lines(lines).max_h(cap).link(|_, _| None)
             };
-            div()
-                .when_some(expanded_body, |body, height| {
-                    body.h(height).capture_any_mouse_up(|event, window, cx| {
+            expanded_body
+                .unwrap_or_else(div)
+                .when(expanded, |body| {
+                    body.capture_any_mouse_up(|event, window, cx| {
                         if event.button == MouseButton::Left && !window.is_window_active() {
                             // Finish selection before activation can change window bounds.
                             window.defer(cx, |window, _| native_window::activate_for_input(window));
@@ -338,7 +339,14 @@ impl ClipboardView {
                     }
                 })
             }),
-            expanded.then(|| card_layout.body_height(row_height, !snapshot.title.is_empty())),
+            expanded.then(|| {
+                let layout = self.todo_layout.clone();
+                div()
+                    .h(card_layout.body_height(row_height, !snapshot.title.is_empty()))
+                    .on_prepaint(move |bounds, _, _| {
+                        layout.borrow_mut().expanded_body_bounds = Some(bounds);
+                    })
+            }),
             self.selected_todo == Some(id),
             Some((completion, preview)),
             cx,

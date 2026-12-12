@@ -338,6 +338,8 @@ impl ClipboardView {
             interceptor.end_session();
         }
         self.scroll_top_position.finish();
+        self.scroll_to_top_task = None;
+        self.list_smooth_scroll.reset();
         self.close_history_menu(cx);
         self.window_show_task = None;
         self.suspend_onboarding(cx);

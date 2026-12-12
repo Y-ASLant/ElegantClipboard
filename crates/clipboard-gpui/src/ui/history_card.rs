@@ -186,10 +186,7 @@ impl ClipboardView {
                 cx,
             )
         };
-        let surface = card
-            .surface(false, None, cx)
-            .bg(background)
-            .border_color(border);
+        let surface = card.surface(drag_visual::CardSurface::History { background, border }, cx);
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
         let drag_enabled = !self.reorder_pending && !self.history.loading && !self.batch_mode;
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
