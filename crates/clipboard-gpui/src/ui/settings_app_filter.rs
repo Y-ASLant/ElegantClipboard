@@ -1,3 +1,4 @@
+mod picker;
 mod rows;
 
 use super::settings_common::{form_control, owner_state};
@@ -6,40 +7,40 @@ use super::*;
 use gpui_kit::assets::IconName as AppIcon;
 use gpui_kit::component::{
     Size,
+    list::ListState,
     setting::SettingItem,
-    sheet::Sheet,
     table::{DataTable, TableState},
 };
-use rows::{AppRows, Source};
+use picker::RunningApps;
+use rows::AppRows;
 
 type AppTable = Entity<TableState<AppRows>>;
 
-pub(super) struct AppTables {
+pub(super) struct FilterControls {
     rules: AppTable,
-    picker: AppTable,
+    picker: Entity<ListState<RunningApps>>,
     saved_rules: Vec<String>,
     language: LanguagePreference,
     loading: bool,
     pending: bool,
 }
 
-impl AppTables {
+impl FilterControls {
     pub(super) fn new(
         owner: &Entity<ClipboardView>,
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
     ) -> Self {
-        let mut table = |source| {
-            cx.new(|cx| {
-                TableState::new(AppRows::new(owner.downgrade(), source), window, cx)
-                    .row_selectable(false)
-                    .col_selectable(false)
-                    .col_movable(false)
-                    .col_resizable(false)
-            })
-        };
-        let rules = table(Source::Rules);
-        let picker = table(Source::Running);
+        let rules = cx.new(|cx| {
+            TableState::new(AppRows::new(owner.downgrade()), window, cx)
+                .row_selectable(false)
+                .col_selectable(false)
+                .col_movable(false)
+                .col_resizable(false)
+        });
+        let picker = cx.new(|cx| {
+            ListState::new(RunningApps::new(owner.downgrade()), window, cx).searchable(true)
+        });
         let state = owner.read(cx);
         Self {
             rules,
@@ -71,21 +72,23 @@ impl AppTables {
         self.language = owner.language;
         self.loading = owner.running_apps_pending;
         self.pending = owner.app_filter.pending;
-        for table in [&self.rules, &self.picker] {
-            table.update(cx, |state, cx| {
-                if changed {
-                    state.delegate_mut().clear();
-                } else if refreshed {
-                    state.delegate_mut().retain_running(cx);
-                }
-                if translated || changed || refreshed {
-                    state.refresh(cx);
+        self.rules.update(cx, |table, cx| {
+            if changed {
+                table.delegate_mut().selected.clear();
+            }
+            if translated || changed || refreshed {
+                table.refresh(cx);
+            }
+            cx.notify();
+        });
+        if window.has_active_dialog(cx) {
+            self.picker.update(cx, |list, cx| {
+                if refreshed || changed {
+                    list.delegate_mut().sync(cx);
+                    list.set_selected_index(None, window, cx);
                 }
                 cx.notify();
             });
-        }
-        // Sheet controls live on Kit's overlay layer, outside the settings view.
-        if window.has_active_sheet(cx) {
             window.refresh();
         }
     }
@@ -110,8 +113,8 @@ impl SettingsWindowView {
         let error = self.app_filter_error;
         let input = self.app_filter_input.clone();
         let settings = cx.weak_entity();
-        let rules = self.app_tables.rules.clone();
-        let picker = self.app_tables.picker.clone();
+        let rules = self.filter_controls.rules.clone();
+        let picker = self.filter_controls.picker.clone();
         vec![
             self.setting(
                 ("启用应用过滤", "Enable app filter"),
@@ -199,7 +202,7 @@ impl SettingsWindowView {
                                     .label(tr(language, "运行中应用", "Running apps"))
                                     .disabled(disabled)
                                     .on_click(move |_, window, cx| {
-                                        open_picker(&picker, window, cx)
+                                        picker::open(&picker, window, cx)
                                     }),
                             ),
                     )
@@ -278,134 +281,6 @@ fn remove_selected(table: &AppTable, cx: &mut App) {
         let mut next = owner.app_filter.value.clone();
         next.rules.retain(|rule| !selected.contains(rule));
         owner.save_app_filter(next, cx);
-    });
-}
-
-fn open_picker(table: &AppTable, window: &mut Window, cx: &mut App) {
-    table.update(cx, |state, cx| {
-        state.delegate_mut().clear();
-        state.scroll_to_row(0, cx);
-    });
-    refresh_apps(table, window, cx);
-    let table = table.clone();
-    window.open_sheet(cx, move |sheet, _, cx| picker_sheet(sheet, &table, cx));
-}
-
-fn refresh_apps(table: &AppTable, window: &mut Window, cx: &mut App) {
-    let owner = table.read(cx).delegate().owner.clone();
-    let _ = owner.update(cx, |owner, cx| {
-        if !owner.app_filter.pending {
-            owner.load_running_apps(cx);
-            table.update(cx, |state, cx| {
-                state.delegate_mut().refresh_failed = !owner.running_apps_pending;
-                cx.notify();
-            });
-        }
-    });
-    window.refresh();
-}
-
-fn picker_sheet(sheet: Sheet, table: &AppTable, cx: &App) -> Sheet {
-    let rows = table.read(cx).delegate();
-    let Some(owner) = owner_state(&rows.owner, cx) else {
-        return sheet;
-    };
-    let language = owner.language;
-    let title = tr(language, "运行中应用", "Running apps");
-    let count = rows.selected.len();
-    let disabled = owner.app_filter.pending || owner.running_apps_pending;
-    let refresh = table.clone();
-    let add = table.clone();
-    sheet
-        .size(px(464.))
-        .resizable(false)
-        .title(title)
-        .child(
-            div().flex_1().min_h_0().w_full().overflow_hidden().child(
-                DataTable::new(table)
-                    .small()
-                    .bordered(false)
-                    .accessibility_label(title),
-            ),
-        )
-        .when(rows.refresh_failed, |sheet| {
-            sheet.child(
-                Alert::error(
-                    "app-refresh-error",
-                    tr(
-                        language,
-                        "读取失败，请刷新重试",
-                        "Could not load apps. Refresh to retry.",
-                    ),
-                )
-                .small(),
-            )
-        })
-        .when(rows.invalid, |sheet| {
-            sheet.child(
-                Alert::error(
-                    "app-picker-error",
-                    tr(
-                        language,
-                        "所选规则无效或已超过数量上限，请减少选择",
-                        "Invalid rules or rule limit exceeded. Select fewer apps.",
-                    ),
-                )
-                .small(),
-            )
-        })
-        .footer(
-            h_flex()
-                .w_full()
-                .gap_2()
-                .child(
-                    Button::new("app-filter-refresh-apps")
-                        .ghost()
-                        .small()
-                        .icon(IconName::RotateCw)
-                        .label(tr(language, "刷新", "Refresh"))
-                        .loading(owner.running_apps_pending)
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| refresh_apps(&refresh, window, cx)),
-                )
-                .child(div().flex_1())
-                .child(
-                    Button::new("app-picker-cancel")
-                        .ghost()
-                        .small()
-                        .label(tr(language, "取消", "Cancel"))
-                        .on_click(|_, window, cx| window.close_sheet(cx)),
-                )
-                .child(
-                    Button::new("app-picker-add")
-                        .primary()
-                        .small()
-                        .label(format!("{} ({count})", tr(language, "添加", "Add")))
-                        .disabled(disabled || count == 0 || rows.invalid || rows.refresh_failed)
-                        .on_click(move |_, window, cx| add_selected(&add, window, cx)),
-                ),
-        )
-}
-
-fn add_selected(table: &AppTable, window: &mut Window, cx: &mut App) {
-    let owner = table.read(cx).delegate().owner.clone();
-    let _ = owner.update(cx, |owner, cx| {
-        if owner.app_filter.pending || owner.running_apps_pending {
-            return;
-        }
-        let selected = &table.read(cx).delegate().selected;
-        if selected.is_empty() {
-            return;
-        }
-        let Some(next) = with_apps(&owner.app_filter.value, &owner.running_apps, selected) else {
-            table.update(cx, |state, _| state.delegate_mut().invalid = true);
-            window.refresh();
-            return;
-        };
-        owner.save_app_filter(next, cx);
-        if owner.app_filter.pending {
-            window.close_sheet(cx);
-        }
     });
 }
 

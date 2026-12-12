@@ -5,63 +5,26 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source {
-    Rules,
-    Running,
-}
-
 pub(super) struct AppRows {
     pub(super) owner: WeakEntity<ClipboardView>,
-    source: Source,
-    // Process and rule identities survive row reordering; indices do not.
     pub(super) selected: HashSet<String>,
-    pub(super) invalid: bool,
-    pub(super) refresh_failed: bool,
 }
 
 impl AppRows {
-    pub(super) fn new(owner: WeakEntity<ClipboardView>, source: Source) -> Self {
+    pub(super) fn new(owner: WeakEntity<ClipboardView>) -> Self {
         Self {
             owner,
-            source,
             selected: HashSet::new(),
-            invalid: false,
-            refresh_failed: false,
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.selected.clear();
-        self.invalid = false;
-    }
-
-    pub(super) fn retain_running(&mut self, cx: &App) {
-        if self.source == Source::Running
-            && let Some(owner) = owner_state(&self.owner, cx)
-        {
-            self.selected
-                .retain(|name| owner.running_apps.iter().any(|app| app.process == *name));
-            self.invalid = false;
-        }
-    }
-
-    fn entry<'a>(&self, owner: &'a ClipboardView, ix: usize) -> Option<&'a str> {
-        match self.source {
-            Source::Rules => owner.app_filter.value.rules.get(ix).map(String::as_str),
-            Source::Running => owner.running_apps.get(ix).map(|app| app.process.as_str()),
-        }
-    }
-
-    fn detail<'a>(&self, owner: &'a ClipboardView, ix: usize) -> Option<&'a str> {
-        let language = owner.language;
-        match self.source {
-            Source::Rules => Some(if self.entry(owner, ix)?.contains(['*', '?']) {
-                tr(language, "通配符", "Wildcard")
-            } else {
-                tr(language, "包含", "Contains")
-            }),
-            Source::Running => owner.running_apps.get(ix).map(|app| app.name.as_str()),
+    fn label<'a>(&self, owner: &'a ClipboardView, ix: usize, col: usize) -> Option<&'a str> {
+        let rule = owner.app_filter.value.rules.get(ix)?;
+        match col {
+            1 => Some(rule),
+            2 if rule.contains(['*', '?']) => Some(tr(owner.language, "通配符", "Wildcard")),
+            2 => Some(tr(owner.language, "包含", "Contains")),
+            _ => None,
         }
     }
 
@@ -72,25 +35,13 @@ impl AppRows {
         owner: &ClipboardView,
         cx: &Context<TableState<Self>>,
     ) -> Checkbox {
-        let running = self.source == Source::Running;
-        let existing = running
-            && owner
-                .app_filter
-                .value
-                .rules
-                .iter()
-                .any(|rule| rule.eq_ignore_ascii_case(name.trim()));
         let table = cx.weak_entity();
         let name = name.to_owned();
         Checkbox::new(("select-app", ix))
             .small()
             .accessibility_label(name.clone())
-            .checked(existing || self.selected.contains(&name))
-            .disabled(
-                existing
-                    || owner.app_filter.pending
-                    || (running && (owner.running_apps_pending || self.refresh_failed)),
-            )
+            .checked(self.selected.contains(&name))
+            .disabled(owner.app_filter.pending)
             .on_change(move |checked, window, cx| {
                 let _ = table.update(cx, |state, cx| {
                     let rows = state.delegate_mut();
@@ -99,7 +50,6 @@ impl AppRows {
                     } else {
                         rows.selected.remove(&name);
                     }
-                    rows.invalid = false;
                     cx.notify();
                 });
                 window.refresh();
@@ -113,25 +63,16 @@ impl TableDelegate for AppRows {
     }
 
     fn rows_count(&self, cx: &App) -> usize {
-        owner_state(&self.owner, cx).map_or(0, |owner| match self.source {
-            Source::Rules => owner.app_filter.value.rules.len(),
-            Source::Running => owner.running_apps.len(),
-        })
+        owner_state(&self.owner, cx).map_or(0, |owner| owner.app_filter.value.rules.len())
     }
 
     fn column(&self, col: usize, cx: &App) -> Column {
         let language = owner_state(&self.owner, cx)
             .map_or_else(LanguagePreference::default, |owner| owner.language);
-        match (self.source, col) {
-            (_, 0) => Column::new("selection", tr(language, "选择", "Select")).width(px(38.)),
-            (Source::Rules, 1) => Column::new("rule", tr(language, "规则", "Rule")).width(px(262.)),
-            (Source::Rules, _) => {
-                Column::new("match", tr(language, "匹配", "Match")).width(px(108.))
-            }
-            (Source::Running, 1) => {
-                Column::new("process", tr(language, "进程名", "Process")).width(px(198.))
-            }
-            (Source::Running, _) => Column::new("app", tr(language, "应用", "App")).width(px(172.)),
+        match col {
+            0 => Column::new("selection", tr(language, "选择", "Select")).width(px(38.)),
+            1 => Column::new("rule", tr(language, "规则", "Rule")).width(px(262.)),
+            _ => Column::new("match", tr(language, "匹配", "Match")).width(px(108.)),
         }
     }
 
@@ -143,9 +84,6 @@ impl TableDelegate for AppRows {
     ) -> impl IntoElement {
         if col != 0 {
             return div().child(self.column(col, cx).name).into_any_element();
-        }
-        if self.source == Source::Running {
-            return div().into_any_element();
         }
         let Some(owner) = owner_state(&self.owner, cx) else {
             return div().into_any_element();
@@ -161,7 +99,7 @@ impl TableDelegate for AppRows {
             .on_change(move |checked, window, cx| {
                 let _ = table.update(cx, |state, cx| {
                     let rows = state.delegate_mut();
-                    rows.clear();
+                    rows.selected.clear();
                     if *checked && let Some(owner) = owner_state(&rows.owner, cx) {
                         rows.selected
                             .extend(owner.app_filter.value.rules.iter().cloned());
@@ -175,12 +113,7 @@ impl TableDelegate for AppRows {
 
     fn cell_label(&self, ix: usize, col: usize, cx: &App) -> Option<SharedString> {
         let owner = owner_state(&self.owner, cx)?;
-        let label = match col {
-            1 => self.entry(owner, ix)?,
-            2 => self.detail(owner, ix)?,
-            _ => return None,
-        };
-        Some(label.to_owned().into())
+        Some(self.label(owner, ix, col)?.to_owned().into())
     }
 
     fn render_td(
@@ -193,19 +126,16 @@ impl TableDelegate for AppRows {
         let Some(owner) = owner_state(&self.owner, cx) else {
             return div().into_any_element();
         };
-        let Some(name) = self.entry(owner, ix) else {
-            return div().into_any_element();
-        };
         if col == 0 {
+            let Some(name) = owner.app_filter.value.rules.get(ix) else {
+                return div().into_any_element();
+            };
             return self.checkbox(name, ix, owner, cx).into_any_element();
         }
-        let label: SharedString = if col == 1 {
-            name
-        } else {
-            self.detail(owner, ix).unwrap_or_default()
-        }
-        .to_owned()
-        .into();
+        let Some(name) = self.label(owner, ix, col) else {
+            return div().into_any_element();
+        };
+        let label: SharedString = name.to_owned().into();
         let text = div()
             .id(("app-text", ix))
             .min_w_0()
@@ -217,35 +147,17 @@ impl TableDelegate for AppRows {
                 .text_color(cx.theme().muted_foreground)
                 .into_any_element();
         }
-        let app = match self.source {
-            Source::Running => owner.running_apps.get(ix),
-            Source::Rules => owner
-                .running_apps
-                .iter()
-                .find(|app| app.process.eq_ignore_ascii_case(name)),
-        };
-        let icon = app.and_then(|app| app.icon.as_ref());
+        let app = owner
+            .running_apps
+            .iter()
+            .find(|app| app.process.eq_ignore_ascii_case(name));
         h_flex()
             .w_full()
             .min_w_0()
             .gap_2()
-            .child(if let Some(path) = icon {
-                img(PathBuf::from(path))
-                    .size_4()
-                    .flex_shrink_0()
-                    .object_fit(ObjectFit::Contain)
-                    .with_fallback(app_icon)
-                    .into_any_element()
-            } else {
-                app_icon()
-            })
+            .child(app_icon(app.and_then(|app| app.icon.as_deref()), rems(1.)))
             .child(text)
             .into_any_element()
-    }
-
-    fn loading(&self, cx: &App) -> bool {
-        self.source == Source::Running
-            && owner_state(&self.owner, cx).is_some_and(|owner| owner.running_apps_pending)
     }
 
     fn render_empty(
@@ -258,14 +170,14 @@ impl TableDelegate for AppRows {
         };
         let language = owner.language;
         let filter = &owner.app_filter.value;
-        let message = match self.source {
-            Source::Running => tr(language, "没有找到可选应用", "No running apps found"),
-            Source::Rules if filter.enabled && filter.mode == AppFilterMode::Whitelist => tr(
+        let message = if filter.enabled && filter.mode == AppFilterMode::Whitelist {
+            tr(
                 language,
                 "白名单为空，仍记录所有应用",
                 "Empty allowlist: all apps are recorded",
-            ),
-            Source::Rules => tr(language, "暂无规则", "No rules"),
+            )
+        } else {
+            tr(language, "暂无规则", "No rules")
         };
         h_flex()
             .size_full()
@@ -276,8 +188,20 @@ impl TableDelegate for AppRows {
     }
 }
 
-fn app_icon() -> AnyElement {
-    Icon::new(AppIcon::SquareTerminal)
-        .size_4()
-        .into_any_element()
+pub(super) fn app_icon(path: Option<&str>, size: Rems) -> AnyElement {
+    let fallback = move || {
+        Icon::new(AppIcon::AppWindow)
+            .size(size)
+            .flex_none()
+            .into_any_element()
+    };
+    match path {
+        Some(path) => img(PathBuf::from(path))
+            .size(size)
+            .flex_none()
+            .object_fit(ObjectFit::Contain)
+            .with_fallback(fallback)
+            .into_any_element(),
+        None => fallback(),
+    }
 }

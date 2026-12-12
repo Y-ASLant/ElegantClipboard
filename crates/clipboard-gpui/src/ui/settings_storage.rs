@@ -123,27 +123,47 @@ impl SettingsWindowView {
                 let optimize = optimize_owner.clone();
                 let folder = folder_owner.clone();
                 let export = export_owner.clone();
-                settings_actions()
-                    .child(
-                        Button::new("settings-change-data-dir")
+                let delete = delete_owner.clone();
+                let options = *options;
+                container_query(move |bounds, window, _| {
+                    // Keep the destructive action explicit even when the sidebar is wide.
+                    let full_width = match language {
+                        LanguagePreference::Chinese => 33.,
+                        LanguagePreference::English => 45.,
+                    };
+                    let compact = bounds.width < window.rem_size() * full_width;
+                    let action = |id: &'static str, icon: Icon, label: &'static str| {
+                        Button::new(id)
                             .outline()
                             .with_size(options.size())
-                            .label(tr(language, "更改位置", "Change location"))
-                            .disabled(options.is_disabled() || path_busy)
-                            .on_click(move |_, window, cx| {
-                                ClipboardView::start_change_data_directory(
-                                    relocate.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-                    .child(
-                        Button::new("settings-window-optimize")
-                            .outline()
-                            .with_size(options.size())
-                            .icon(IconName::HardDrive)
-                            .label(tr(language, "整理", "Optimize"))
+                            .icon(icon)
+                            .accessibility_label(label)
+                            .when(compact, |button| button.tooltip(label))
+                            .when(!compact, |button| button.label(label))
+                    };
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-change-data-dir")
+                                .outline()
+                                .with_size(options.size())
+                                .label(tr(language, "更改位置", "Change location"))
+                                .disabled(options.is_disabled() || path_busy)
+                                .on_click(move |_, window, cx| {
+                                    ClipboardView::start_change_data_directory(
+                                        relocate.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            action(
+                                "settings-window-optimize",
+                                Icon::new(IconName::HardDrive),
+                                tr(language, "整理", "Optimize"),
+                            )
                             .accessibility_label(tr(language, "整理数据库", "Optimize database"))
                             .disabled(
                                 options.is_disabled()
@@ -162,13 +182,13 @@ impl SettingsWindowView {
                                     }
                                 });
                             }),
-                    )
-                    .child(
-                        Button::new("settings-window-folder")
-                            .outline()
-                            .with_size(options.size())
-                            .icon(IconName::FolderOpen)
-                            .label(tr(language, "打开目录", "Open folder"))
+                        )
+                        .child(
+                            action(
+                                "settings-window-folder",
+                                Icon::new(IconName::FolderOpen),
+                                tr(language, "打开目录", "Open folder"),
+                            )
                             .accessibility_label(tr(language, "打开数据目录", "Open data folder"))
                             .disabled(options.is_disabled())
                             .on_click(move |_, _, cx| {
@@ -176,18 +196,37 @@ impl SettingsWindowView {
                                     owner.send(Command::OpenDataDirectory, cx);
                                 });
                             }),
-                    )
-                    .child(
-                        Button::new("settings-window-export")
-                            .outline()
-                            .with_size(options.size())
-                            .icon(IconName::ExternalLink)
-                            .label(tr(language, "导出备份", "Export backup"))
+                        )
+                        .child(
+                            action(
+                                "settings-window-export",
+                                Icon::new(IconName::ExternalLink),
+                                tr(language, "导出备份", "Export backup"),
+                            )
                             .disabled(options.is_disabled() || export_pending || webdav_busy)
                             .on_click(move |_, _, cx| {
                                 let _ = export.update(cx, ClipboardView::start_export);
                             }),
-                    )
+                        )
+                        .child(
+                            Button::new("settings-window-clear-all")
+                                .ml_auto()
+                                .danger()
+                                .with_size(options.size())
+                                .icon(IconName::Delete)
+                                .label(tr(language, "删除全部历史", "Delete all history"))
+                                .tooltip(tr(
+                                    language,
+                                    "永久删除全部剪贴板历史",
+                                    "Permanently delete all clipboard history",
+                                ))
+                                .disabled(options.is_disabled() || clear_all_pending || webdav_busy)
+                                .on_click(move |_, window, cx| {
+                                    open_delete_history_alert(window, cx, delete.clone(), language);
+                                }),
+                        )
+                })
+                .h_8()
             })
             .keywords([
                 "更改位置",
@@ -199,27 +238,6 @@ impl SettingsWindowView {
                 "导出备份",
                 "Export backup",
             ]),
-            self.setting(
-                ("删除全部历史", "Delete all history"),
-                SettingField::render(move |options, _, _| {
-                    let owner = delete_owner.clone();
-                    Button::new("settings-window-clear-all")
-                        .danger()
-                        .with_size(options.size())
-                        .icon(IconName::Delete)
-                        .label(tr(language, "删除全部历史", "Delete all history"))
-                        .tooltip(tr(
-                            language,
-                            "永久删除全部剪贴板历史",
-                            "Permanently delete all clipboard history",
-                        ))
-                        .disabled(options.is_disabled())
-                        .on_click(move |_, window, cx| {
-                            open_delete_history_alert(window, cx, owner.clone(), language);
-                        })
-                }),
-            )
-            .disabled(clear_all_pending || webdav_busy),
         ]
     }
 

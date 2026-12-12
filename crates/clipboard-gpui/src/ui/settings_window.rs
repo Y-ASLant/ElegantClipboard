@@ -122,7 +122,7 @@ impl SettingsWindowView {
             this.accent.sync(color, color_pending, window, cx);
             this.hover_choices.sync(window, cx);
             this.shortcut_tables.sync(window, cx);
-            this.app_tables.sync(window, cx);
+            this.filter_controls.sync(window, cx);
             this.sync_font_selects(&fonts, language, language_changed, window, cx);
             if let Some(config) = webdav {
                 this.webdav.sync_saved(&config, revision, window, cx);
@@ -278,7 +278,7 @@ impl SettingsWindowView {
             accent: theme_color::AccentPicker::new(entity.read(cx).theme_color, window, cx),
             hover_choices: settings_hover::HoverChoices::new(&entity, window, cx),
             shortcut_tables: settings_shortcuts::ShortcutTables::new(&entity, window, cx),
-            app_tables: settings_app_filter::AppTables::new(&entity, window, cx),
+            filter_controls: settings_app_filter::FilterControls::new(&entity, window, cx),
             owner,
             _owner_subscription: subscription,
             _owner_release_subscription: release_subscription,

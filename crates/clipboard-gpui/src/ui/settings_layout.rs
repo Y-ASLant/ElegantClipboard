@@ -299,8 +299,10 @@ impl SettingsWindowView {
                     self.settings_daily_counts_items(cx),
                 ),
                 group(
-                    ("本机", "Local"),
+                    ("数据管理", "Data management"),
                     &[
+                        "本机",
+                        "Local",
                         "数据",
                         "Data",
                         "删除全部历史",

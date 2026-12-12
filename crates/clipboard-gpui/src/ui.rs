@@ -604,7 +604,7 @@ struct SettingsWindowView {
     accent: theme_color::AccentPicker,
     hover_choices: settings_hover::HoverChoices,
     shortcut_tables: settings_shortcuts::ShortcutTables,
-    app_tables: settings_app_filter::AppTables,
+    filter_controls: settings_app_filter::FilterControls,
     app_filter_error: bool,
     capture_format_input: Entity<InputState>,
     _capture_format_input_subscription: Subscription,
