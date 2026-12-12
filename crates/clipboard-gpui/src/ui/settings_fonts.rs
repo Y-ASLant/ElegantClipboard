@@ -1,4 +1,4 @@
-use super::settings_common::owner_state;
+use super::settings_common::{form_control, owner_state};
 use super::settings_fields::{settings_field, settings_form};
 use super::*;
 use clipboard_core::preferences::FontPreference;
@@ -217,8 +217,7 @@ impl SettingsWindowView {
                             settings_field()
                                 .label(font_label)
                                 .child(
-                                    Select::new(&select)
-                                        .with_size(options.size())
+                                    form_control(Select::new(&select), options.size())
                                         .w_full()
                                         .min_w_0()
                                         .disabled(options.is_disabled())

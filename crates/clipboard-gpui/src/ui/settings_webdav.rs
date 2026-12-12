@@ -1,6 +1,6 @@
 mod actions;
 
-use super::settings_common::owner_state;
+use super::settings_common::{form_control, owner_state};
 use super::settings_fields::{
     PROXY_URL_EXAMPLE, SettingLabel, multi_toggle, segment_field, settings_field, settings_form,
 };
@@ -316,8 +316,7 @@ impl SettingsWindowView {
                     let (zh, en) = field.label();
                     let title = label(zh, en);
                     settings_field().label(title).child(
-                        Input::new(input)
-                            .with_size(options.size())
+                        form_control(Input::new(input), options.size())
                             .aria_label(title)
                             .disabled(options.is_disabled())
                             .when(matches!(field, Field::Password), |input| {
@@ -359,8 +358,7 @@ impl SettingsWindowView {
                 self.setting(
                     (zh, en),
                     SettingField::render(move |options, _, _| {
-                        Input::new(&input)
-                            .with_size(options.size())
+                        form_control(Input::new(&input), options.size())
                             .aria_label(label(zh, en))
                             .disabled(options.is_disabled())
                             .w_full()
@@ -550,8 +548,7 @@ impl SettingsWindowView {
             .setting(
                 interval_label,
                 SettingField::render(move |options, _, _| {
-                    NumberInput::new(&interval)
-                        .with_size(options.size())
+                    form_control(NumberInput::new(&interval), options.size())
                         .stepper(false)
                         .placeholder("30–86400")
                         .accessibility_label(label(interval_label.0, interval_label.1))
@@ -566,8 +563,7 @@ impl SettingsWindowView {
                 settings_form(options).children(limits.iter().map(|&((zh, en), ref input)| {
                     let title = label(zh, en);
                     settings_field().label(title).child(
-                        NumberInput::new(input)
-                            .with_size(options.size())
+                        form_control(NumberInput::new(input), options.size())
                             .stepper(false)
                             .placeholder(label("0 不限", "0 = unlimited"))
                             .accessibility_label(title)

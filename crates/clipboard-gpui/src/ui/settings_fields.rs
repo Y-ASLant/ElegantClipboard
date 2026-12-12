@@ -1,4 +1,4 @@
-use super::settings_common::{owner_state, segmented_choice};
+use super::settings_common::{form_control, owner_state, segmented_choice};
 use super::*;
 use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
@@ -112,7 +112,7 @@ pub(super) fn multi_toggle<const N: usize>(
                 .into_iter()
                 .enumerate()
                 .map(|(i, (icon, label, checked, disabled))| {
-                    Toggle::new((id, i))
+                    form_control(Toggle::new((id, i)), size)
                         .icon(Icon::new(icon).small())
                         .label(label)
                         .gap_1p5()

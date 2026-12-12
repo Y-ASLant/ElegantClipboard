@@ -186,9 +186,8 @@ impl HoverChoices {
         let language = self.language;
         SettingField::render(move |options, _, _| {
             div().w_64().max_w_full().child(
-                Combobox::new(&combo)
+                settings_common::form_control(Combobox::new(&combo), options.size())
                     .w_full()
-                    .with_size(options.size())
                     .disabled(options.is_disabled())
                     .search_placeholder(tr(language, "搜索内容类型", "Search content types"))
                     .render_trigger(move |trigger, _, cx| {

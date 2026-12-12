@@ -493,10 +493,9 @@ impl BoundedNumberInput {
                         .accessibility_label(label),
                 )
                 .child(
-                    NumberInput::new(&input)
+                    settings_common::form_control(NumberInput::new(&input), options.size())
                         .w(rems(8.))
                         .flex_none()
-                        .with_size(options.size())
                         .disabled(options.is_disabled())
                         .accessibility_label(label),
                 )

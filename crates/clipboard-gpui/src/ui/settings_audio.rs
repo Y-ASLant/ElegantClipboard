@@ -1,4 +1,4 @@
-use super::settings_common::owner_state;
+use super::settings_common::{form_control, owner_state};
 use super::settings_fields::{SettingLabel, paired_columns, segments};
 use super::*;
 use gpui_kit::assets::IconName as KitIcon;
@@ -172,12 +172,11 @@ impl SettingsWindowView {
                                         .flex_1(),
                                     )
                                     .child(
-                                Button::new(SharedString::from(format!(
-                                    "audio-preview-{}",
-                                    channel as u8
-                                )))
+                                form_control(
+                                    Button::new(("audio-preview", channel as usize)),
+                                    gpui_kit::component::Size::Small,
+                                )
                                 .ghost()
-                                .small()
                                 .flex_shrink_0()
                                 .icon(IconName::Play)
                                 .label(tr(language, "试听", "Preview"))

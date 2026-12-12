@@ -1,3 +1,4 @@
+use super::super::settings_common::form_control;
 use super::*;
 
 impl SettingsWindowView {
@@ -45,48 +46,48 @@ impl SettingsWindowView {
                         .justify_between()
                         .gap_2()
                         .child(
-                            TabBar::new("settings-paste-slots-tabs")
-                                .flex_1()
-                                .min_w_0()
-                                .max_w(px(340.))
-                                .segmented()
-                                .selected_index(usize::from(favorite))
-                                .on_click(move |index: &usize, _, cx| {
-                                    let next = *index == 1;
-                                    if next != favorite {
-                                        let _ = settings.update(cx, |this, cx| {
-                                            // Leave the draft intact for the return trip, but never
-                                            // capture a key for an editor on the inactive tab.
-                                            if matches!(
-                                                this.shortcut_editing,
-                                                Some(ShortcutTarget::Paste(..))
-                                            ) {
-                                                this.shortcut_recording = false;
-                                            }
-                                            this.shortcut_tables.show_slots(next, cx);
-                                            cx.notify();
-                                        });
-                                    }
-                                })
-                                .last_empty_space(div().w_0())
-                                .children([
-                                    Tab::new().flex_1().label(tr(
-                                        language,
-                                        "普通槽位",
-                                        "Recent slots",
-                                    )),
-                                    Tab::new().flex_1().label(tr(
-                                        language,
-                                        "收藏槽位",
-                                        "Favorite slots",
-                                    )),
-                                ]),
+                            form_control(
+                                TabBar::new("settings-paste-slots-tabs"),
+                                gpui_kit::component::Size::Large,
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(px(340.))
+                            .segmented()
+                            .selected_index(usize::from(favorite))
+                            .on_click(move |index: &usize, _, cx| {
+                                let next = *index == 1;
+                                if next != favorite {
+                                    let _ = settings.update(cx, |this, cx| {
+                                        // Leave the draft intact for the return trip, but never
+                                        // capture a key for an editor on the inactive tab.
+                                        if matches!(
+                                            this.shortcut_editing,
+                                            Some(ShortcutTarget::Paste(..))
+                                        ) {
+                                            this.shortcut_recording = false;
+                                        }
+                                        this.shortcut_tables.show_slots(next, cx);
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .last_empty_space(div().w_0())
+                            .children([
+                                Tab::new()
+                                    .flex_1()
+                                    .label(tr(language, "普通槽位", "Recent slots")),
+                                Tab::new().flex_1().label(tr(
+                                    language,
+                                    "收藏槽位",
+                                    "Favorite slots",
+                                )),
+                            ]),
                         )
                         .child(
-                            Button::new("disable-all")
+                            form_control(Button::new("disable-all"), options.size())
                                 .ghost()
                                 .flex_shrink_0()
-                                .with_size(options.size())
                                 .label(tr(language, "停用本组", "Disable group"))
                                 .disabled(disabled || empty)
                                 .on_click(move |_, _, cx| {

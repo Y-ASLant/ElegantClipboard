@@ -1,4 +1,4 @@
-use super::settings_common::owner_state;
+use super::settings_common::{form_control, owner_state};
 use super::settings_fields::{settings_actions, settings_field, settings_form};
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
@@ -88,11 +88,10 @@ impl SettingsWindowView {
                     settings_form(options).children(fields.iter().map(|&((zh, en), ref input)| {
                         let label = tr(language, zh, en);
                         settings_field().label(label).child(
-                            NumberInput::new(input)
+                            form_control(NumberInput::new(input), options.size())
                                 .w_full()
                                 .accessibility_label(label)
                                 .placeholder(tr(language, "0 不限", "0 = unlimited"))
-                                .with_size(options.size())
                                 .disabled(pending),
                         )
                     }));

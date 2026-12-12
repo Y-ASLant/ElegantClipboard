@@ -6,7 +6,7 @@
 
 界面使用 GPUI Kit。开发或修改 UI 控件时，先查阅 [GPUI Kit 官方组件目录](https://gpui-kit.com/zh-CN/component)；目录提供的组件必须使用官方实现，不得另造同类控件或引入另一套组件库。目录未提供的应用专属内容和布局可使用 GPUI 原语实现；该规则不要求把业务界面强行套入无对应功能的组件。
 
-设置中的开关、复选框和字段沿用 Kit `Settings` 的 Medium 尺寸。普通对话框复用 `dialog_shell`、`dialog_title`、`dialog_footer` 和 `dialog_copy`，默认宽度 `DIALOG_WIDTH`，短表单用 `DIALOG_WIDTH_COMPACT`；短不可撤销确认用 `AlertDialog`。正文编辑使用独立窗口，不嵌在历史面板对话框里。紧凑按钮、关于页操作和分组菜单行使用 `CONTROL_HEIGHT_COMPACT`。悬停正文行高是 `HOVER_LINE_HEIGHT`，备注行高沿用 `PREVIEW_LINE_HEIGHT`。
+设置中的开关、复选框沿用 Kit `Settings` 的 Medium 尺寸。表单的分段、下拉框、文本和数字输入框、图标多选与同行操作按钮统一为 36 px 高，不随界面字号改变外框高度。普通对话框复用 `dialog_shell`、`dialog_title`、`dialog_footer` 和 `dialog_copy`，默认宽度 `DIALOG_WIDTH`，短表单用 `DIALOG_WIDTH_COMPACT`；短不可撤销确认用 `AlertDialog`。正文编辑使用独立窗口，不嵌在历史面板对话框里。紧凑按钮、关于页操作和分组菜单行使用 `CONTROL_HEIGHT_COMPACT`。悬停正文行高是 `HOVER_LINE_HEIGHT`，备注行高沿用 `PREVIEW_LINE_HEIGHT`。
 
 已使用的目录控件包括 [`VirtualList`](https://gpui-kit.com/zh-CN/component/virtual-list)、[`Dialog`](https://gpui-kit.com/zh-CN/component/dialog)、[`Scrollable`](https://gpui-kit.com/zh-CN/component/scrollable)、[`Settings`](https://gpui-kit.com/zh-CN/component/settings)、[`Collapsible`](https://gpui-kit.com/zh-CN/component/collapsible)、[`Alert`](https://gpui-kit.com/zh-CN/component/alert)，以及 Kit 的按钮、输入、勾选、单选、选择、标签、图标、图片、快捷键与图表。历史卡片点击/拖放区、窗口拖动热区、缩放画布、状态文字和布局不是独立的通用控件；使用 GPUI 原语承载业务内容，图片缩放容器的底层 GPUI 滚动配合 Kit 滚动条。
 

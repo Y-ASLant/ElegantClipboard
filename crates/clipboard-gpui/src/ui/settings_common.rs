@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::assets::IconName as KitIcon;
+use gpui_kit::component::Size;
 
 pub(super) fn settings_stack() -> Div {
     div()
@@ -47,6 +48,12 @@ pub(super) fn owner_state<'a>(
     Some(owner.upgrade()?.read(cx))
 }
 
+// Kit inputs scale in rem while segmented tabs use pixels. Keep the frame
+// independent of the UI font size without resizing text, icons or popup rows.
+pub(super) fn form_control<T: Styled + Sizable>(control: T, size: Size) -> T {
+    control.with_size(size).h(px(visual::CONTROL_HEIGHT_LARGE))
+}
+
 pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
     id: impl Into<ElementId>,
     choices: [(T, &'static str, Option<KitIcon>, bool); N],
@@ -58,11 +65,9 @@ pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
     let font_family = crate::design_system::ui_font_family(cx);
     let selected = choices.iter().position(|&(value, ..)| value == current);
     let values = choices.map(|(value, ..)| value);
-    TabBar::new(id)
+    form_control(TabBar::new(id), Size::Large)
         .w_full()
         .min_w_0()
-        .large()
-        .h(px(visual::CONTROL_HEIGHT_LARGE))
         .segmented()
         .last_empty_space(div().w_0())
         // An existing custom radius may not match any preset.

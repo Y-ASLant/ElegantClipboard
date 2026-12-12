@@ -1,4 +1,4 @@
-use super::super::settings_common::{owner_state, settings_description};
+use super::super::settings_common::{form_control, owner_state, settings_description};
 use super::super::settings_fields::{
     add_setting_keywords, segments, settings_actions, settings_field, settings_form,
 };
@@ -69,8 +69,7 @@ impl SettingsWindowView {
                 settings_form(options)
                     .child(
                         settings_field().label(provider_label_text).child(
-                            Select::new(&provider_select)
-                                .with_size(options.size())
+                            form_control(Select::new(&provider_select), options.size())
                                 .w_full()
                                 .min_w_0()
                                 .disabled(options.is_disabled())
@@ -153,8 +152,7 @@ impl SettingsWindowView {
                     settings_form(options).children(fields.iter().map(|&((zh, en), ref select)| {
                         let label = tr(language, zh, en);
                         settings_field().label(label).child(
-                            Select::new(select)
-                                .with_size(options.size())
+                            form_control(Select::new(select), options.size())
                                 .w_full()
                                 .min_w_0()
                                 .disabled(options.is_disabled())
@@ -198,8 +196,7 @@ impl SettingsWindowView {
         self.setting(
             (zh, en),
             SettingField::render(move |options, _, _| {
-                Input::new(&input)
-                    .with_size(options.size())
+                form_control(Input::new(&input), options.size())
                     .aria_label(label)
                     .disabled(options.is_disabled())
                     .w_full()

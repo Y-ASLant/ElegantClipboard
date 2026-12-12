@@ -306,49 +306,52 @@ impl SettingsWindowView {
                 let save = settings.clone();
                 let cancel = settings.clone();
                 editor = editor.child(
-                    InputGroup::new("shortcut-input")
-                        .w_full()
-                        .invalid(error.is_some())
-                        .input(
-                            Input::new(input)
-                                .aria_label(tr(language, "快捷键组合", "Shortcut combination"))
-                                .disabled(pending),
-                        )
-                        .addon(
-                            InputGroupAddon::new("shortcut-actions")
-                                .align(InputGroupAddonAlignment::InlineEnd)
-                                .child(
-                                    InputGroupButton::new("record")
-                                        .outline()
-                                        .label(tr(language, "录制", "Record"))
-                                        .disabled(pending || recording)
-                                        .on_click(move |_, window, cx| {
-                                            let _ = record.update(cx, |this, cx| {
-                                                this.start_shortcut_recording(window, cx)
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    InputGroupButton::new("save")
-                                        .outline()
-                                        .label(tr(language, "保存", "Save"))
-                                        .disabled(pending || recording)
-                                        .on_click(move |_, window, cx| {
-                                            let _ = save.update(cx, |this, cx| {
-                                                this.save_shortcut_edit(window, cx)
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    InputGroupButton::new("cancel")
-                                        .label(tr(language, "取消", "Cancel"))
-                                        .on_click(move |_, window, cx| {
-                                            let _ = cancel.update(cx, |this, cx| {
-                                                this.finish_shortcut_edit(window, cx)
-                                            });
-                                        }),
-                                ),
-                        ),
+                    settings_common::form_control(
+                        InputGroup::new("shortcut-input"),
+                        gpui_kit::component::Size::Medium,
+                    )
+                    .w_full()
+                    .invalid(error.is_some())
+                    .input(
+                        Input::new(input)
+                            .aria_label(tr(language, "快捷键组合", "Shortcut combination"))
+                            .disabled(pending),
+                    )
+                    .addon(
+                        InputGroupAddon::new("shortcut-actions")
+                            .align(InputGroupAddonAlignment::InlineEnd)
+                            .child(
+                                InputGroupButton::new("record")
+                                    .outline()
+                                    .label(tr(language, "录制", "Record"))
+                                    .disabled(pending || recording)
+                                    .on_click(move |_, window, cx| {
+                                        let _ = record.update(cx, |this, cx| {
+                                            this.start_shortcut_recording(window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                InputGroupButton::new("save")
+                                    .outline()
+                                    .label(tr(language, "保存", "Save"))
+                                    .disabled(pending || recording)
+                                    .on_click(move |_, window, cx| {
+                                        let _ = save.update(cx, |this, cx| {
+                                            this.save_shortcut_edit(window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                InputGroupButton::new("cancel")
+                                    .label(tr(language, "取消", "Cancel"))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = cancel.update(cx, |this, cx| {
+                                            this.finish_shortcut_edit(window, cx)
+                                        });
+                                    }),
+                            ),
+                    ),
                 );
             }
             editor

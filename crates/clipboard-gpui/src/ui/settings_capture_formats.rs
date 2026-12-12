@@ -1,4 +1,4 @@
-use super::settings_common::owner_state;
+use super::settings_common::{form_control, owner_state};
 use super::*;
 use gpui_kit::component::{setting::SettingItem, tag::Tag};
 
@@ -59,12 +59,12 @@ impl SettingsWindowView {
                         v_flex().w_full().gap_3().pt_1()
                             .child(h_flex().w_full().gap_2()
                                 .child(div().flex_1().min_w_0().child(
-                                    Input::new(&input)
+                                    form_control(Input::new(&input), options.size())
                                         .aria_label(tr(language, "剪贴板格式名", "Clipboard format name"))
-                                        .with_size(options.size()).disabled(disabled).w_full()
+                                        .disabled(disabled).w_full()
                                 ))
-                                .child(Button::new("capture-format-add")
-                                    .outline().with_size(options.size())
+                                .child(form_control(Button::new("capture-format-add"), options.size())
+                                    .outline()
                                     .icon(IconName::Plus)
                                     .label(tr(language, "添加", "Add"))
                                     .accessibility_label(tr(language, "添加格式名", "Add format name"))
@@ -72,8 +72,8 @@ impl SettingsWindowView {
                                     .on_click(move |_, window, cx| {
                                         let _ = settings.update(cx, |view, cx| view.add_capture_format(window, cx));
                                     }))
-                                .child(Button::new("capture-formats-restore")
-                                    .ghost().with_size(options.size())
+                                .child(form_control(Button::new("capture-formats-restore"), options.size())
+                                    .ghost()
                                     .label(tr(language, "恢复默认", "Restore defaults"))
                                     .disabled(disabled)
                                     .on_click(move |_, _, cx| {

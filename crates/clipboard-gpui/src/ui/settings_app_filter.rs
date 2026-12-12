@@ -1,6 +1,6 @@
 mod rows;
 
-use super::settings_common::owner_state;
+use super::settings_common::{form_control, owner_state};
 use super::settings_fields::segment_field;
 use super::*;
 use gpui_kit::assets::IconName as AppIcon;
@@ -170,21 +170,19 @@ impl SettingsWindowView {
                             .gap_2()
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(&input)
+                                    form_control(Input::new(&input), size)
                                         .aria_label(tr(
                                             language,
                                             "进程名或规则",
                                             "Process name or pattern",
                                         ))
-                                        .with_size(size)
                                         .disabled(disabled)
                                         .w_full(),
                                 ),
                             )
                             .child(
-                                Button::new("app-filter-add-rule")
+                                form_control(Button::new("app-filter-add-rule"), size)
                                     .outline()
-                                    .with_size(size)
                                     .label(tr(language, "添加", "Add"))
                                     .accessibility_label(tr(language, "添加规则", "Add rule"))
                                     .disabled(disabled)
@@ -195,9 +193,8 @@ impl SettingsWindowView {
                                     }),
                             )
                             .child(
-                                Button::new("app-filter-running-apps")
+                                form_control(Button::new("app-filter-running-apps"), size)
                                     .ghost()
-                                    .with_size(size)
                                     .icon(AppIcon::SquareTerminal)
                                     .label(tr(language, "运行中应用", "Running apps"))
                                     .disabled(disabled)
