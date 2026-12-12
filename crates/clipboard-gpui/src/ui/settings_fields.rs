@@ -9,6 +9,8 @@ use gpui_kit::component::{
 
 pub(super) type SettingLabel = (&'static str, &'static str);
 
+pub(super) const PROXY_URL_EXAMPLE: &str = "http://127.0.0.1:7890";
+
 impl SettingsWindowView {
     pub(super) fn setting(
         &self,

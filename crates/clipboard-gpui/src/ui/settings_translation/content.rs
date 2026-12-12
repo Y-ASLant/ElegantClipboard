@@ -93,8 +93,8 @@ impl SettingsWindowView {
                         settings_field().label(provider_label_text).child(
                             Select::new(&provider_select)
                                 .with_size(options.size())
-                                .w_72()
-                                .max_w_full()
+                                .w_full()
+                                .min_w_0()
                                 .disabled(options.is_disabled())
                                 .accessibility_label(provider_label_text)
                                 .search_placeholder(tr(language, "搜索服务", "Search providers")),
@@ -179,8 +179,8 @@ impl SettingsWindowView {
                         settings_field().label(label).child(
                             Select::new(select)
                                 .with_size(options.size())
-                                .w_72()
-                                .max_w_full()
+                                .w_full()
+                                .min_w_0()
                                 .disabled(options.is_disabled())
                                 .accessibility_label(label)
                                 .search_placeholder(tr(language, "搜索语言", "Search languages")),

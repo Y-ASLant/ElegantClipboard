@@ -2,7 +2,7 @@ mod actions;
 
 use super::settings_common::owner_state;
 use super::settings_fields::{
-    SettingLabel, paired_columns, radio_field, settings_field, settings_form,
+    PROXY_URL_EXAMPLE, SettingLabel, paired_columns, radio_field, settings_field, settings_form,
 };
 use super::settings_kit::{checkbox_tile, settings_grid, stat_tile, tiles_item};
 use super::*;
@@ -52,6 +52,17 @@ impl Field {
             Self::ImageLimit => ("图片大小上限 (KiB)", "Image size limit (KiB)"),
             Self::FileLimit => ("文件大小上限 (KiB)", "File size limit (KiB)"),
             Self::Interval => ("上传间隔（秒）", "Upload interval (seconds)"),
+        }
+    }
+
+    fn placeholder(self, language: LanguagePreference) -> &'static str {
+        match self {
+            Self::Url => "https://example.com/dav/",
+            Self::RemoteDir => "/backups/clipboard",
+            Self::Username => "alex@example.com",
+            Self::Password => tr(language, "密码或应用专用密码", "Password or app password"),
+            Self::ProxyUrl => PROXY_URL_EXAMPLE,
+            Self::ImageLimit | Self::FileLimit | Self::Interval => "",
         }
     }
 
@@ -113,6 +124,7 @@ impl WebDavForm {
     pub(super) fn new(
         config: &WebDavConfig,
         revision: u64,
+        language: LanguagePreference,
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
     ) -> Self {
@@ -120,6 +132,7 @@ impl WebDavForm {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .masked(matches!(field, Field::Password))
+                    .placeholder(field.placeholder(language))
                     .default_value(field.text(config).into_owned())
             })
         });
@@ -138,6 +151,17 @@ impl WebDavForm {
             validation_error: None,
             _input_changes: input_changes,
         }
+    }
+
+    pub(super) fn sync_language(
+        &self,
+        language: LanguagePreference,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.input(Field::Password).update(cx, |input, cx| {
+            input.set_placeholder(Field::Password.placeholder(language), window, cx);
+        });
     }
 
     pub(super) fn sync_saved(

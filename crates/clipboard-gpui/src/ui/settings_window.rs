@@ -94,6 +94,7 @@ impl SettingsWindowView {
             this.language = language;
             if language_changed {
                 window.set_window_title(tr(language, "设置", "Settings"));
+                this.webdav.sync_language(language, window, cx);
             }
             this.preview_lines.sync(
                 i32::from(display.value.card_max_lines),
@@ -271,7 +272,7 @@ impl SettingsWindowView {
         let state = &entity.read(cx).webdav;
         let revision = state.revision;
         let config = state.config.clone();
-        let webdav = settings_webdav::WebDavForm::new(&config, revision, window, cx);
+        let webdav = settings_webdav::WebDavForm::new(&config, revision, language, window, cx);
         let state = &entity.read(cx).translation;
         let revision = state.revision;
         let config = state.config.clone();

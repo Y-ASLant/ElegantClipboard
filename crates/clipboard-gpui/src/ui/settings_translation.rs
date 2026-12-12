@@ -1,5 +1,5 @@
 use super::settings_common::owner_state;
-use super::settings_fields::SettingLabel;
+use super::settings_fields::{PROXY_URL_EXAMPLE, SettingLabel};
 use super::*;
 use clipboard_platform::http_proxy::ProxyMode;
 use clipboard_platform::translation::{
@@ -58,6 +58,19 @@ impl Field {
             Self::OpenAiApiKey => ("OpenAI API 密钥", "OpenAI API key"),
             Self::OpenAiModel => ("OpenAI 模型", "OpenAI model"),
             Self::ProxyUrl => ("代理 URL", "Proxy URL"),
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::DeepLxEndpoint => "http://localhost:1188/translate",
+            Self::GoogleApiKey => "AIza…",
+            Self::BaiduAppId => "20240101…",
+            Self::BaiduSecretKey => "Secret Key",
+            Self::OpenAiEndpoint => "https://api.openai.com/v1",
+            Self::OpenAiApiKey => "sk-…",
+            Self::OpenAiModel => "gpt-4o-mini",
+            Self::ProxyUrl => PROXY_URL_EXAMPLE,
         }
     }
 
@@ -203,6 +216,7 @@ impl TranslationForm {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .masked(field.masked())
+                    .placeholder(field.placeholder())
                     .default_value(field.saved(config).to_owned())
             })
         });
