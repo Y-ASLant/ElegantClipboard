@@ -35,10 +35,11 @@ impl ShortcutTarget {
                 HotkeyPreference::Disabled => "",
             },
             Self::Paste(favorite, slot) => owner
-                .paste_shortcuts
+                .shortcuts
+                .slots
                 .slot(favorite, slot)
                 .unwrap_or_default(),
-            Self::Sequence => &owner.sequence_hotkey,
+            Self::Sequence => &owner.shortcuts.sequence,
             Self::BatchMode => &owner.batch_hotkey.value,
             Self::Translation => unreachable!("translation uses a draft"),
         }
@@ -127,7 +128,7 @@ impl SettingsWindowView {
                 match normalized {
                     Ok(value) => owner.update(cx, |owner, cx| {
                         owner.select_hotkey(HotkeyPreference::Shortcut(value), cx);
-                        owner.hotkey_pending
+                        owner.main_hotkey_pending()
                     }),
                     Err(error) => {
                         self.shortcut_capture_error = Some(error.to_string());
@@ -138,11 +139,11 @@ impl SettingsWindowView {
             }
             ShortcutTarget::Paste(favorite, slot) => owner.update(cx, |owner, cx| {
                 owner.save_paste_shortcut(favorite, slot, &shortcut, cx);
-                owner.paste_shortcuts_pending.is_some()
+                owner.shortcut_change.is_some()
             }),
             ShortcutTarget::Sequence => owner.update(cx, |owner, cx| {
                 owner.select_sequence_hotkey(shortcut, cx);
-                owner.sequence_hotkey_pending
+                owner.shortcut_change.is_some()
             }),
             ShortcutTarget::BatchMode => owner.update(cx, |owner, cx| {
                 owner.select_batch_hotkey(shortcut, cx);

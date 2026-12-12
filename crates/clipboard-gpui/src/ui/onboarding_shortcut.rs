@@ -49,11 +49,11 @@ impl OnboardingShortcut {
         if let Some(entity) = owner.upgrade() {
             subscriptions.push(cx.observe_in(&entity, window, |this, owner, _, cx| {
                 let owner = owner.read(cx);
-                if !owner.hotkey_pending
+                if !owner.main_hotkey_pending()
                     && let Some(submitted) = this.submitted.take()
                 {
                     let saved = matches!(
-                        &owner.hotkey_choice,
+                        &owner.shortcuts.main,
                         HotkeyPreference::Shortcut(value) if value == &submitted
                     ) && (!owner.global_shortcuts.value || owner.hotkey.is_some())
                         && !owner.is_error;
@@ -103,7 +103,7 @@ impl OnboardingShortcut {
             }
         };
         let unchanged = matches!(
-            &state.hotkey_choice,
+            &state.shortcuts.main,
             HotkeyPreference::Shortcut(value) if value == &shortcut
         ) && (!state.global_shortcuts.value || state.hotkey.is_some());
         self.error = None;
@@ -116,7 +116,7 @@ impl OnboardingShortcut {
         }
         owner.update(cx, |owner, cx| {
             owner.select_hotkey(HotkeyPreference::Shortcut(shortcut.clone()), cx);
-            if owner.hotkey_pending {
+            if owner.main_hotkey_pending() {
                 self.submitted = Some(shortcut);
             } else if owner.is_error {
                 self.error = Some(owner.message.clone());

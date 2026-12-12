@@ -58,7 +58,12 @@ impl ClipboardView {
         // The hotkey thread uses try_send; a full channel must not discard the
         // second press while the first press is still waking the window.
         let (hotkey_sender, hotkey_receiver) = async_channel::unbounded();
-        let hotkey_choice = service.initial_preferences.hotkey.clone();
+        let shortcuts = shortcut_registration::ShortcutConfig {
+            main: service.initial_preferences.hotkey.clone(),
+            slots: service.initial_preferences.paste_shortcuts.clone(),
+            sequence: service.initial_preferences.sequence_hotkey.clone(),
+            quick: service.initial_preferences.quick_paste_enabled,
+        };
         #[cfg(windows)]
         let win_v_replacement = clipboard_platform::win_v::is_replaced()
             .inspect_err(|error| tracing::warn!(%error, "Could not read Win+V replacement"))
@@ -90,11 +95,8 @@ impl ClipboardView {
                 }
             }
         });
-        let quick_paste_enabled = service.initial_preferences.quick_paste_enabled;
-        let paste_shortcuts = service.initial_preferences.paste_shortcuts.clone();
         let initial_dedup_strategy = service.initial_preferences.dedup_strategy;
         let initial_restore_clipboard = service.initial_preferences.restore_clipboard;
-        let initial_sequence_hotkey = service.initial_preferences.sequence_hotkey.clone();
         let initial_batch_hotkey = service.initial_preferences.batch_hotkey.clone();
         let (paste_hotkey_sender, paste_receiver) = async_channel::bounded(16);
         let (sequence_hotkey_sender, sequence_receiver) =
@@ -460,14 +462,8 @@ impl ClipboardView {
             language,
             language_pending: false,
             global_shortcuts: PendingPref::new(global_shortcuts),
-            hotkey_choice,
-            hotkey_pending: false,
+            shortcuts,
             shortcut_change: None,
-            quick_paste_enabled,
-            quick_paste_pending_setting: false,
-            quick_paste_registration_warning: None,
-            paste_shortcuts,
-            paste_shortcuts_pending: None,
             paste_shortcut_status: None,
             autostart: PendingPref::new(autostart.unwrap_or(false)),
             data_size: None,
@@ -493,9 +489,7 @@ impl ClipboardView {
             paste_move_to_top: PendingPref::new(paste_move_to_top),
             dedup_strategy: PendingPref::new(initial_dedup_strategy),
             restore_clipboard: PendingPref::new(initial_restore_clipboard),
-            sequence_hotkey: initial_sequence_hotkey,
             batch_hotkey: PendingPref::new(initial_batch_hotkey),
-            sequence_hotkey_pending: false,
             display: PendingPref::new(display),
             todo_preference: PendingPref::new(todo_preference),
             retention_saved,

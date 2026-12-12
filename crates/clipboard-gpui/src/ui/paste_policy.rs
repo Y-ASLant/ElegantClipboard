@@ -13,7 +13,8 @@ impl ClipboardView {
 
     pub(super) fn paste_wait_for_slot(&self, slot: u8, favorite: bool) -> PasteWaitPolicy {
         let trigger = self
-            .paste_shortcuts
+            .shortcuts
+            .slots
             .slot(favorite, slot)
             .map(str::to_string);
         self.paste_wait_for_hotkey(trigger)
@@ -21,7 +22,7 @@ impl ClipboardView {
 
     pub(super) fn paste_wait_for_sequence(&self) -> PasteWaitPolicy {
         let trigger =
-            (!self.sequence_hotkey.trim().is_empty()).then(|| self.sequence_hotkey.clone());
+            (!self.shortcuts.sequence.trim().is_empty()).then(|| self.shortcuts.sequence.clone());
         self.paste_wait_for_hotkey(trigger)
     }
 

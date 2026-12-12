@@ -23,7 +23,7 @@ impl SettingsWindowView {
                 self.setting(
                     ("快速粘贴快捷键", "Quick paste shortcuts"),
                     self.owner_switch(
-                        |owner| owner.quick_paste_enabled,
+                        |owner| owner.shortcuts.quick,
                         ClipboardView::select_quick_paste_enabled,
                     ),
                 ),

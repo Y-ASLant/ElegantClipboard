@@ -2,7 +2,7 @@ use super::*;
 
 impl ClipboardView {
     pub(super) fn start_sequence_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.global_shortcuts.value
+        if !self.global_shortcuts_active()
             || self.shortcut_change_pending()
             || self.batch_pending
             || self.paste_state.pending()
@@ -11,7 +11,7 @@ impl ClipboardView {
         {
             return;
         }
-        if self.sequence_hotkey.trim().is_empty() {
+        if self.shortcuts.sequence.trim().is_empty() {
             self.set_feedback_message(
                 tr(
                     self.language,
@@ -79,12 +79,12 @@ impl ClipboardView {
             let message = if self.language == LanguagePreference::English {
                 format!(
                     "Sequence paste: {remaining} left (advance with {})",
-                    self.sequence_hotkey
+                    self.shortcuts.sequence
                 )
             } else {
                 format!(
                     "序列粘贴中：剩余 {remaining} 条（推进键 {}）",
-                    self.sequence_hotkey
+                    self.shortcuts.sequence
                 )
             };
             self.set_feedback_message(message);

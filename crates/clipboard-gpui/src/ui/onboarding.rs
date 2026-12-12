@@ -258,11 +258,11 @@ impl ClipboardView {
         let language = self.language;
         match self.onboarding_step {
             OnboardingStep::Shortcut => {
-                let owner = cx.weak_entity();
-                let initial = self.hotkey_choice.clone();
                 let shortcut = self
                     .onboarding_shortcut
                     .get_or_insert_with(|| {
+                        let owner = cx.weak_entity();
+                        let initial = self.shortcuts.main.clone();
                         cx.new(|cx| shortcut::OnboardingShortcut::new(owner, initial, window, cx))
                     })
                     .clone();

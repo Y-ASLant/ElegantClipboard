@@ -1,3 +1,4 @@
+use super::shortcut_registration::ShortcutChangeKind;
 use super::update_events::UpdateCheck;
 use super::*;
 
@@ -146,7 +147,9 @@ impl ClipboardView {
             Event::GlobalShortcutsEnabledSaved(result) => {
                 self.apply_global_shortcuts_saved(result, cx)
             }
-            Event::HotkeySaved(result) => self.apply_hotkey_saved(result),
+            Event::HotkeySaved(result) => {
+                self.finish_shortcut_change(ShortcutChangeKind::Main, result.err())
+            }
             Event::WindowSizeSaved(result) => self.apply_window_size_saved(result),
             Event::PersistWindowSizeSaved(result) => {
                 self.apply_persist_window_size_saved(result, window, cx)
@@ -250,7 +253,9 @@ impl ClipboardView {
                 );
                 true
             }
-            Event::SequenceHotkeySaved(result) => self.apply_sequence_hotkey_saved(result),
+            Event::SequenceHotkeySaved(result) => {
+                self.finish_shortcut_change(ShortcutChangeKind::Sequence, result.err())
+            }
             Event::BatchHotkeySaved(result) => {
                 self.acknowledge_save(
                     result,
@@ -276,8 +281,12 @@ impl ClipboardView {
                     true
                 }
             },
-            Event::QuickPasteEnabledSaved(result) => self.apply_quick_paste_enabled_saved(result),
-            Event::PasteShortcutsSaved(result) => self.apply_paste_shortcuts_saved(result),
+            Event::QuickPasteEnabledSaved(result) => {
+                self.finish_shortcut_change(ShortcutChangeKind::Quick, result.err())
+            }
+            Event::PasteShortcutsSaved(result) => {
+                self.finish_shortcut_change(ShortcutChangeKind::Slots, result.err())
+            }
             Event::QuickPasteResolved { request_id, result } => {
                 self.apply_quick_paste_resolved(request_id, result, window, cx)
             }

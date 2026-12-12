@@ -1,68 +1,6 @@
-use super::shortcut_registration::ShortcutChangeKind;
 use super::*;
 
 impl ClipboardView {
-    pub(super) fn apply_hotkey_saved(&mut self, result: Result<HotkeyPreference, String>) -> bool {
-        let success = if self.hotkey_choice == HotkeyPreference::Disabled {
-            tr(
-                self.language,
-                "全局快捷键已关闭，可从托盘唤出窗口",
-                "The global shortcut is disabled; open the window from the tray.",
-            )
-            .into()
-        } else {
-            String::new()
-        };
-        self.finish_shortcut_change(
-            ShortcutChangeKind::Main,
-            result.map(|_| ()),
-            success,
-            tr(self.language, "快捷键保存失败", "Failed to save shortcut"),
-        )
-    }
-
-    pub(super) fn apply_sequence_hotkey_saved(&mut self, result: Result<String, String>) -> bool {
-        self.finish_shortcut_change(
-            ShortcutChangeKind::Sequence,
-            result.map(|_| ()),
-            String::new(),
-            tr(
-                self.language,
-                "保存序列粘贴推进键失败",
-                "Failed to save sequence paste advance key",
-            ),
-        )
-    }
-
-    pub(super) fn apply_quick_paste_enabled_saved(&mut self, result: Result<bool, String>) -> bool {
-        self.finish_shortcut_change(
-            ShortcutChangeKind::Quick,
-            result.map(|_| ()),
-            String::new(),
-            tr(
-                self.language,
-                "保存快速粘贴快捷键设置失败",
-                "Failed to save quick paste shortcuts setting",
-            ),
-        )
-    }
-
-    pub(super) fn apply_paste_shortcuts_saved(
-        &mut self,
-        result: Result<Box<PasteShortcutConfig>, String>,
-    ) -> bool {
-        self.finish_shortcut_change(
-            ShortcutChangeKind::Slots,
-            result.map(|_| ()),
-            String::new(),
-            tr(
-                self.language,
-                "保存快速粘贴槽位快捷键失败",
-                "Failed to save quick paste slot shortcut",
-            ),
-        )
-    }
-
     pub(super) fn apply_quick_paste_resolved(
         &mut self,
         request_id: u64,

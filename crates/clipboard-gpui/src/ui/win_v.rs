@@ -67,7 +67,7 @@ impl ClipboardView {
             return;
         }
         let previous = self.win_v_replacement;
-        let custom = self.hotkey_choice.clone();
+        let custom = self.shortcuts.main.clone();
         let events = self
             .global_shortcuts
             .value

@@ -11,7 +11,7 @@ impl SettingsWindowView {
             || crate::capabilities::paste_unavailable_reason(language).is_some();
         let table = self.shortcut_tables.slots.clone();
         let favorite = self.shortcut_tables.favorite(cx);
-        let slots = &state.paste_shortcuts;
+        let slots = &state.shortcuts.slots;
         let group = if favorite {
             &slots.favorites
         } else {

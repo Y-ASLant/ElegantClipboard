@@ -221,9 +221,10 @@ impl ClipboardView {
     fn render_batch_strip(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let can_merge_or_sequence =
             self.selected_ids.len() >= 2 && !self.batch_pending && !self.paste_state.pending();
-        let sequence_hotkey_off = self.sequence_hotkey.trim().is_empty();
+        let sequence_hotkey_off = self.shortcuts.sequence.trim().is_empty();
+        let listening = self.global_shortcuts_active();
         let sequence_ready = can_merge_or_sequence
-            && self.global_shortcuts.value
+            && listening
             && self.paste_state.target().is_some()
             && self._tray.is_some()
             && !sequence_hotkey_off;
@@ -232,7 +233,7 @@ impl ClipboardView {
         } else {
             tr(self.language, "合并复制", "Merge copy")
         };
-        let sequence_hint = if !self.global_shortcuts.value {
+        let sequence_hint = if !listening {
             tr(
                 self.language,
                 "请先开启快捷键监听",
@@ -249,9 +250,9 @@ impl ClipboardView {
         };
         let sequence_status = self.paste_state.sequence_remaining().map(|remaining| {
             if self.language == LanguagePreference::English {
-                format!("{remaining} left · {}", self.sequence_hotkey)
+                format!("{remaining} left · {}", self.shortcuts.sequence)
             } else {
-                format!("剩 {remaining} · {}", self.sequence_hotkey)
+                format!("剩 {remaining} · {}", self.shortcuts.sequence)
             }
         });
         let button_height = visual::CONTROL_HEIGHT - 2. * (visual::SPACE_1 + visual::BORDER_WIDTH);

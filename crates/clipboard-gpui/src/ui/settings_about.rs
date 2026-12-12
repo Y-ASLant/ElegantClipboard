@@ -281,31 +281,31 @@ fn about_shortcuts(
     };
     let disabled = tr(language, "未设置", "Not set");
     let open = match state.active_hotkey_choice() {
-        HotkeyPreference::Shortcut(value) => value.clone(),
-        HotkeyPreference::Disabled => String::new(),
+        HotkeyPreference::Shortcut(value) => value.as_str(),
+        HotkeyPreference::Disabled => "",
     };
-    let quick_paste = if state.quick_paste_enabled {
+    let quick_paste = if state.shortcuts.quick {
         state
-            .paste_shortcuts
+            .shortcuts
+            .slots
             .recent
             .iter()
             .find(|binding| !binding.is_empty())
-            .cloned()
-            .unwrap_or_default()
+            .map_or("", String::as_str)
     } else {
-        String::new()
+        ""
     };
-    let rows: [(SharedString, String); 4] = [
-        (tr(language, "唤出历史", "Open history").into(), open),
+    let rows = [
+        (tr(language, "唤出历史", "Open history"), open),
         (
-            tr(language, "多选", "Multi-select").into(),
-            state.batch_hotkey.value.clone(),
+            tr(language, "多选", "Multi-select"),
+            state.batch_hotkey.value.as_str(),
         ),
         (
-            tr(language, "序列粘贴推进", "Sequence paste").into(),
-            state.sequence_hotkey.clone(),
+            tr(language, "序列粘贴推进", "Sequence paste"),
+            state.shortcuts.sequence.as_str(),
         ),
-        (tr(language, "快速粘贴", "Quick paste").into(), quick_paste),
+        (tr(language, "快速粘贴", "Quick paste"), quick_paste),
     ];
     rows.into_iter()
         .map(|(label, binding)| {
@@ -323,7 +323,7 @@ fn about_shortcuts(
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
                 )
-                .child(shortcut_binding_display(&binding, disabled))
+                .child(shortcut_binding_display(binding, disabled))
                 .into_any_element()
         })
         .collect()

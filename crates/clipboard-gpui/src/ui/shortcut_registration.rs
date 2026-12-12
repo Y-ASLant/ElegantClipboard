@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Clone, Debug, PartialEq, Eq))]
 pub(super) struct ShortcutConfig {
     pub(super) main: HotkeyPreference,
     pub(super) slots: PasteShortcutConfig,
@@ -27,20 +27,44 @@ pub(super) enum ShortcutChangeKind {
     Quick,
 }
 
-pub(super) struct ShortcutChange {
-    kind: ShortcutChangeKind,
-    previous: ShortcutConfig,
-    candidate: ShortcutConfig,
+pub(super) enum ShortcutEdit {
+    Main(HotkeyPreference),
+    Slots(Box<PasteShortcutConfig>),
+    Sequence(String),
+    Quick(bool),
 }
 
-impl ShortcutChange {
-    fn config_after_save(&self, saved: bool) -> &ShortcutConfig {
-        if saved {
-            &self.candidate
-        } else {
-            &self.previous
+impl ShortcutEdit {
+    fn kind(&self) -> ShortcutChangeKind {
+        match self {
+            Self::Main(_) => ShortcutChangeKind::Main,
+            Self::Slots(_) => ShortcutChangeKind::Slots,
+            Self::Sequence(_) => ShortcutChangeKind::Sequence,
+            Self::Quick(_) => ShortcutChangeKind::Quick,
         }
     }
+
+    // 交换后 edit 持有旧值；校验、注册或持久化失败时，只需换回这一项。
+    fn swap_with(&mut self, config: &mut ShortcutConfig) -> bool {
+        fn swap<T: PartialEq>(value: &mut T, other: &mut T) -> bool {
+            if value == other {
+                return false;
+            }
+            std::mem::swap(value, other);
+            true
+        }
+        match self {
+            Self::Main(key) => swap(key, &mut config.main),
+            Self::Slots(slots) => swap(slots.as_mut(), &mut config.slots),
+            Self::Sequence(key) => swap(key, &mut config.sequence),
+            Self::Quick(enabled) => swap(enabled, &mut config.quick),
+        }
+    }
+}
+
+pub(super) struct ShortcutChange {
+    previous: ShortcutEdit,
+    warning: Option<String>,
 }
 
 impl ClipboardView {
@@ -52,154 +76,145 @@ impl ClipboardView {
         self.global_shortcuts.pending || self.shortcut_change.is_some()
     }
 
-    pub(super) fn shortcut_config(&self) -> ShortcutConfig {
-        ShortcutConfig {
-            main: self.hotkey_choice.clone(),
-            slots: self.paste_shortcuts.clone(),
-            sequence: self.sequence_hotkey.clone(),
-            quick: self.quick_paste_enabled,
+    pub(super) fn main_hotkey_pending(&self) -> bool {
+        self.shortcut_change
+            .as_ref()
+            .is_some_and(|change| matches!(change.previous, ShortcutEdit::Main(_)))
+    }
+
+    pub(super) fn refresh_main_hotkey(&mut self) -> anyhow::Result<()> {
+        self.hotkey = None;
+        let choice = self.active_hotkey_choice();
+        if self.global_shortcuts_active() && *choice != HotkeyPreference::Disabled {
+            self.hotkey = Some(Hotkey::start(choice, self.hotkey_sender.clone())?);
         }
+        Ok(())
     }
 
-    fn apply_shortcut_config(&mut self, config: &ShortcutConfig) {
-        self.hotkey_choice = config.main.clone();
-        self.paste_shortcuts = config.slots.clone();
-        self.sequence_hotkey = config.sequence.clone();
-        self.quick_paste_enabled = config.quick;
-    }
-
-    /// 先释放整组旧注册，再按候选值注册，避免推进键与自身注册冲突。
-    fn register_shortcut_change(
+    fn register_paste_hotkeys(
         &mut self,
-        kind: ShortcutChangeKind,
-        next: &ShortcutConfig,
-        previous: &ShortcutConfig,
+        previous: Option<&ShortcutEdit>,
     ) -> anyhow::Result<Option<String>> {
-        if !self.global_shortcuts_active() {
-            return Ok(None);
-        }
-        if kind == ShortcutChangeKind::Main {
-            self.hotkey = None;
-            if next.main != HotkeyPreference::Disabled {
-                self.hotkey = Some(Hotkey::start(&next.main, self.hotkey_sender.clone())?);
-            }
-            return Ok(None);
-        }
         self.paste_hotkeys = None;
-        if !self.monitoring {
+        if !self.monitoring || !self.global_shortcuts_active() {
+            return Ok(None);
+        }
+        let config = &self.shortcuts;
+        if !config.quick && config.sequence.is_empty() {
             return Ok(None);
         }
         let (hotkeys, warnings) = PasteHotkeys::start(
             self.paste_hotkey_sender.clone(),
             self.sequence_hotkey_sender.clone(),
-            &next.slots,
-            &next.sequence,
-            next.quick,
+            &config.slots,
+            &config.sequence,
+            config.quick,
             self.paste_slots_allow_repeat(),
-            &next.main,
+            &config.main,
         )?;
-        // 推进键失败不能被可用的槽位掩盖；修改槽位失败也必须拒绝保存。
-        let failures: Vec<_> = warnings
-            .iter()
-            .filter(|warning| {
-                warning.slot == 0
-                    || (kind == ShortcutChangeKind::Slots
-                        && next.slots.slot(warning.favorite, warning.slot)
-                            != previous.slots.slot(warning.favorite, warning.slot))
-            })
-            .map(ToString::to_string)
-            .collect();
-        if !failures.is_empty() {
-            drop(hotkeys);
-            anyhow::bail!(failures.join("; "));
+        // 编辑时拒绝保存失败的推进键或改动的槽位；启动和回滚时保留其余可用注册。
+        if let Some(previous) = previous {
+            let failures: Vec<_> = warnings
+                .iter()
+                .filter(|warning| {
+                    warning.slot == 0
+                        || matches!(previous, ShortcutEdit::Slots(slots)
+                            if config.slots.slot(warning.favorite, warning.slot)
+                                != slots.slot(warning.favorite, warning.slot))
+                })
+                .map(|warning| warning.message.as_str())
+                .collect();
+            if !failures.is_empty() {
+                anyhow::bail!(failures.join("; "));
+            }
         }
         self.paste_hotkeys = Some(hotkeys);
         Ok(paste_registration_summary(self.language, &warnings))
     }
 
-    fn restore_shortcut_registration(&mut self, change: &ShortcutChange) -> Option<String> {
-        self.register_shortcut_change(change.kind, &change.previous, &change.previous)
+    pub(super) fn refresh_paste_hotkey_registration(&mut self) -> Option<String> {
+        self.register_paste_hotkeys(None)
             .unwrap_or_else(|error| Some(error.to_string()))
     }
 
-    pub(super) fn begin_shortcut_change(
-        &mut self,
-        kind: ShortcutChangeKind,
-        next: ShortcutConfig,
-        cx: &mut Context<Self>,
-    ) {
+    fn restore_shortcut(&mut self, mut previous: ShortcutEdit) {
+        previous.swap_with(&mut self.shortcuts);
+        let warning = if matches!(previous, ShortcutEdit::Main(_)) {
+            self.refresh_main_hotkey()
+                .err()
+                .map(|error| error.to_string())
+        } else {
+            self.refresh_paste_hotkey_registration()
+        };
+        if let Some(warning) = warning {
+            self.message.push_str("; ");
+            self.message.push_str(&warning);
+        }
+    }
+
+    fn shortcut_error(&mut self, kind: ShortcutChangeKind) {
+        self.is_error = true;
+        if kind == ShortcutChangeKind::Slots {
+            self.paste_shortcut_status = Some((self.message.clone(), true));
+        }
+    }
+
+    pub(super) fn begin_shortcut_change(&mut self, mut edit: ShortcutEdit, cx: &mut Context<Self>) {
         if self.shortcut_change_pending() {
             return;
         }
-        let previous = self.shortcut_config();
-        if next == previous
-            && (kind != ShortcutChangeKind::Main
-                || !self.global_shortcuts.value
-                || next.main == HotkeyPreference::Disabled
-                || self.hotkey.is_some())
-        {
+        let kind = edit.kind();
+        let retry_main = kind == ShortcutChangeKind::Main
+            && self.global_shortcuts_active()
+            && self.shortcuts.main != HotkeyPreference::Disabled
+            && self.hotkey.is_none();
+        if !edit.swap_with(&mut self.shortcuts) && !retry_main {
             return;
         }
-        if let Err(error) = next.validate() {
+        if let Err(error) = self.shortcuts.validate() {
+            edit.swap_with(&mut self.shortcuts);
             self.set_feedback_message(error.to_string());
-            self.is_error = true;
-            if kind == ShortcutChangeKind::Slots {
-                self.paste_shortcut_status = Some((self.message.clone(), true));
-            }
+            self.shortcut_error(kind);
             cx.notify();
             return;
         }
-        if kind == ShortcutChangeKind::Sequence {
-            self.cancel_sequence(cx);
-        }
-        let change = ShortcutChange {
-            kind,
-            previous,
-            candidate: next,
+        let registration = if kind == ShortcutChangeKind::Main {
+            self.onboarding_hotkey_used = false;
+            self.refresh_main_hotkey().map(|()| None)
+        } else {
+            if kind == ShortcutChangeKind::Sequence {
+                self.cancel_sequence(cx);
+            }
+            self.register_paste_hotkeys(Some(&edit))
         };
-        let warning = match self.register_shortcut_change(kind, &change.candidate, &change.previous)
-        {
+        let warning = match registration {
             Ok(warning) => warning,
             Err(error) => {
-                let restore_error = self.restore_shortcut_registration(&change);
                 self.set_feedback_message(error.to_string());
-                if let Some(error) = restore_error {
-                    self.message.push_str(&format!("; {error}"));
-                }
-                self.is_error = true;
-                if kind == ShortcutChangeKind::Slots {
-                    self.paste_shortcut_status = Some((self.message.clone(), true));
-                }
+                self.restore_shortcut(edit);
+                self.shortcut_error(kind);
                 cx.notify();
                 return;
             }
         };
         let command = match kind {
-            ShortcutChangeKind::Main => Command::SetHotkey(change.candidate.main.clone()),
+            ShortcutChangeKind::Main => Command::SetHotkey(self.shortcuts.main.clone()),
             ShortcutChangeKind::Slots => {
-                Command::SetPasteShortcuts(Box::new(change.candidate.slots.clone()))
+                Command::SetPasteShortcuts(Box::new(self.shortcuts.slots.clone()))
             }
             ShortcutChangeKind::Sequence => {
-                Command::SetSequenceHotkey(change.candidate.sequence.clone())
+                Command::SetSequenceHotkey(self.shortcuts.sequence.clone())
             }
-            ShortcutChangeKind::Quick => Command::SetQuickPasteEnabled(change.candidate.quick),
+            ShortcutChangeKind::Quick => Command::SetQuickPasteEnabled(self.shortcuts.quick),
         };
         if self.send(command, cx) {
-            self.apply_shortcut_config(&change.candidate);
-            self.hotkey_pending = kind == ShortcutChangeKind::Main;
-            self.sequence_hotkey_pending = kind == ShortcutChangeKind::Sequence;
-            self.quick_paste_pending_setting = kind == ShortcutChangeKind::Quick;
-            self.paste_shortcuts_pending =
-                (kind == ShortcutChangeKind::Slots).then(|| change.previous.slots.clone());
-            self.quick_paste_registration_warning = warning;
-            self.shortcut_change = Some(change);
+            self.shortcut_change = Some(ShortcutChange {
+                previous: edit,
+                warning,
+            });
         } else {
-            if let Some(error) = self.restore_shortcut_registration(&change) {
-                self.message.push_str(&format!("; {error}"));
-            }
-            if kind == ShortcutChangeKind::Slots {
-                self.paste_shortcut_status = Some((self.message.clone(), true));
-            }
+            self.restore_shortcut(edit);
+            self.shortcut_error(kind);
         }
         cx.notify();
     }
@@ -207,51 +222,56 @@ impl ClipboardView {
     pub(super) fn finish_shortcut_change(
         &mut self,
         kind: ShortcutChangeKind,
-        result: Result<(), String>,
-        success: String,
-        failure: &str,
+        error: Option<String>,
     ) -> bool {
-        if !self
+        let Some(change) = self
             .shortcut_change
-            .as_ref()
-            .is_some_and(|change| change.kind == kind)
-        {
-            return false;
-        }
-        let Some(change) = self.shortcut_change.take() else {
+            .take_if(|change| change.previous.kind() == kind)
+        else {
             return false;
         };
-        self.apply_shortcut_config(change.config_after_save(result.is_ok()));
-        self.hotkey_pending = false;
-        self.sequence_hotkey_pending = false;
-        self.quick_paste_pending_setting = false;
-        self.paste_shortcuts_pending = None;
-        match result {
-            Ok(()) => {
-                let warning = self.quick_paste_registration_warning.take();
-                if let Some(warning) = warning {
-                    self.is_error = true;
-                    self.set_feedback_message(warning);
-                } else {
-                    self.is_error = false;
-                    if !success.is_empty() {
-                        self.set_feedback_message(success);
-                    } else if kind == ShortcutChangeKind::Slots {
-                        self.paste_shortcut_status = None;
-                    }
+        if let Some(error) = error {
+            let failure = match kind {
+                ShortcutChangeKind::Main => {
+                    tr(self.language, "快捷键保存失败", "Failed to save shortcut")
                 }
-            }
-            Err(error) => {
-                self.quick_paste_registration_warning = None;
-                let restore_error = self.restore_shortcut_registration(&change);
-                self.set_feedback_message(format!("{failure}: {error}"));
-                if let Some(error) = restore_error {
-                    self.message.push_str(&format!("; {error}"));
-                }
-                self.is_error = true;
-                if kind == ShortcutChangeKind::Slots {
-                    self.paste_shortcut_status = Some((self.message.clone(), true));
-                }
+                ShortcutChangeKind::Sequence => tr(
+                    self.language,
+                    "保存序列粘贴推进键失败",
+                    "Failed to save sequence paste advance key",
+                ),
+                ShortcutChangeKind::Quick => tr(
+                    self.language,
+                    "保存快速粘贴快捷键设置失败",
+                    "Failed to save quick paste shortcuts setting",
+                ),
+                ShortcutChangeKind::Slots => tr(
+                    self.language,
+                    "保存快速粘贴槽位快捷键失败",
+                    "Failed to save quick paste slot shortcut",
+                ),
+            };
+            self.set_feedback_message(format!("{failure}: {error}"));
+            self.restore_shortcut(change.previous);
+            self.shortcut_error(kind);
+        } else if let Some(warning) = change.warning {
+            self.is_error = true;
+            self.set_feedback_message(warning);
+        } else {
+            self.is_error = false;
+            if kind == ShortcutChangeKind::Slots {
+                self.paste_shortcut_status = None;
+            } else if kind == ShortcutChangeKind::Main
+                && self.shortcuts.main == HotkeyPreference::Disabled
+            {
+                self.set_feedback_message(
+                    tr(
+                        self.language,
+                        "唤出快捷键已关闭，可从托盘唤出窗口",
+                        "The open shortcut is disabled; open the window from the tray.",
+                    )
+                    .into(),
+                );
             }
         }
         true
@@ -272,56 +292,40 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn quick_enable_uses_candidate_flag_and_disable_preserves_sequence() {
-        let previous = config();
-        let candidate = ShortcutConfig {
-            quick: true,
-            ..previous.clone()
-        };
-        let change = ShortcutChange {
-            kind: ShortcutChangeKind::Quick,
-            previous: previous.clone(),
-            candidate: candidate.clone(),
-        };
-        assert!(change.config_after_save(true).quick);
-        assert_eq!(change.config_after_save(false), &previous);
-        let disable = ShortcutChange {
-            kind: ShortcutChangeKind::Quick,
-            previous: candidate,
-            candidate: previous.clone(),
-        };
-        assert!(!disable.config_after_save(true).quick);
-        assert_eq!(disable.config_after_save(true).sequence, "Ctrl+Shift+G");
-        assert!(disable.config_after_save(false).quick);
+    fn quick_toggle_preserves_bindings_and_ignores_repeated_values() {
+        let mut current = config();
+        current.slots.set_slot(true, 3, "Alt+3".into()).unwrap();
+        let original = current.clone();
+        assert!(ShortcutEdit::Quick(true).swap_with(&mut current));
+        assert!(current.quick);
+        assert!(!ShortcutEdit::Quick(true).swap_with(&mut current));
+        assert!(ShortcutEdit::Quick(false).swap_with(&mut current));
+        assert_eq!(current, original);
     }
 
     #[::core::prelude::v1::test]
-    fn failed_main_slot_and_sequence_saves_restore_the_previous_configuration() {
-        let previous = config();
-        for kind in [
-            ShortcutChangeKind::Main,
-            ShortcutChangeKind::Slots,
-            ShortcutChangeKind::Sequence,
+    fn failed_edits_restore_the_affected_binding_without_reverting_other_settings() {
+        let mut original = config();
+        original.slots.set_slot(false, 1, "Alt+1".into()).unwrap();
+        let mut slots = original.slots.clone();
+        slots.set_slot(false, 1, "Alt+9".into()).unwrap();
+        for mut edit in [
+            ShortcutEdit::Main(HotkeyPreference::Disabled),
+            ShortcutEdit::Slots(Box::new(slots)),
+            ShortcutEdit::Sequence("Ctrl+Alt+F8".into()),
         ] {
-            let mut candidate = previous.clone();
-            match kind {
-                ShortcutChangeKind::Main => {
-                    candidate.main = HotkeyPreference::Shortcut("Ctrl+Alt+F8".into())
+            let mut current = original.clone();
+            assert!(edit.swap_with(&mut current));
+            assert_ne!(current, original);
+            current.quick = true;
+            edit.swap_with(&mut current);
+            assert_eq!(
+                current,
+                ShortcutConfig {
+                    quick: true,
+                    ..original.clone()
                 }
-                ShortcutChangeKind::Slots => candidate
-                    .slots
-                    .set_slot(false, 1, "Ctrl+Alt+F8".into())
-                    .unwrap(),
-                ShortcutChangeKind::Sequence => candidate.sequence = "Ctrl+Alt+F8".into(),
-                ShortcutChangeKind::Quick => unreachable!(),
-            }
-            let change = ShortcutChange {
-                kind,
-                previous: previous.clone(),
-                candidate: candidate.clone(),
-            };
-            assert_eq!(change.config_after_save(false), &previous);
-            assert_eq!(change.config_after_save(true), &candidate);
+            );
         }
     }
 
