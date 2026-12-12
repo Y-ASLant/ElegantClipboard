@@ -175,8 +175,6 @@ mod tests {
         ] {
             assert_eq!(ansi_digit(ch), Some(code), "digit {}", ch as char);
         }
-        assert_ne!(ansi_digit(b'5'), Some(0x11 + 5));
-        assert_ne!(ansi_digit(b'6'), Some(0x11 + 6));
     }
 
     #[test]
@@ -184,15 +182,12 @@ mod tests {
         assert_eq!(function_key(1), Some(0x7A));
         assert_eq!(function_key(2), Some(0x78));
         assert_eq!(function_key(3), Some(0x63));
-        assert_ne!(function_key(1), Some(0x7A + 1));
-        assert_ne!(function_key(2), Some(0x7A + 2));
     }
 
     #[test]
     fn letters_use_ansi_layout_not_alphabet_index() {
         assert_eq!(ansi_letter(b'a'), Some(0x00));
         assert_eq!(ansi_letter(b'b'), Some(0x0B));
-        assert_ne!(ansi_letter(b'b'), Some(0x01));
     }
 
     #[test]

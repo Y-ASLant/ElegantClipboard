@@ -11,23 +11,17 @@ fn normalize_text_removes_invisible_chars_and_trailing_whitespace() {
 }
 
 #[test]
-fn normalize_empty_string() {
-    assert_eq!(normalize_semantic_text(""), "");
+fn normalization_collapses_blank_input() {
+    for input in ["", "  \t\n\r\n  "] {
+        assert_eq!(normalize_semantic_text(input), "", "{input:?}");
+    }
 }
 
 #[test]
-fn normalize_whitespace_only() {
-    assert_eq!(normalize_semantic_text("  \t\n\r\n  "), "");
-}
-
-#[test]
-fn normalize_preserves_cjk() {
-    assert_eq!(normalize_semantic_text("你好世界"), "你好世界");
-}
-
-#[test]
-fn normalize_preserves_emoji() {
-    assert_eq!(normalize_semantic_text("hello 🎉 world"), "hello 🎉 world");
+fn normalization_preserves_unicode_text() {
+    for input in ["你好世界", "hello 🎉 world"] {
+        assert_eq!(normalize_semantic_text(input), input);
+    }
 }
 
 #[test]
@@ -183,14 +177,23 @@ fn rtf_truncated_controls_and_groups_terminate() {
 }
 
 #[test]
-fn rtf_strips_rsid_and_inrsid() {
-    let rtf = br"{\rtf1\ansi hello\rsid12345 \insrsid67890 world}";
-    let cleaned = normalize_rtf_for_hash(rtf);
-    let s = String::from_utf8(cleaned).unwrap();
-    assert!(!s.contains("rsid12345"));
-    assert!(!s.contains("insrsid67890"));
-    assert!(s.contains("hello"));
-    assert!(s.contains("world"));
+fn rtf_strips_volatile_word_controls_without_losing_text() {
+    for (input, expected) in [
+        (
+            r"{\rtf1\ansi hello\rsid12345 \insrsid67890 world}",
+            r"{\rtf1\ansi hello  world}",
+        ),
+        (
+            r"{\rtf1\ansi hello\mdispDef1 world}",
+            r"{\rtf1\ansi helloworld}",
+        ),
+    ] {
+        assert_eq!(
+            normalize_rtf_for_hash(input.as_bytes()),
+            expected.as_bytes(),
+            "{input}"
+        );
+    }
 }
 
 #[test]
@@ -202,16 +205,6 @@ fn rtf_preserves_rsid_without_digits() {
     assert!(s.contains("rsidtbl"), "rsidtbl should be preserved");
     assert!(s.contains("rsidroot"), "rsidroot should be preserved");
     assert!(!s.contains("rsid12345"), "rsid12345 should be stripped");
-}
-
-#[test]
-fn rtf_strips_mdispdef1() {
-    let rtf = br"{\rtf1\ansi hello\mdispDef1 world}";
-    let cleaned = normalize_rtf_for_hash(rtf);
-    let s = String::from_utf8(cleaned).unwrap();
-    assert!(!s.contains("mdispDef1"));
-    assert!(s.contains("hello"));
-    assert!(s.contains("world"));
 }
 
 #[test]

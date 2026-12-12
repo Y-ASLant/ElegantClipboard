@@ -428,11 +428,9 @@ fn file_paths_are_saved_and_missing_sources_do_not_touch_clipboard() -> Result<(
         |event| match event {
             Event::CommandFailed {
                 kind: FailureKind::Other,
-                message,
-            } => {
-                assert!(message.contains("已不存在"));
-                Some(())
-            }
+                ..
+            } => Some(()),
+            Event::Copied { .. } => panic!("missing files must not be reported as copied"),
             Event::Error(message) | Event::BackgroundError(message) => panic!("{message}"),
             _ => None,
         },

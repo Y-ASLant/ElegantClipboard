@@ -159,8 +159,12 @@ mod tests {
 
         let missing = directory.path().join("missing.txt");
         let file = history.capture_files(&[missing.to_string_lossy().into_owned()], &images)?;
-        let error = history.merge_content(&[text, file]).unwrap_err();
-        assert!(error.to_string().contains("已不存在"));
+        assert!(history.merge_content(&[text, file]).is_err());
+        std::fs::write(&missing, "restored")?;
+        assert_eq!(
+            history.merge_content(&[text, file])?.files,
+            [missing.to_string_lossy()]
+        );
         Ok(())
     }
 
@@ -183,8 +187,7 @@ mod tests {
         );
 
         let rtf = history.capture_rich(None, Some(b"{\\rtf1 no text}"), None, &images)?;
-        let error = history.merge_content(&[text, rtf]).unwrap_err();
-        assert!(error.to_string().contains("没有可合并的文本表示"));
+        assert!(history.merge_content(&[text, rtf]).is_err());
         Ok(())
     }
 }

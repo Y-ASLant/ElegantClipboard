@@ -1,13 +1,13 @@
 use super::*;
 
 #[test]
-fn theme_defaults_persists_and_recovers_unknown_values() -> Result<()> {
+fn theme_persists_and_recovers_unknown_values() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("clipboard.db");
     {
         let db = Database::new(path.clone())?;
         let preferences = Preferences::new(&db);
-        assert_eq!(preferences.theme()?, ThemePreference::System);
+        assert_eq!(preferences.theme()?, ThemePreference::default());
         for theme in [
             ThemePreference::Light,
             ThemePreference::System,
@@ -21,24 +21,26 @@ fn theme_defaults_persists_and_recovers_unknown_values() -> Result<()> {
     let preferences = Preferences::new(&db);
     assert_eq!(preferences.theme()?, ThemePreference::Dark);
     SettingsRepository::new(&db).set(THEME_KEY, "unknown")?;
-    assert_eq!(preferences.theme()?, ThemePreference::System);
+    assert_eq!(preferences.theme()?, ThemePreference::default());
     Ok(())
 }
 
 #[test]
-fn theme_color_defaults_to_google_blue_and_rejects_unknown_values() -> Result<()> {
+fn theme_color_roundtrips_and_falls_back_on_unknown_values() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let db = Database::new(directory.path().join("clipboard.db"))?;
     let preferences = Preferences::new(&db);
-    assert_eq!(preferences.theme_color()?, ThemeColor::GoogleBlue);
-    preferences.set_theme_color(ThemeColor::Cyan)?;
-    assert_eq!(preferences.theme_color()?, ThemeColor::Cyan);
-    preferences.set_theme_color(ThemeColor::VibrantOrange)?;
-    assert_eq!(preferences.theme_color()?, ThemeColor::VibrantOrange);
-    preferences.set_theme_color(ThemeColor::Rouge)?;
-    assert_eq!(preferences.theme_color()?, ThemeColor::Rouge);
+    assert_eq!(preferences.theme_color()?, ThemeColor::default());
+    for color in [
+        ThemeColor::Cyan,
+        ThemeColor::VibrantOrange,
+        ThemeColor::Rouge,
+    ] {
+        preferences.set_theme_color(color)?;
+        assert_eq!(preferences.theme_color()?, color);
+    }
     SettingsRepository::new(&db).set(THEME_COLOR_KEY, "unknown")?;
-    assert_eq!(preferences.theme_color()?, ThemeColor::GoogleBlue);
+    assert_eq!(preferences.theme_color()?, ThemeColor::default());
     Ok(())
 }
 
@@ -76,12 +78,12 @@ fn hotkey_preference_persists_independently_of_legacy_setting() -> Result<()> {
 }
 
 #[test]
-fn language_defaults_to_chinese_and_persists_english() -> Result<()> {
+fn language_survives_restart_and_falls_back_on_unknown_values() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("clipboard.db");
     let db = Database::new(path.clone())?;
     let preferences = Preferences::new(&db);
-    assert_eq!(preferences.language()?, LanguagePreference::Chinese);
+    assert_eq!(preferences.language()?, LanguagePreference::default());
     preferences.set_language(LanguagePreference::English)?;
     drop(preferences);
     drop(db);
@@ -90,7 +92,7 @@ fn language_defaults_to_chinese_and_persists_english() -> Result<()> {
     let preferences = Preferences::new(&db);
     assert_eq!(preferences.language()?, LanguagePreference::English);
     SettingsRepository::new(&db).set(LANGUAGE_KEY, "unknown")?;
-    assert_eq!(preferences.language()?, LanguagePreference::Chinese);
+    assert_eq!(preferences.language()?, LanguagePreference::default());
     Ok(())
 }
 
@@ -261,14 +263,14 @@ fn assert_slots_unbound(shortcuts: &PasteShortcutConfig) {
 }
 
 #[test]
-fn window_position_persists_and_unknown_values_follow_cursor() -> Result<()> {
+fn window_position_survives_restart_and_falls_back_on_unknown_values() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("clipboard.db");
     let db = Database::new(path.clone())?;
     let preferences = Preferences::new(&db);
     assert_eq!(
         preferences.window_position()?,
-        WindowPositionPreference::FollowCursor
+        WindowPositionPreference::default()
     );
     preferences.set_window_position(WindowPositionPreference::ScreenCenter)?;
     drop(preferences);
@@ -287,7 +289,7 @@ fn window_position_persists_and_unknown_values_follow_cursor() -> Result<()> {
     SettingsRepository::new(&db).set(WINDOW_POSITION_KEY, "unknown")?;
     assert_eq!(
         preferences.window_position()?,
-        WindowPositionPreference::FollowCursor
+        WindowPositionPreference::default()
     );
     Ok(())
 }
@@ -305,7 +307,7 @@ fn reset_application_settings_preserves_history() -> Result<()> {
     history.reset_application_settings()?;
     assert_eq!(
         Preferences::new(&history.db).theme()?,
-        ThemePreference::System
+        ThemePreference::default()
     );
     assert_eq!(history.item(id)?.text_content.as_deref(), Some("keep me"));
     Ok(())

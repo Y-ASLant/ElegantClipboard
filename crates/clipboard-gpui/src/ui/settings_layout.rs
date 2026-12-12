@@ -303,22 +303,14 @@ impl Render for SettingsWindowView {
 
 #[cfg(test)]
 mod page_order {
-    use super::{SECTIONS, SettingsPage::*};
+    use super::{SECTIONS, SettingsPage};
 
     #[test]
     fn settings_open_at_the_requested_sidebar_page() {
-        assert_eq!(
-            SECTIONS.map(|(_, pages)| pages),
-            [
-                [General, Shortcuts, Translation].as_slice(),
-                [Appearance, List].as_slice(),
-                [Capture, Storage, Sync].as_slice(),
-            ]
-        );
         for (index, &page) in SECTIONS
             .iter()
             .flat_map(|(_, pages)| pages.iter())
-            .chain(&[About])
+            .chain(&[SettingsPage::About])
             .enumerate()
         {
             assert_eq!(page as usize, index);

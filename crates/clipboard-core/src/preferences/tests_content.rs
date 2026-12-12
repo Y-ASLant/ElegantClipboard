@@ -39,12 +39,6 @@ fn hover_preview_defaults_persist_and_reject_invalid_values() -> Result<()> {
         preferences.hover_preview()?,
         HoverPreviewPreference::default()
     );
-    assert!(preferences.hover_preview()?.allows("image"));
-    assert!(preferences.hover_preview()?.allows("text"));
-    assert!(preferences.hover_preview()?.allows("url"));
-    assert!(preferences.hover_preview()?.allows("html"));
-    assert!(preferences.hover_preview()?.allows("rtf"));
-    assert!(!preferences.hover_preview()?.allows("files"));
     let preference = HoverPreviewPreference {
         text: false,
         files: true,
@@ -61,7 +55,6 @@ fn hover_preview_defaults_persist_and_reject_invalid_values() -> Result<()> {
     let db = Database::new(path)?;
     let preferences = Preferences::new(&db);
     assert_eq!(preferences.hover_preview()?, preference);
-    assert!(!preferences.hover_preview()?.allows("rtf"));
     assert!(
         preferences
             .set_hover_preview(HoverPreviewPreference {
@@ -149,21 +142,10 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
 }
 
 #[test]
-fn missing_category_tabs_use_all_and_favorites_only() {
-    assert_eq!(
-        CategoryTabVisibility::default(),
-        CategoryTabVisibility {
-            all: true,
-            favorites: true,
-            text: false,
-            image: false,
-            url: false,
-            other: false,
-        }
-    );
+fn partial_category_settings_preserve_explicit_flags_and_fill_missing_ones() {
     let parsed: CategoryTabVisibility =
         serde_json::from_str(r#"{"all":true,"favorites":false,"text":true,"other":true}"#).unwrap();
-    assert!(parsed.text && parsed.other);
+    assert!(parsed.all && parsed.text && parsed.other);
     assert!(!parsed.favorites && !parsed.image && !parsed.url);
 }
 

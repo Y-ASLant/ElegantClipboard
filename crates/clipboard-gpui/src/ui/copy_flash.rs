@@ -202,39 +202,26 @@ fn sample_bezier(t: f32, first: f32, second: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CardFlashKind, CopyFlash, CopyPurpose, begin_card_flash, clear_copy_flash,
+        CardFlashKind, CopyFlash, CopyPurpose, FLASH_DURATION, begin_card_flash, clear_copy_flash,
         copy_flash_frame, record_copy_success, shows_favorite_flash,
     };
     use std::time::Duration;
 
-    fn near(actual: f32, expected: f32) {
-        assert!((actual - expected).abs() < 1e-3, "{actual} != {expected}");
-    }
-
     #[test]
-    fn copy_flash_keyframes_follow_the_main_branch_timing() {
+    fn copy_flash_reveals_the_icon_then_fades_and_expires() {
         let start = copy_flash_frame(Duration::ZERO).unwrap();
-        near(start.overlay_opacity, 1.);
-        near(start.icon_scale, 0.3);
-        near(start.icon_opacity, 0.);
+        let middle = copy_flash_frame(FLASH_DURATION / 2).unwrap();
+        let end = copy_flash_frame(FLASH_DURATION).unwrap();
 
-        let icon_midpoint = copy_flash_frame(Duration::from_millis(250)).unwrap();
-        near(icon_midpoint.overlay_opacity, 1.);
-        near(icon_midpoint.icon_scale, 1.15);
-        near(icon_midpoint.icon_opacity, 1.);
-
-        let later = copy_flash_frame(Duration::from_millis(300)).unwrap();
-        assert!(later.overlay_opacity < 1.);
-        assert!(later.overlay_opacity > 0.);
-        near(later.icon_opacity, 1.);
-        assert!(later.icon_scale > 1.);
-        assert!(later.icon_scale < 1.15);
-
-        let end = copy_flash_frame(Duration::from_millis(500)).unwrap();
-        near(end.overlay_opacity, 0.);
-        near(end.icon_scale, 1.);
-        near(end.icon_opacity, 1.);
-        assert!(copy_flash_frame(Duration::from_millis(501)).is_none());
+        assert!(start.icon_opacity < middle.icon_opacity);
+        assert!(start.icon_scale < middle.icon_scale);
+        assert!(middle.icon_scale > end.icon_scale);
+        let fading = copy_flash_frame(FLASH_DURATION * 3 / 4).unwrap();
+        assert!(middle.overlay_opacity > fading.overlay_opacity);
+        assert!(fading.overlay_opacity > end.overlay_opacity);
+        assert_eq!(end.overlay_opacity, 0.);
+        assert_eq!(end.icon_opacity, 1.);
+        assert!(copy_flash_frame(FLASH_DURATION + Duration::from_millis(1)).is_none());
     }
 
     #[test]

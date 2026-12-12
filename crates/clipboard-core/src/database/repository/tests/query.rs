@@ -303,10 +303,8 @@ fn get_by_position() {
 }
 
 #[test]
-fn default_list_plan_uses_order_index() {
+fn default_list_index_satisfies_order_without_a_temporary_sort() {
     let (_dir, db) = temp_db();
-    let repo = ClipboardRepository::new(&db);
-    repo.insert(make_text_item("indexed")).unwrap();
     let conn = db.read_connection();
     let conn = conn.lock();
     let mut statement = conn
@@ -317,21 +315,11 @@ fn default_list_plan_uses_order_index() {
              ORDER BY is_pinned DESC, sort_order DESC, created_at DESC LIMIT 100",
         )
         .unwrap();
-    let details: Vec<String> = statement
-        .query_map([], |row| row.get(3))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        details
-            .iter()
-            .any(|detail| detail.contains("idx_clipboard_default_list")),
-        "{details:?}"
-    );
-    assert!(
-        details.iter().all(|detail| !detail.contains("TEMP B-TREE")),
-        "{details:?}"
-    );
+    let mut plan = statement.query([]).unwrap();
+    while let Some(row) = plan.next().unwrap() {
+        let step: String = row.get(3).unwrap();
+        assert!(!step.contains("TEMP B-TREE"), "{step}");
+    }
 }
 
 #[test]

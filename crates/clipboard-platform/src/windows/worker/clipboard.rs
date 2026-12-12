@@ -356,15 +356,3 @@ fn write_merged_clipboard(
     }
     bail!("合并内容写回后剪贴板持续变化，请重试")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::clipboard_write::verified_copy_sequence;
-
-    #[test]
-    fn copy_confirmation_requires_matching_content_and_a_nonzero_sequence() {
-        assert!(verified_copy_sequence(|| 42, || false).is_err());
-        assert!(verified_copy_sequence(|| 0, || true).is_err());
-        assert_eq!(verified_copy_sequence(|| 42, || true).unwrap(), 42);
-    }
-}

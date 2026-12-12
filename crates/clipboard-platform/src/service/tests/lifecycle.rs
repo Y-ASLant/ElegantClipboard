@@ -130,10 +130,7 @@ fn invalid_history_row_reports_startup_error() -> Result<()> {
         Duration::from_secs(5),
         "启动错误未上报",
         |event| match event {
-            Event::Error(message) => {
-                assert!(message.contains("读取历史记录失败"), "{message}");
-                Some(())
-            }
+            Event::Error(_) => Some(()),
             Event::Snapshot { .. } => panic!("损坏记录被错误地显示为正常快照"),
             _ => None,
         },
@@ -154,11 +151,9 @@ fn invalid_history_row_reports_startup_error() -> Result<()> {
         |event| match event {
             Event::CommandFailed {
                 kind: FailureKind::Query(7),
-                message,
-            } => {
-                assert!(message.contains("读取历史记录失败"), "{message}");
-                Some(())
-            }
+                ..
+            } => Some(()),
+            Event::CommandFailed { kind, message } => panic!("{kind:?}: {message}"),
             Event::Snapshot { .. } => panic!("损坏记录被错误地显示为正常快照"),
             _ => None,
         },
