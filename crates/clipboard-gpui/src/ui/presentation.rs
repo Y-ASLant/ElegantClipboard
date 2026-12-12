@@ -203,9 +203,7 @@ fn reset_scope_checkbox(
     scope: Rc<std::cell::Cell<ResetApplicationScope>>,
     set: impl Fn(&mut ResetApplicationScope, bool) + 'static,
 ) -> gpui_kit::component::checkbox::Checkbox {
-    use gpui_kit::component::checkbox::Checkbox;
-    Checkbox::new(id)
-        .label(label)
+    super::settings_kit::settings_checkbox(id, label)
         .checked(checked)
         .disabled(pending)
         .on_change(move |checked, window, _cx| {

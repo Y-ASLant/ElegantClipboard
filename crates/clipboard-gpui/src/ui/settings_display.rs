@@ -1,12 +1,11 @@
 use super::category_tabs::{CATEGORY_TAB_SPECS, category_tab_flags, set_category_tab_visible};
 use super::settings_common::{choice_tabs, owner_state};
 use super::settings_fields::{labeled_radios, radio_group, settings_field, settings_form};
-use super::settings_kit::{checkbox_tile, settings_grid, tiles_item};
+use super::settings_kit::{checkbox_tile, settings_checkbox, settings_grid, tiles_item};
 use super::theme_color::{COLORS, color_name};
 use super::*;
 use clipboard_core::preferences::{CardCornerPreference, PinMarkerStyle};
 use gpui_kit::component::{
-    checkbox::Checkbox,
     input::NumberInput,
     radio::Radio,
     setting::{SettingField, SettingItem},
@@ -327,9 +326,8 @@ impl SettingsWindowView {
                     fields.into_iter().zip(values).enumerate().map(
                         |(index, (((zh, en), _, set), checked))| {
                             let owner = owner.clone();
-                            Checkbox::new(("settings-card-detail", index))
+                            settings_checkbox(("settings-card-detail", index), tr(language, zh, en))
                                 .flex_auto()
-                                .label(tr(language, zh, en))
                                 .with_size(options.size())
                                 .checked(checked)
                                 .disabled(pending || options.is_disabled())

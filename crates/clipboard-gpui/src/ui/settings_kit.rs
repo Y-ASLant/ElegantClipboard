@@ -60,9 +60,20 @@ pub(super) fn switch_tile(
         )
 }
 
+pub(super) fn settings_checkbox(id: impl Into<ElementId>, label: &'static str) -> Checkbox {
+    // Kit 0.13 offsets the medium indicator for first-line alignment. Match
+    // that inset on the label and balance the row for wrapped labels too.
+    let inset = rems(0.125);
+    Checkbox::new(id)
+        .items_center()
+        .pb(inset)
+        .accessibility_label(label)
+        .child(div().pt(inset).whitespace_normal().child(label))
+}
+
 pub(super) fn checkbox_tile(
     id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
+    title: &'static str,
     checked: bool,
     disabled: bool,
     size: Size,
@@ -75,9 +86,8 @@ pub(super) fn checkbox_tile(
         .py_2()
         .when(disabled, |tile| tile.opacity(0.5))
         .child(
-            Checkbox::new(id)
+            settings_checkbox(id, title)
                 .w_full()
-                .label(title.into())
                 .checked(checked)
                 .disabled(disabled)
                 .with_size(size)
