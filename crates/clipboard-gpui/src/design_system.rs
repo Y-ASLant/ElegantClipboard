@@ -382,8 +382,9 @@ fn apply_colors(colors: &mut ThemeColor, dark: bool, effect: WindowEffect, accen
         tint(emphasized, ink, 0.55)
     };
     colors.switch_thumb = on_primary;
-    colors.slider_bar = control_muted;
-    colors.slider_thumb = primary;
+    // Kit paints the remaining track at 20% of the filled bar color.
+    colors.slider_bar = if dark { primary_text } else { primary };
+    colors.slider_thumb = colors.slider_bar;
     colors.progress_bar = primary;
     colors.drag_border = primary;
     colors.drop_target = selection_surface;

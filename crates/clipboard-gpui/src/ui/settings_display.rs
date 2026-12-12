@@ -147,10 +147,7 @@ impl SettingsWindowView {
                             .child(segments(
                                 "settings-card-corners",
                                 [
-                                    (
-                                        CardCornerPreference::Half,
-                                        tr(language, "全局的一半", "Half global"),
-                                    ),
+                                    (CardCornerPreference::Half, tr(language, "默认", "Default")),
                                     (
                                         CardCornerPreference::Global,
                                         tr(language, "跟随全局", "Global"),
