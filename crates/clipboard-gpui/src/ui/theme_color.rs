@@ -282,6 +282,8 @@ impl ClipboardView {
         if required <= available && COLORS.contains(&self.theme_color) {
             return self
                 .theme_color_tabs("onboarding-theme-color", &owner, pending, cx)
+                .large()
+                .h(px(visual::CONTROL_HEIGHT_LARGE))
                 .into_any_element();
         }
 

@@ -49,7 +49,7 @@ impl ClipboardView {
                             }
                         },
                         cx,
-                    ))
+                    ).large().h(px(visual::CONTROL_HEIGHT_LARGE)))
                     .child(
                         div()
                             .flex()
@@ -93,6 +93,8 @@ impl ClipboardView {
                             },
                             cx,
                         )
+                        .large()
+                        .h(px(visual::CONTROL_HEIGHT_LARGE))
                         .when(legacy_radius.is_some(), |tabs| tabs.selected_index(usize::MAX)),
                     )
                     .when_some(legacy_radius, |content, value| {
