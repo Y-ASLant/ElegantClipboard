@@ -6,7 +6,10 @@ use gpui_kit::component::{
 };
 
 type Picker = Entity<ListState<RunningApps>>;
-const ROW_REMS: f32 = 3.5;
+fn row_height(window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    (window.viewport_size().height * 0.055).clamp(rem * 3.5, rem * 4.5)
+}
 
 pub(super) struct RunningApps {
     owner: WeakEntity<ClipboardView>,
@@ -147,11 +150,13 @@ impl ListDelegate for RunningApps {
     fn render_item(
         &mut self,
         ix: IndexPath,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let owner = owner_state(&self.owner, cx)?;
         let app = self.app(owner, ix)?;
+        let height = row_height(window);
+        let spacious = height >= window.rem_size() * 4.;
         let added = existing(owner, &app.process);
         let selected = self.selected.contains(&app.process);
         let process: SharedString = app.process.clone().into();
@@ -161,7 +166,7 @@ impl ListDelegate for RunningApps {
         Some(
             ListItem::new(ix)
                 .w_full()
-                .h(rems(ROW_REMS))
+                .h(height)
                 .px_2()
                 .rounded(cx.theme().radius)
                 .accessibility_label(process.clone())
@@ -176,17 +181,28 @@ impl ListDelegate for RunningApps {
                         .w_full()
                         .min_w_0()
                         .gap_3()
-                        .child(rows::app_icon(app.icon.as_deref(), rems(1.75)))
+                        .child(rows::app_icon(
+                            app.icon.as_deref(),
+                            rems(if spacious { 2.25 } else { 1.75 }),
+                        ))
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_sm().font_medium().truncate().child(process))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .when(spacious, |text| text.text_base())
+                                        .font_medium()
+                                        .truncate()
+                                        .child(process),
+                                )
                                 .when_some(name, |body, name| {
                                     body.child(
                                         div()
                                             .id(("app-title", ix.row))
                                             .text_xs()
+                                            .when(spacious, |text| text.text_sm())
                                             .text_color(cx.theme().muted_foreground)
                                             .truncate()
                                             .child(name.clone())
@@ -271,17 +287,19 @@ pub(super) fn open(picker: &Picker, window: &mut Window, cx: &mut App) {
             None
         };
         // Reserve whole rows and keep the search field stationary while filtering.
+        let viewport = window.viewport_size();
+        let width = (viewport.width * 0.5).clamp(px(520.), px(960.));
         let search_height = window.rem_size() * 2. + px(1.);
-        let row_height = window.rem_size() * ROW_REMS;
-        let available = window.viewport_size().height * 0.60 - search_height;
+        let row_height = row_height(window);
+        let available = viewport.height * 0.62 - search_height;
         let row_count = (available / row_height)
             .floor()
-            .min(owner.running_apps.len().clamp(3, 7) as f32);
+            .min(owner.running_apps.len().max(3) as f32);
         let height = search_height + row_height * row_count;
         let refresh_label = tr(language, "刷新", "Refresh");
         let add_label = tr(language, "添加", "Add");
         dialog_shell(dialog, cx)
-            .w(px(504.))
+            .w(width)
             .centered()
             .overlay_closable(true)
             .title(

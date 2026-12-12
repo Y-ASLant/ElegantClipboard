@@ -1,8 +1,10 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{settings_field, settings_form};
+use super::settings_fields::settings_form;
 use super::*;
 use clipboard_core::preferences::FontPreference;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::form::Field;
+use gpui_kit::component::input::NumberInput;
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::setting::SettingItem;
@@ -173,24 +175,27 @@ impl SettingsWindowView {
                 ("界面字号", "Interface font size"),
                 ("设置与菜单文字", "Settings and menu text"),
                 &self.ui_font_select,
-                &self.ui_font_size,
+                &self.ui_font_size.input,
                 &fonts.ui_font,
+                fonts.ui_font_size,
             ),
             (
                 ("卡片字体", "Card font"),
                 ("卡片字号", "Card font size"),
                 ("历史卡片标题与正文", "History card title and body"),
                 &self.card_font_select,
-                &self.card_font_size,
+                &self.card_font_size.input,
                 &fonts.card_font,
+                fonts.card_font_size,
             ),
             (
                 ("预览字体", "Preview font"),
                 ("预览字号", "Preview font size"),
                 ("悬停预览与详情", "Hover preview and details"),
                 &self.preview_font_select,
-                &self.preview_font_size,
+                &self.preview_font_size.input,
                 &fonts.preview_font,
+                fonts.preview_font_size,
             ),
         ];
         let mut items = Vec::with_capacity(roles.len() + 1);
@@ -201,11 +206,11 @@ impl SettingsWindowView {
             select,
             input,
             family,
+            size,
         ) in roles
         {
             let select = select.clone();
-            let size = input.displayed(cx);
-            let control = input.control();
+            let input = input.clone();
             let family = family.clone();
             let font_label = tr(language, font_zh, font_en);
             let size_label = tr(language, size_zh, size_en);
@@ -214,7 +219,9 @@ impl SettingsWindowView {
                     let family = family.clone();
                     settings_form(options)
                         .child(
-                            settings_field()
+                            Field::new()
+                                .flex_1()
+                                .min_w_0()
                                 .label(font_label)
                                 .child(
                                     form_control(Select::new(&select), options.size())
@@ -231,15 +238,22 @@ impl SettingsWindowView {
                                 .description_fn(move |_, _| {
                                     div()
                                         .font_family(family.clone())
-                                        .text_size(px(size as f32))
+                                        .text_size(px(f32::from(size)))
                                         .whitespace_normal()
                                         .child(tr(language, sample_zh, sample_en))
                                 }),
                         )
                         .child(
-                            settings_field()
+                            Field::new()
+                                .flex_none()
+                                .w(rems(11.))
                                 .label(format!("{size_label} · px"))
-                                .child(control(options, size_label)),
+                                .child(
+                                    form_control(NumberInput::new(&input), options.size())
+                                        .w_full()
+                                        .accessibility_label(size_label)
+                                        .disabled(options.is_disabled()),
+                                ),
                         )
                 })
                 .keywords([

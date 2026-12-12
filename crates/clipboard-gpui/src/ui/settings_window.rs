@@ -166,7 +166,7 @@ impl SettingsWindowView {
         let effect = entity.read(cx).window_effect.value;
         let hover = entity.read(cx).hover_preference.value;
         let window_opacity = OpacitySlider::bind(window, cx, i32::from(effect.opacity));
-        let hover_delay = BoundedNumberInput::bind(
+        let hover_delay = NumberSlider::bind(
             window,
             cx,
             i32::from(hover.delay_ms),
@@ -190,7 +190,7 @@ impl SettingsWindowView {
                 },
             },
         );
-        let hover_zoom = BoundedNumberInput::bind(
+        let hover_zoom = NumberSlider::bind(
             window,
             cx,
             i32::from(hover.zoom_step),
@@ -214,7 +214,7 @@ impl SettingsWindowView {
                 },
             },
         );
-        let preview_lines = BoundedNumberInput::bind(
+        let preview_lines = NumberSlider::bind(
             window,
             cx,
             i32::from(entity.read(cx).display.value.card_max_lines),
@@ -240,7 +240,7 @@ impl SettingsWindowView {
         );
         let fonts = entity.read(cx).fonts.value.clone();
         let (ui_font_size, card_font_size, preview_font_size) =
-            Self::bind_font_size_inputs(window, cx, fonts.clone());
+            Self::bind_font_size_inputs(window, cx, &fonts);
         let (ui_font_select, ui_font_select_subscription) = Self::bind_font_select(
             &owner,
             &fonts,
@@ -395,7 +395,7 @@ impl SettingsWindowView {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct NumberSpec {
+struct NumberSpec {
     min: i32,
     max: i32,
     saved: fn(&ClipboardView) -> (i32, bool),
@@ -403,9 +403,7 @@ pub(super) struct NumberSpec {
 }
 
 pub(super) struct BoundedNumberInput {
-    input: Entity<InputState>,
-    slider: Entity<SliderState>,
-    _drag: Subscription,
+    pub(super) input: Entity<InputState>,
     _edits: Subscription,
     _steps: Subscription,
     last_value: i32,
@@ -413,7 +411,7 @@ pub(super) struct BoundedNumberInput {
 }
 
 impl BoundedNumberInput {
-    pub(super) fn bind(
+    fn bind(
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
         initial: i32,
@@ -436,6 +434,50 @@ impl BoundedNumberInput {
                 this.commit_bounded(input, spec, Some(*action), window, cx);
             },
         );
+        Self {
+            input,
+            _edits: edits,
+            _steps: steps,
+            last_value: initial,
+            last_pending: false,
+        }
+    }
+
+    fn sync(
+        &mut self,
+        confirmed: i32,
+        pending: bool,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindowView>,
+    ) -> bool {
+        let refresh = confirmed != self.last_value || (self.last_pending && !pending);
+        self.last_value = confirmed;
+        self.last_pending = pending;
+        if refresh {
+            let text = confirmed.to_string();
+            if self.input.read(cx).value() != text {
+                self.input
+                    .update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+        }
+        refresh
+    }
+}
+
+pub(super) struct NumberSlider {
+    number: BoundedNumberInput,
+    slider: Entity<SliderState>,
+    _drag: Subscription,
+}
+
+impl NumberSlider {
+    fn bind(
+        window: &mut Window,
+        cx: &mut Context<SettingsWindowView>,
+        initial: i32,
+        spec: NumberSpec,
+    ) -> Self {
+        let number = BoundedNumberInput::bind(window, cx, initial, spec);
         let slider = cx.new(|_| {
             SliderState::new()
                 .min(spec.min as f32)
@@ -443,7 +485,7 @@ impl BoundedNumberInput {
                 .step(1.)
                 .default_value(initial as f32)
         });
-        let preview = input.clone();
+        let preview = number.input.clone();
         let drag = cx.subscribe_in(
             &slider,
             window,
@@ -462,23 +504,15 @@ impl BoundedNumberInput {
             },
         );
         Self {
-            input,
+            number,
             slider,
             _drag: drag,
-            _edits: edits,
-            _steps: steps,
-            last_value: initial,
-            last_pending: false,
         }
-    }
-
-    pub(super) fn displayed(&self, cx: &App) -> i32 {
-        self.slider.read(cx).value().start().round() as i32
     }
 
     pub(super) fn control(&self) -> impl Fn(&RenderOptions, &'static str) -> Div + use<> {
         let slider = self.slider.clone();
-        let input = self.input.clone();
+        let input = self.number.input.clone();
         move |options, label| {
             h_flex()
                 .w_full()
@@ -502,36 +536,28 @@ impl BoundedNumberInput {
         }
     }
 
-    pub(super) fn sync(
+    fn sync(
         &mut self,
         confirmed: i32,
         pending: bool,
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
     ) {
-        let refresh = confirmed != self.last_value || (self.last_pending && !pending);
-        self.last_value = confirmed;
-        self.last_pending = pending;
-        if !refresh {
-            return;
-        }
-        if self.displayed(cx) != confirmed {
+        if self.number.sync(confirmed, pending, window, cx)
+            && self.slider.read(cx).value().start().round() as i32 != confirmed
+        {
             self.slider.update(cx, |slider, cx| {
                 slider.set_value(confirmed as f32, window, cx)
             });
         }
-        let text = confirmed.to_string();
-        if self.input.read(cx).value() != text {
-            self.input
-                .update(cx, |input, cx| input.set_value(text, window, cx));
-        }
     }
 }
+
 impl SettingsWindowView {
-    pub(super) fn bind_font_size_inputs(
+    fn bind_font_size_inputs(
         window: &mut Window,
         cx: &mut Context<Self>,
-        fonts: FontPreference,
+        fonts: &FontPreference,
     ) -> (BoundedNumberInput, BoundedNumberInput, BoundedNumberInput) {
         use clipboard_core::preferences::{
             MAX_CARD_FONT_SIZE, MAX_PREVIEW_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CARD_FONT_SIZE,
