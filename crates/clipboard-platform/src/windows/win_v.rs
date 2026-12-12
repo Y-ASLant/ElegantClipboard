@@ -83,11 +83,12 @@ impl Drop for WinVGuard {
 }
 
 /// Return the persisted mode, the live shortcut, and any operation or recovery error.
+/// With listening off, restore Explorer without registering a custom or recovery key.
 pub fn set_replacement(
     enabled: bool,
     was_replaced: bool,
     custom: HotkeyPreference,
-    events: Sender<(isize, u32)>,
+    events: Option<Sender<(isize, u32)>>,
     mut hotkey: Option<Hotkey>,
 ) -> (bool, Option<Hotkey>, Result<()>) {
     let _switch = match SWITCH.acquire() {
@@ -124,7 +125,7 @@ pub fn set_replacement(
         // Otherwise Windows cannot register its own Win+V as Explorer starts.
         drop(hotkey.take());
         let applied = shell.restart().and_then(|()| {
-            if enabled {
+            if enabled && let Some(events) = &events {
                 hotkey = Some(Hotkey::start(shortcut(), events.clone())?);
             }
             Ok(())
@@ -149,7 +150,10 @@ pub fn set_replacement(
         is_replaced().unwrap_or(was_replaced)
     };
     let choice = if replaced { shortcut() } else { &custom };
-    let registration = if hotkey.is_none() && *choice != HotkeyPreference::Disabled {
+    let registration = if let Some(events) = events
+        && hotkey.is_none()
+        && *choice != HotkeyPreference::Disabled
+    {
         Hotkey::start(choice, events).map(|registered| hotkey = Some(registered))
     } else {
         Ok(())

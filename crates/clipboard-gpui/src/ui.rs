@@ -453,6 +453,7 @@ struct ClipboardView {
     window_effect: PendingPref<WindowEffectPreference>,
     language: LanguagePreference,
     language_pending: bool,
+    global_shortcuts: PendingPref<bool>,
     hotkey_choice: HotkeyPreference,
     hotkey_pending: bool,
     shortcut_change: Option<shortcut_registration::ShortcutChange>,

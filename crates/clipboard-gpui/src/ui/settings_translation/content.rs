@@ -186,7 +186,7 @@ impl SettingsWindowView {
         let Some(owner) = owner_state(&self.owner, cx) else {
             return Vec::new();
         };
-        vec![self.translation_action_item(&owner.translation, cx)]
+        vec![self.translation_action_item(&owner.translation, owner.global_shortcuts.pending, cx)]
     }
 
     fn translation_text_item(&self, field: Field, saving: bool) -> SettingItem {
@@ -315,7 +315,12 @@ impl SettingsWindowView {
         .disabled(saving)
     }
 
-    fn translation_action_item(&self, state: &TranslationUi, cx: &Context<Self>) -> SettingItem {
+    fn translation_action_item(
+        &self,
+        state: &TranslationUi,
+        shortcuts_pending: bool,
+        cx: &Context<Self>,
+    ) -> SettingItem {
         let label = |zh, en| tr(self.language, zh, en);
         let busy = state.busy();
         let dirty = self.translation.dirty(&state.config, cx);
@@ -386,7 +391,7 @@ impl SettingsWindowView {
                                 .primary()
                                 .with_size(options.size())
                                 .label(save_label)
-                                .disabled(busy || !dirty || listening)
+                                .disabled(busy || shortcuts_pending || !dirty || listening)
                                 .on_click(move |_, _, cx| {
                                     let _ =
                                         save.update(cx, |view, cx| view.save_translation_form(cx));

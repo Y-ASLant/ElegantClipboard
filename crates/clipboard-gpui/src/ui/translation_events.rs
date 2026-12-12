@@ -62,15 +62,11 @@ impl TranslationUi {
         cx: &mut Context<ClipboardView>,
     ) -> Self {
         let (hotkey_sender, events) = async_channel::bounded(1);
-        let (hotkey, settings_error) = match register_shortcut(&config, &hotkey_sender) {
-            Ok(hotkey) => (hotkey, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
         let main = window.window_handle();
         let hotkey_events = cx.spawn_in(window, async move |view, cx| {
             while let Ok(target) = events.recv().await {
                 if update_clipboard_window(&view, main, cx, |this, _, cx| {
-                    if !this.translation.busy() {
+                    if this.translation.hotkey.is_some() && !this.translation.busy() {
                         this.start_translation(TranslationSource::Selection(target), cx);
                     }
                 })
@@ -84,7 +80,7 @@ impl TranslationUi {
             config,
             revision: 0,
             saving: false,
-            settings_error,
+            settings_error: None,
             test_error: None,
             window: None,
             document: None,
@@ -92,11 +88,20 @@ impl TranslationUi {
             request: None,
             inline: HashMap::new(),
             next_id: 0,
-            hotkey,
+            hotkey: None,
             pending_hotkey: None,
             hotkey_sender,
             _hotkey_events: hotkey_events,
         }
+    }
+
+    pub(super) fn set_shortcut_listening(&mut self, enabled: bool) -> anyhow::Result<()> {
+        self.hotkey = if enabled {
+            register_shortcut(&self.config, &self.hotkey_sender)?
+        } else {
+            None
+        };
+        Ok(())
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -161,9 +166,10 @@ impl ClipboardView {
         mut config: TranslationConfig,
         cx: &mut Context<Self>,
     ) {
-        if self.translation.busy() {
+        if self.translation.busy() || self.global_shortcuts.pending {
             return;
         }
+        let listening = self.global_shortcuts_active();
         let state = &mut self.translation;
         let result = (|| -> anyhow::Result<()> {
             if config.enabled
@@ -174,8 +180,9 @@ impl ClipboardView {
                     &config.selection_shortcut,
                 )?;
             }
-            let replacement = (active_shortcut(&config) != active_shortcut(&state.config)
-                || (state.hotkey.is_none() && active_shortcut(&config).is_some()))
+            let replacement = (listening
+                && (active_shortcut(&config) != active_shortcut(&state.config)
+                    || (state.hotkey.is_none() && active_shortcut(&config).is_some())))
             .then(|| register_shortcut(&config, &state.hotkey_sender))
             .transpose()?;
             self.service

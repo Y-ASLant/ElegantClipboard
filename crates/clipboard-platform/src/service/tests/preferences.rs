@@ -48,6 +48,19 @@ fn hotkey_change_is_acknowledged_and_loaded_on_restart() -> Result<()> {
             _ => None,
         },
     );
+    service.send(Command::SetGlobalShortcutsEnabled(false))?;
+    let listening = wait_for(
+        &events,
+        Duration::from_secs(5),
+        "global shortcut setting was not acknowledged",
+        |event| match event {
+            Event::GlobalShortcutsEnabledSaved(result) => Some(result),
+            Event::Error(message) => panic!("{message}"),
+            _ => None,
+        },
+    )
+    .map_err(anyhow::Error::msg)?;
+    assert!(!listening);
     // The keypad alias only conflicts when a quick-paste slot is bound.
     let mut shortcuts = service.initial_preferences.paste_shortcuts.clone();
     shortcuts.set_slot(false, 1, "Alt+1".into())?;
@@ -87,6 +100,12 @@ fn hotkey_change_is_acknowledged_and_loaded_on_restart() -> Result<()> {
     assert_eq!(
         reopened.initial_preferences.hotkey,
         HotkeyPreference::Shortcut("Ctrl+Alt+F9".into())
+    );
+    assert!(!reopened.initial_preferences.global_shortcuts_enabled);
+    assert!(!reopened.initial_preferences.paused);
+    assert_eq!(
+        reopened.initial_preferences.paste_shortcuts.slot(false, 1),
+        Some("Alt+1")
     );
     Ok(())
 }

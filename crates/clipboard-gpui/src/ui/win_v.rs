@@ -54,18 +54,24 @@ impl SettingsWindowView {
                         });
                     }))
         }))
-        .disabled(pending || self.shortcut_editing == Some(ShortcutTarget::Main))
+        .disabled(pending || (!checked && !state.global_shortcuts.value) || self.shortcut_editing == Some(ShortcutTarget::Main))
     }
 }
 
 impl ClipboardView {
     fn set_win_v_replacement(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.shortcut_change_pending() || self.win_v_replacement == enabled {
+        if self.shortcut_change_pending()
+            || self.win_v_replacement == enabled
+            || (enabled && !self.global_shortcuts.value)
+        {
             return;
         }
         let previous = self.win_v_replacement;
         let custom = self.hotkey_choice.clone();
-        let events = self.hotkey_sender.clone();
+        let events = self
+            .global_shortcuts
+            .value
+            .then(|| self.hotkey_sender.clone());
         let hotkey = self.hotkey.take();
         self.win_v_change = Some(cx.spawn(async move |view, cx| {
             let (replaced, hotkey, result) = cx

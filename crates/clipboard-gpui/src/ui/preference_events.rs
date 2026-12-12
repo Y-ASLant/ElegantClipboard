@@ -216,25 +216,8 @@ impl ClipboardView {
                 self.group_name_input.update(cx, |input, cx| {
                     input.set_placeholder(tr(language, "分组名称", "Group name"), window, cx);
                 });
-                let menu_result = if let Some(tray) = &self._tray {
-                    tray::update_menu(tray, language, self.paused, self.monitoring).map(|_| None)
-                } else {
-                    tray::create(
-                        self.tray_sender.clone(),
-                        language,
-                        self.paused,
-                        self.monitoring,
-                    )
-                    .map(Some)
-                };
-                match menu_result {
-                    Ok(tray) => {
-                        if let Some(tray) = tray {
-                            self._tray = Some(tray);
-                            self.tray_enabled.set(true);
-                        }
-                        self.is_error = false;
-                    }
+                match self.refresh_tray_menu() {
+                    Ok(()) => self.is_error = false,
                     Err(error) => {
                         self.set_feedback_message(format!(
                             "{}: {error}",

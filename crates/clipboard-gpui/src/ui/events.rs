@@ -143,6 +143,9 @@ impl ClipboardView {
             Event::FontsSaved(result) => self.apply_fonts_saved(result, window, cx),
             Event::WindowEffectSaved(result) => self.apply_window_effect_saved(result, window, cx),
             Event::LanguageSaved(result) => self.apply_language_saved(result, window, cx),
+            Event::GlobalShortcutsEnabledSaved(result) => {
+                self.apply_global_shortcuts_saved(result, cx)
+            }
             Event::HotkeySaved(result) => self.apply_hotkey_saved(result),
             Event::WindowSizeSaved(result) => self.apply_window_size_saved(result),
             Event::PersistWindowSizeSaved(result) => {
@@ -211,8 +214,9 @@ impl ClipboardView {
                     |this| &mut this.paste_delivery_mode,
                     ("保存粘贴投递模式失败", "Failed to save paste delivery mode"),
                 );
-                if refresh {
-                    self.refresh_paste_hotkey_registration();
+                if refresh && let Some(warning) = self.refresh_paste_hotkey_registration() {
+                    self.set_feedback_message(warning);
+                    self.is_error = true;
                 }
                 true
             }

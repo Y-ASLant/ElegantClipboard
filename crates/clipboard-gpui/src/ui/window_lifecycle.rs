@@ -110,10 +110,6 @@ impl ClipboardView {
                                 cx.notify();
                             }
                         }
-                        TrayCommand::Settings => {
-                            this.open_settings_window(SettingsPage::General, cx)
-                        }
-                        TrayCommand::Restart => this.restart_application(window, cx),
                         TrayCommand::TogglePause => {
                             if this.monitoring
                                 && !this.pause_pending
@@ -123,6 +119,13 @@ impl ClipboardView {
                                 cx.notify();
                             }
                         }
+                        TrayCommand::ToggleShortcuts => {
+                            this.set_global_shortcuts_enabled(!this.global_shortcuts.value, cx);
+                        }
+                        TrayCommand::Settings => {
+                            this.open_settings_window(SettingsPage::General, cx)
+                        }
+                        TrayCommand::Restart => this.restart_application(window, cx),
                         TrayCommand::Quit => this.request_app_exit(window, cx),
                     },
                 ) {
@@ -151,9 +154,18 @@ impl ClipboardView {
         })
     }
 
-    pub(super) fn refresh_tray_menu(&self) -> anyhow::Result<()> {
+    pub(super) fn refresh_tray_menu(&mut self) -> anyhow::Result<()> {
+        let state = tray::MenuState {
+            language: self.language,
+            paused: self.paused,
+            monitoring: self.monitoring,
+            global_shortcuts: self.global_shortcuts.value,
+        };
         if let Some(tray) = &self._tray {
-            tray::update_menu(tray, self.language, self.paused, self.monitoring)?;
+            tray::update_menu(tray, state)?;
+        } else {
+            self._tray = Some(tray::create(self.tray_sender.clone(), state)?);
+            self.tray_enabled.set(true);
         }
         Ok(())
     }

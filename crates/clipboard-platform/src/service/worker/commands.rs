@@ -268,6 +268,13 @@ impl Worker {
                     Event::LanguageSaved,
                 );
             }
+            Command::SetGlobalShortcutsEnabled(enabled) => {
+                return self.save_setting(
+                    enabled,
+                    Preferences::set_global_shortcuts_enabled,
+                    Event::GlobalShortcutsEnabledSaved,
+                );
+            }
             Command::SetHotkey(hotkey) => return self.handle_set_hotkey(hotkey),
             Command::SetWindowSize(size) => {
                 return self.save_setting(

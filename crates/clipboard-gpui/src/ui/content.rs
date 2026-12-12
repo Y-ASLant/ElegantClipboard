@@ -223,6 +223,7 @@ impl ClipboardView {
             self.selected_ids.len() >= 2 && !self.batch_pending && !self.paste_state.pending();
         let sequence_hotkey_off = self.sequence_hotkey.trim().is_empty();
         let sequence_ready = can_merge_or_sequence
+            && self.global_shortcuts.value
             && self.paste_state.target().is_some()
             && self._tray.is_some()
             && !sequence_hotkey_off;
@@ -231,7 +232,13 @@ impl ClipboardView {
         } else {
             tr(self.language, "合并复制", "Merge copy")
         };
-        let sequence_hint = if sequence_hotkey_off {
+        let sequence_hint = if !self.global_shortcuts.value {
+            tr(
+                self.language,
+                "请先开启快捷键监听",
+                "Enable global shortcuts first",
+            )
+        } else if sequence_hotkey_off {
             tr(
                 self.language,
                 "序列粘贴需要先在快捷键设置中启用推进键",

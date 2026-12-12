@@ -41,12 +41,16 @@ impl ClipboardView {
                 }
             }
         });
-        let (tray_sender, tray_receiver) = async_channel::bounded(8);
+        let (tray_sender, tray_receiver) = async_channel::unbounded();
+        let global_shortcuts = service.initial_preferences.global_shortcuts_enabled;
         let tray = tray::create(
             tray_sender.clone(),
-            language,
-            service.initial_preferences.paused,
-            startup.monitoring,
+            tray::MenuState {
+                language,
+                paused: service.initial_preferences.paused,
+                monitoring: startup.monitoring,
+                global_shortcuts,
+            },
         );
         tray_enabled.set(tray.is_ok());
         let tray_events = Self::spawn_tray_events(tray_receiver, main_window, window, cx);
@@ -59,21 +63,12 @@ impl ClipboardView {
         let win_v_replacement = clipboard_platform::win_v::is_replaced()
             .inspect_err(|error| tracing::warn!(%error, "Could not read Win+V replacement"))
             .unwrap_or(false);
-        let active_hotkey = &hotkey_choice;
-        #[cfg(windows)]
-        let active_hotkey = if win_v_replacement {
-            clipboard_platform::win_v::shortcut()
-        } else {
-            active_hotkey
-        };
-        let hotkey = if *active_hotkey == HotkeyPreference::Disabled {
-            Ok(None)
-        } else {
-            Hotkey::start(active_hotkey, hotkey_sender.clone()).map(Some)
-        };
         let hotkey_events = cx.spawn_in(window, async move |view, cx| {
             while let Ok(target) = hotkey_receiver.recv().await {
                 if update_clipboard_window(&view, main_window, cx, |this, window, cx| {
+                    if this.hotkey.is_none() {
+                        return;
+                    }
                     if this.onboarding_visible() && !this.shortcut_change_pending() {
                         this.onboarding_hotkey_used = true;
                     }
@@ -95,28 +90,18 @@ impl ClipboardView {
                 }
             }
         });
-        let hotkey_error = hotkey.as_ref().err().map(ToString::to_string);
         let quick_paste_enabled = service.initial_preferences.quick_paste_enabled;
         let paste_shortcuts = service.initial_preferences.paste_shortcuts.clone();
         let initial_dedup_strategy = service.initial_preferences.dedup_strategy;
         let initial_restore_clipboard = service.initial_preferences.restore_clipboard;
         let initial_sequence_hotkey = service.initial_preferences.sequence_hotkey.clone();
         let initial_batch_hotkey = service.initial_preferences.batch_hotkey.clone();
-        let paste_delivery_mode = service.initial_preferences.paste_delivery_mode;
-        let channels = Self::register_paste_hotkeys(
-            startup.monitoring,
-            quick_paste_enabled,
-            paste_delivery_mode == PasteDeliveryMode::Rapid,
-            &paste_shortcuts,
-            &initial_sequence_hotkey,
-            &hotkey_choice,
-        );
-        let paste_hotkey_sender = channels.paste_sender;
-        let sequence_hotkey_sender = channels.sequence_sender;
-        let paste_hotkeys = channels.result;
+        let (paste_hotkey_sender, paste_receiver) = async_channel::bounded(16);
+        let (sequence_hotkey_sender, sequence_receiver) =
+            async_channel::bounded::<SequenceAdvanceEvent>(4);
         let (paste_hotkey_events, _sequence_hotkey_events_task) = (
             cx.spawn_in(window, async move |view, cx| {
-                while let Ok(event) = channels.paste_receiver.recv().await {
+                while let Ok(event) = paste_receiver.recv().await {
                     if update_clipboard_window(&view, main_window, cx, |this, window, cx| {
                         this.handle_quick_hotkey(event, window, cx);
                     })
@@ -127,7 +112,7 @@ impl ClipboardView {
                 }
             }),
             cx.spawn_in(window, async move |view, cx| {
-                while let Ok(event) = channels.sequence_receiver.recv().await {
+                while let Ok(event) = sequence_receiver.recv().await {
                     if update_clipboard_window(&view, main_window, cx, |this, window, cx| {
                         this.handle_sequence_advance(event.target, window, cx);
                     })
@@ -138,12 +123,6 @@ impl ClipboardView {
                 }
             }),
         );
-        let paste_hotkey_error = paste_hotkeys.as_ref().err().map(ToString::to_string);
-        let paste_hotkey_warnings = paste_hotkeys
-            .as_ref()
-            .ok()
-            .and_then(|result| result.as_ref().map(|(_, warnings)| warnings.clone()))
-            .unwrap_or_default();
         let (outside_click_sender, outside_click_receiver) = async_channel::bounded(16);
         let outside_click_monitor = if tray.is_ok() {
             native_window::window_id(window)
@@ -187,7 +166,7 @@ impl ClipboardView {
             .err()
             .map(ToString::to_string);
         let autostart = clipboard_platform::autostart::enabled(&service.data_dir);
-        let startup_errors: Vec<_> = [
+        let mut startup_errors: Vec<_> = [
             tray_error.map(|error| {
                 format!(
                     "{}: {error}",
@@ -198,9 +177,6 @@ impl ClipboardView {
                     )
                 )
             }),
-            hotkey_error,
-            paste_hotkey_error,
-            paste_registration_summary(language, &paste_hotkey_warnings),
             outside_click_error,
             Self::autostart_startup_error(language, &autostart),
             service.initial_data_warning.clone(),
@@ -333,7 +309,7 @@ impl ClipboardView {
         );
         let translation =
             translation_events::TranslationUi::new(service.initial_translation.clone(), window, cx);
-        Self {
+        let mut view = Self {
             service,
             webdav,
             translation,
@@ -342,14 +318,14 @@ impl ClipboardView {
             tray_sender,
             tray_enabled,
             _tray_events: tray_events,
-            hotkey: hotkey.ok().flatten(),
+            hotkey: None,
             #[cfg(windows)]
             win_v_replacement,
             #[cfg(windows)]
             win_v_change: None,
             hotkey_sender,
             _hotkey_events: hotkey_events,
-            paste_hotkeys: paste_hotkeys.ok().flatten().map(|(hotkeys, _)| hotkeys),
+            paste_hotkeys: None,
             paste_hotkey_sender,
             _paste_hotkey_events: paste_hotkey_events,
             sequence_hotkey_sender,
@@ -483,6 +459,7 @@ impl ClipboardView {
             window_effect: PendingPref::new(window_effect),
             language,
             language_pending: false,
+            global_shortcuts: PendingPref::new(global_shortcuts),
             hotkey_choice,
             hotkey_pending: false,
             shortcut_change: None,
@@ -560,20 +537,22 @@ impl ClipboardView {
             drag_token: 0,
             paused,
             pause_pending: false,
-            message: if startup_errors.is_empty() {
-                String::new()
-            } else {
-                startup_errors.join("；")
-            },
-            is_error: !startup_errors.is_empty(),
+            message: String::new(),
+            is_error: false,
             history_reply_missed: false,
-            feedback_pending: !startup_errors.is_empty(),
+            feedback_pending: false,
             _subscriptions: vec![subscription, appearance, activation, bounds, feedback],
             _events: event_task,
             history_load_task,
             feedback_task: None,
             card_drag_scroll_task: None,
             window_size_task: None,
+        };
+        view.refresh_global_shortcuts(&mut startup_errors);
+        if !startup_errors.is_empty() {
+            view.set_feedback_message(startup_errors.join("；"));
+            view.is_error = true;
         }
+        view
     }
 }

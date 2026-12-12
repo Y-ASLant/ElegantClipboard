@@ -24,6 +24,7 @@ const CORNER_RADIUS_KEY: &str = "gpui_corner_radius";
 const CARD_CORNER_KEY: &str = "gpui_card_corner";
 const LANGUAGE_KEY: &str = "gpui_language";
 const HOTKEY_KEY: &str = "gpui_hotkey";
+const GLOBAL_SHORTCUTS_KEY: &str = "gpui_global_shortcuts_enabled";
 const PANEL_KEYBOARD_CAPTURE_KEY: &str = "gpui_panel_keyboard_capture";
 const CAPTURE_PAUSED_KEY: &str = "gpui_capture_paused";
 const WINDOW_SIZE_KEY: &str = "gpui_window_size";
@@ -171,6 +172,14 @@ impl Preferences {
                 LanguagePreference::English => "en",
             },
         )?)
+    }
+
+    pub fn global_shortcuts_enabled(&self) -> Result<bool> {
+        self.bool_pref(GLOBAL_SHORTCUTS_KEY, true)
+    }
+
+    pub fn set_global_shortcuts_enabled(&self, enabled: bool) -> Result<()> {
+        self.set_bool_pref(GLOBAL_SHORTCUTS_KEY, enabled)
     }
 
     pub fn hotkey(&self) -> Result<HotkeyPreference> {

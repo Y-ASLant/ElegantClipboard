@@ -2,7 +2,8 @@ use super::*;
 
 impl ClipboardView {
     pub(super) fn start_sequence_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shortcut_change_pending()
+        if !self.global_shortcuts.value
+            || self.shortcut_change_pending()
             || self.batch_pending
             || self.paste_state.pending()
             || self.paste_state.quick_pending()

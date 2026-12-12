@@ -389,6 +389,14 @@ impl SettingsWindowView {
                 )
             });
         let mut items = vec![
+            self.setting(
+                ("全局快捷键监听", "Global shortcuts"),
+                self.owner_switch(
+                    ClipboardView::global_shortcuts_active,
+                    ClipboardView::set_global_shortcuts_enabled,
+                ),
+            )
+            .disabled(!state.can_toggle_global_shortcuts()),
             SettingItem::render(move |options, _, cx| {
                 v_flex()
                     .w_full()

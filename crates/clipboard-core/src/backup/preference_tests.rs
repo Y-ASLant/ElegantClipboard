@@ -23,6 +23,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
             preview_font_size: 13,
         },
         language: LanguagePreference::English,
+        global_shortcuts_enabled: false,
         hotkey: HotkeyPreference::Shortcut("Ctrl+Shift+F8".into()),
         panel_keyboard_capture: false,
         paused: true,
@@ -117,6 +118,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     preferences.set_card_corner(expected.card_corner)?;
     preferences.set_fonts(expected.fonts.clone())?;
     preferences.set_language(expected.language)?;
+    preferences.set_global_shortcuts_enabled(expected.global_shortcuts_enabled)?;
     preferences.set_hotkey(expected.hotkey.clone())?;
     preferences.set_panel_keyboard_capture(expected.panel_keyboard_capture)?;
     preferences.set_capture_paused(expected.paused)?;

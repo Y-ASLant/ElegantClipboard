@@ -49,7 +49,7 @@ impl ClipboardView {
         if self.win_v_change.is_some() {
             return true;
         }
-        self.shortcut_change.is_some()
+        self.global_shortcuts.pending || self.shortcut_change.is_some()
     }
 
     pub(super) fn shortcut_config(&self) -> ShortcutConfig {
@@ -75,6 +75,9 @@ impl ClipboardView {
         next: &ShortcutConfig,
         previous: &ShortcutConfig,
     ) -> anyhow::Result<Option<String>> {
+        if !self.global_shortcuts_active() {
+            return Ok(None);
+        }
         if kind == ShortcutChangeKind::Main {
             self.hotkey = None;
             if next.main != HotkeyPreference::Disabled {
@@ -131,6 +134,7 @@ impl ClipboardView {
         let previous = self.shortcut_config();
         if next == previous
             && (kind != ShortcutChangeKind::Main
+                || !self.global_shortcuts.value
                 || next.main == HotkeyPreference::Disabled
                 || self.hotkey.is_some())
         {
