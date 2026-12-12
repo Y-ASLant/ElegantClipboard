@@ -13,7 +13,7 @@ pub(super) struct TranslationWindow {
     source_id: Option<u64>,
     output_id: Option<u64>,
     pinned: bool,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl TranslationWindow {
@@ -24,6 +24,8 @@ impl TranslationWindow {
             this.sync_document(&owner, window, cx);
             cx.notify();
         });
+        let release =
+            cx.observe_release_in(owner, window, |_, _, window, _| window.remove_window());
         let mut this = Self {
             owner: owner.downgrade(),
             original: cx.new(|cx| TextareaState::new(window, cx)),
@@ -32,7 +34,7 @@ impl TranslationWindow {
             source_id: None,
             output_id: None,
             pinned: false,
-            _subscription: subscription,
+            _subscriptions: [subscription, release],
         };
         this.sync_document(owner, window, cx);
         window_lifecycle::bind_satellite_release(owner.downgrade(), window, cx);
@@ -267,19 +269,28 @@ fn text_header(label: &'static str, cx: &App) -> Div {
 impl ClipboardView {
     pub(super) fn show_translation_window(&mut self, window: &Window, cx: &mut Context<Self>) {
         let display_id = window.display(cx).map(|display| display.id());
-        let owner = cx.weak_entity();
+        let weak_owner = cx.weak_entity();
         cx.defer(move |cx| {
-            let Some(owner) = owner.upgrade() else { return };
+            let Some(owner) = weak_owner.upgrade() else {
+                return;
+            };
             let view = owner.read(cx);
-            if view.translation.document.is_none() {
+            let existing = view.translation.window;
+            if view.exiting.get()
+                || view.translation.document.is_none()
+                || existing.is_some_and(|handle| {
+                    handle
+                        .update(cx, |_, window, _| native_window::activate_for_input(window))
+                        .is_ok()
+                })
+            {
+                owner.update(cx, |view, _| {
+                    view.translation.finish_window_open();
+                });
                 return;
             }
-            if let Some(handle) = view.translation.window
-                && handle
-                    .update(cx, |_, window, _| native_window::activate_for_input(window))
-                    .is_ok()
-            {
-                return;
+            if existing.is_some() {
+                owner.update(cx, |view, _| view.translation.window = None);
             }
             let view = owner.read(cx);
             let title = tr(view.language, "翻译结果", "Translation result");
@@ -295,40 +306,68 @@ impl ClipboardView {
                     ..TitleBar::title_bar_options()
                 }),
                 window_min_size: Some(size(px(360.), px(330.))),
-                focus: true,
+                focus: false,
                 show: true,
                 app_id: Some("com.aslant.ElegantClipboard.translation".into()),
                 ..TitleBar::window_options()
             };
-            let window_owner = owner.clone();
-            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 apply_theme(theme, window, cx);
                 acrylic::init_window_effect(effect, window, cx);
                 window.set_window_title(title);
-                cx.new(|cx| TranslationWindow::new(&window_owner, window, cx))
+                cx.new(|cx| TranslationWindow::new(&owner, window, cx))
             });
-            match opened {
-                Ok((handle, _)) => {
-                    owner.update(cx, |view, _| view.translation.window = Some(handle));
-                    let _ = main.update(cx, |_, window, cx| {
-                        owner.update(cx, |view, cx| {
-                            if native_window::is_window_shown(window) {
-                                view.hide_visible_window(window, cx);
-                            }
-                        });
+            cx.spawn(async move |cx| {
+                let handle = opening.await.ok().map(|(handle, _)| handle);
+                let accepted =
+                    update_clipboard_window(&weak_owner, main, cx, |view, window, cx| {
+                        view.accept_translation_window(handle, window, cx)
                     });
-                    let _ =
-                        handle.update(cx, |_, window, _| native_window::activate_for_input(window));
+                if !matches!(accepted, Ok(true))
+                    && let Some(handle) = handle
+                {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }
-                Err(_) => Self::show_desktop_notice(
-                    tr(
-                        owner.read(cx).language,
-                        "无法打开翻译窗口",
-                        "Could not open the translation window",
-                    ),
-                    cx,
-                ),
-            }
+            })
+            .detach();
         });
+    }
+
+    fn accept_translation_window(
+        &mut self,
+        handle: Option<AnyWindowHandle>,
+        main: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.translation.finish_window_open()
+            || self.exiting.get()
+            || self.translation.window.is_some()
+        {
+            return false;
+        }
+        let Some(handle) = handle else {
+            self.translation.document = None;
+            Self::show_desktop_notice(
+                tr(
+                    self.language,
+                    "无法打开翻译窗口",
+                    "Could not open the translation window",
+                ),
+                cx,
+            );
+            return false;
+        };
+        if handle
+            .update(cx, |_, window, _| native_window::activate_for_input(window))
+            .is_err()
+        {
+            self.translation.document = None;
+            return false;
+        }
+        self.translation.window = Some(handle);
+        if native_window::is_window_shown(main) {
+            self.hide_visible_window(main, cx);
+        }
+        true
     }
 }

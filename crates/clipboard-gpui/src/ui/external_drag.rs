@@ -185,9 +185,7 @@ impl ClipboardView {
             (f32::from(cursor_offset.x) * scale).round() as i32,
             (f32::from(cursor_offset.y) * scale).round() as i32,
         );
-        let Some(preview_hwnd) = self.open_drag_preview(&drag, window, cx) else {
-            return false;
-        };
+        let display_id = window.display(cx).map(|display| display.id());
         let id = drag.id();
         let token = match self
             .drag_preparation
@@ -216,6 +214,19 @@ impl ClipboardView {
                 true
             }).unwrap_or(false);
             if !owned { return; }
+            let preview_hwnd = match preview::open(&view, &drag, display_id, token, cx).await {
+                Ok(Some(hwnd)) => hwnd,
+                Ok(None) => return,
+                Err(error) => {
+                    let _ = update_clipboard_window(&view, main, cx, |this, window, cx| {
+                        if this.external_drag.as_ref().is_some_and(|session| session.token == token) {
+                            window.release_pointer();
+                            this.fail_card_drag(format!("{error:#}"), cx);
+                        }
+                    });
+                    return;
+                }
+            };
             let configured = (|| -> anyhow::Result<()> {
                 native::configure_drag_preview(preview_hwnd)?;
                 let pointer = native::poll_drag_pointer()?;

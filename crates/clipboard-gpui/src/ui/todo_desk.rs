@@ -12,11 +12,21 @@ const NOTE_HEIGHT: f32 = 340.;
 #[derive(Default)]
 pub(super) struct TodoDesk {
     windows: HashMap<i64, OpenDeskNote>,
+    opening: HashMap<i64, OpeningDeskNote>,
+    next_request: u64,
+}
+
+struct OpeningDeskNote {
+    request: u64,
+    origin: (i32, i32),
+    source: TodoEditorSource,
+    focus: bool,
+    edit: Cell<bool>,
 }
 
 struct OpenDeskNote {
     window: AnyWindowHandle,
-    editor: Entity<ContentEditorWindow>,
+    editor: WeakEntity<ContentEditorWindow>,
     source: TodoEditorSource,
     origin: (i32, i32),
     move_save: Option<Task<()>>,
@@ -32,6 +42,10 @@ impl ClipboardView {
     }
 
     pub(super) fn edit_open_todo_desk_note(&self, id: i64, cx: &mut Context<Self>) -> bool {
+        if let Some(note) = self.todo_desk.opening.get(&id) {
+            note.edit.set(true);
+            return true;
+        }
         let Some(note) = self.todo_desk.windows.get(&id) else {
             return false;
         };
@@ -46,7 +60,7 @@ impl ClipboardView {
                 }
                 native_window::raise_front(window);
                 native_window::activate_for_input(window);
-                editor.update(cx, |editor, cx| editor.edit_source(window, cx));
+                let _ = editor.update(cx, |editor, cx| editor.edit_source(window, cx));
             });
         });
         true
@@ -74,7 +88,8 @@ impl ClipboardView {
         let Some(note) = self.todo_desk.windows.get_mut(&id) else {
             return;
         };
-        if native_window::is_window_minimized(window)
+        if note.window != window.window_handle()
+            || native_window::is_window_minimized(window)
             || !matches!(window.window_bounds(), WindowBounds::Windowed(_))
         {
             return;
@@ -112,12 +127,14 @@ impl ClipboardView {
 
     pub(super) fn apply_todo_desk_notes(
         &mut self,
-        mut notes: Vec<TodoDeskNote>,
+        notes: Vec<TodoDeskNote>,
         placed: Option<i64>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let present = |id: &i64| notes.binary_search_by_key(id, |note| note.todo_id).is_ok();
+        self.todo_desk.opening.retain(|id, _| present(id));
         self.todo_desk.windows.retain(|id, open| {
-            let keep = notes.binary_search_by_key(id, |note| note.todo_id).is_ok();
+            let keep = present(id);
             if !keep {
                 let _ = open
                     .window
@@ -125,52 +142,80 @@ impl ClipboardView {
             }
             keep
         });
-        notes.retain(|note| {
-            placed == Some(note.todo_id) || !self.todo_desk.windows.contains_key(&note.todo_id)
-        });
-        if notes.is_empty() {
-            return true;
-        }
-        let theme = self.theme;
-        let owner = cx.weak_entity();
-        cx.defer(move |cx| {
-            let Some(owner) = owner.upgrade() else {
-                return;
-            };
-            for note in notes {
-                let focus = placed == Some(note.todo_id);
-                show_todo_desk_note(&owner, note, theme, focus, cx);
+        for note in notes {
+            let id = note.todo_id;
+            let focus = placed == Some(id);
+            if let Some(open) = self.todo_desk.windows.get_mut(&id) {
+                // 摆放回执到达前，用户可能又移动了窗口。保留这次更新的坐标。
+                if focus
+                    && open.move_save.is_none()
+                    && let Some(origin) =
+                        place_desk_window(open.window, note.x, note.y, None, true, cx)
+                {
+                    open.origin = origin;
+                }
+                continue;
             }
-        });
+            let source = TodoEditorSource {
+                title: note.title.into(),
+                text: note.text.into(),
+                reminder_at: note.reminder_at,
+            };
+            if let Some(opening) = self.todo_desk.opening.get_mut(&id) {
+                opening.origin = (note.x, note.y);
+                opening.source = source;
+                opening.focus |= focus;
+                continue;
+            }
+            self.todo_desk.next_request = self.todo_desk.next_request.wrapping_add(1);
+            let request = self.todo_desk.next_request;
+            self.todo_desk.opening.insert(
+                id,
+                OpeningDeskNote {
+                    request,
+                    origin: (note.x, note.y),
+                    source: source.clone(),
+                    focus,
+                    edit: Cell::new(false),
+                },
+            );
+            open_todo_desk_note(id, request, source, self.language, cx);
+        }
         true
     }
 
     pub(super) fn sync_todo_desk_content(&mut self, cx: &mut Context<Self>) {
-        if self.todo_desk.windows.is_empty() {
+        if self.todo_desk.windows.is_empty() && self.todo_desk.opening.is_empty() {
             return;
         }
         for todo in &self.todos {
-            let Some(open) = self.todo_desk.windows.get_mut(&todo.id) else {
+            let (source, window) = if let Some(open) = self.todo_desk.windows.get_mut(&todo.id) {
+                (&mut open.source, Some((open.window, &open.editor)))
+            } else if let Some(pending) = self.todo_desk.opening.get_mut(&todo.id) {
+                (&mut pending.source, None)
+            } else {
                 continue;
             };
-            if open.source.title.as_ref() == todo.title
-                && open.source.text.as_ref() == todo.text
-                && open.source.reminder_at == todo.reminder_at
+            if source.title.as_ref() == todo.title
+                && source.text.as_ref() == todo.text
+                && source.reminder_at == todo.reminder_at
             {
                 continue;
             }
-            open.source = TodoEditorSource {
+            *source = TodoEditorSource {
                 title: todo.title.as_str().into(),
                 text: todo.text.as_str().into(),
                 reminder_at: todo.reminder_at,
             };
-            if self.editor_window != Some(open.window) {
-                let source = open.source.clone();
-                let handle = open.window;
-                let editor = open.editor.clone();
+            if let Some((handle, editor)) = window
+                && self.editor_window != Some(handle)
+            {
+                let source = source.clone();
+                let editor = editor.clone();
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, cx| {
-                        editor.update(cx, |editor, cx| editor.load_desk_source(source, window, cx));
+                        let _ = editor
+                            .update(cx, |editor, cx| editor.load_desk_source(source, window, cx));
                     });
                 });
             }
@@ -182,46 +227,24 @@ impl ClipboardView {
         for note in self.todo_desk.windows.values() {
             let _ = note.window.update(cx, |_, window, cx| {
                 apply_theme(theme, window, cx);
-                note.editor.update(cx, |_, cx| cx.notify());
+                let _ = note.editor.update(cx, |_, cx| cx.notify());
             });
         }
     }
 }
 
-fn show_todo_desk_note(
-    owner: &Entity<ClipboardView>,
-    note: TodoDeskNote,
-    theme: clipboard_core::preferences::ThemePreference,
-    focus: bool,
-    cx: &mut App,
+fn open_todo_desk_note(
+    id: i64,
+    request: u64,
+    source: TodoEditorSource,
+    language: LanguagePreference,
+    cx: &mut Context<ClipboardView>,
 ) {
-    let id = note.todo_id;
-    let (x, y) = (note.x, note.y);
-    if let Some(open) = owner.read(cx).todo_desk.windows.get(&id) {
-        // 摆放回执到达前，用户可能又移动了窗口。保留这次更新的坐标。
-        if focus
-            && open.move_save.is_none()
-            && let Some(origin) = place_desk_window(open.window, x, y, None, true, cx)
-        {
-            owner.update(cx, |view, _| {
-                if let Some(open) = view.todo_desk.windows.get_mut(&id) {
-                    open.origin = origin;
-                    open.move_save = None;
-                }
-            });
-        }
-        return;
-    }
     let draft = TodoDraft::Edit(id);
-    let title = editor_title(owner.read(cx).language, Some(draft));
-    let source = TodoEditorSource {
-        title: note.title.into(),
-        text: note.text.into(),
-        reminder_at: note.reminder_at,
-    };
-    let editor_owner = owner.clone();
+    let editor_owner = cx.entity();
+    let title = editor_title(language, Some(draft));
     let editor_source = source.clone();
-    let opened = gpui_kit::open_window(
+    let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                 point(px(0.), px(0.)),
@@ -240,8 +263,22 @@ fn show_todo_desk_note(
         },
         cx,
         move |window, cx| {
+            let view = editor_owner.read(cx);
+            let theme = view.theme;
+            window.set_window_title(editor_title(view.language, Some(draft)));
             apply_theme(theme, window, cx);
             cx.new(|cx| {
+                let handle = window.window_handle();
+                let weak_owner = editor_owner.downgrade();
+                cx.on_release(move |_, cx| {
+                    let _ = weak_owner.update(cx, |view, _| {
+                        let windows = &mut view.todo_desk.windows;
+                        if windows.get(&id).is_some_and(|note| note.window == handle) {
+                            windows.remove(&id);
+                        }
+                    });
+                })
+                .detach();
                 let weak_owner = editor_owner.downgrade();
                 cx.observe_window_bounds(window, move |_, window, cx| {
                     let _ = weak_owner.update(cx, |view, cx| {
@@ -259,31 +296,79 @@ fn show_todo_desk_note(
             })
         },
     );
-    let (handle, editor) = match opened {
-        Ok(opened) => opened,
-        Err(error) => {
-            tracing::warn!(todo_id = id, ?error, "Could not open a TODO desk note");
-            return;
-        }
-    };
-    let Some(origin) = place_desk_window(handle, x, y, Some((NOTE_WIDTH, NOTE_HEIGHT)), focus, cx)
-    else {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-        return;
-    };
-    owner.update(cx, |this, cx| {
-        this.todo_desk.windows.insert(
-            id,
-            OpenDeskNote {
-                window: handle,
-                editor,
-                source,
-                origin,
-                move_save: None,
-            },
-        );
-        cx.notify();
-    });
+    cx.spawn(async move |owner, cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let pending = owner.upgrade().and_then(|owner| {
+                let pending = owner.update(cx, |view, cx| {
+                    let opening = &mut view.todo_desk.opening;
+                    if opening.get(&id)?.request != request {
+                        return None;
+                    }
+                    let pending = opening.remove(&id)?;
+                    // Other pending builders can still hold the owner after the panel closed.
+                    if view.exiting.get() {
+                        return None;
+                    }
+                    view.main_window
+                        .downcast::<gpui_kit::base::Root>()?
+                        .read(cx)
+                        .ok()?;
+                    Some(pending)
+                })?;
+                Some((owner, pending))
+            });
+            let (handle, editor) = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    tracing::warn!(todo_id = id, ?error, "Could not open a TODO desk note");
+                    return;
+                }
+            };
+            let Some((owner, pending)) = pending else {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                return;
+            };
+            if source.title != pending.source.title
+                || source.text != pending.source.text
+                || source.reminder_at != pending.source.reminder_at
+            {
+                let latest = pending.source.clone();
+                let _ = handle.update(cx, |_, window, cx| {
+                    editor.update(cx, |editor, cx| editor.load_desk_source(latest, window, cx));
+                });
+            }
+            let (x, y) = pending.origin;
+            let Some(origin) = place_desk_window(
+                handle,
+                x,
+                y,
+                Some((NOTE_WIDTH, NOTE_HEIGHT)),
+                pending.focus,
+                cx,
+            ) else {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                return;
+            };
+            owner.update(cx, |this, cx| {
+                this.todo_desk.windows.insert(
+                    id,
+                    OpenDeskNote {
+                        window: handle,
+                        editor: editor.downgrade(),
+                        source: pending.source,
+                        origin,
+                        move_save: None,
+                    },
+                );
+                if pending.edit.get() && !this.todo_editor_unavailable() {
+                    this.edit_open_todo_desk_note(id, cx);
+                }
+                cx.notify();
+            });
+        });
+    })
+    .detach();
 }
 
 fn place_desk_window(

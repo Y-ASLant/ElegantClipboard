@@ -58,13 +58,13 @@ HTML 条目的 `PreviewContent::Html`（优先 StartFragment 片段）经 `htmd`
 
 ## 依赖策略
 
-当前使用 [GPUI Kit 稳定版 0.12.0](https://crates.io/crates/gpui-kit/0.12.0)，配套 `gpui-base`、`gpui-component` 与 `gpui-kit-assets` 均为 0.12.0，默认 `gpui-pre` 后端为 0.3.15。
+当前使用 [GPUI Kit 稳定版 0.13.0](https://crates.io/crates/gpui-kit/0.13.0)，配套 `gpui-base`、`gpui-component` 与 `gpui-kit-assets` 均为 0.13.0，默认 `gpui-pre` 后端为 0.3.16。待办编辑器使用 `gpui-kit-markdown-editor` 0.6.0。
 
 Release 以速度优先：使用默认 `opt-level = 3`，并保留 `lto = "fat"`、`codegen-units = 1`、`strip = true`。保留 panic unwind，避免破坏 OLE 回调和图片渲染线程的 `catch_unwind` 错误隔离；不通过压缩壳或删除现有功能缩小产物。
 
 | 直接依赖 | 当前使用版本 |
 |---|---|
-| gpui-kit | 0.12.0（配套 gpui-pre 0.3.15） |
+| gpui-kit | 0.13.0（配套 gpui-pre 0.3.16） |
 | tray-icon | 0.28.0 |
 | raw-window-handle | 0.6.2 |
 | rusqlite | 0.43.0 |
@@ -86,7 +86,7 @@ Release 以速度优先：使用默认 `opt-level = 3`，并保留 `lto = "fat"`
 
 工具链要求 Rust 1.100+。Cargo.lock 固定实际解析结果。依赖升级流程：查询最新稳定版本 → 更新 workspace requirements → 定向 `cargo update -p` → fmt/clippy/test/build → 原生交互验收。`zip` 使用稳定版 9.9.0。
 
-**上游例外**：稳定版 gpui-kit 0.12.0 的 Windows 依赖路径 `gpui-kit → gpui-base/gpui-component → ropey` 仍使用 ropey 2.0.0-beta.1；`gpui-pre` 配套版本为 0.3.15。详见[技术决策](decisions/0001-windows-gpui.md)，不宣称整个依赖树均为稳定版。
+**上游例外**：稳定版 gpui-kit 0.13.0 的 Windows 依赖路径 `gpui-kit → gpui-base/gpui-component → ropey` 仍使用 ropey 2.0.0-beta.1；`gpui-pre` 配套版本为 0.3.16。详见[技术决策](decisions/0001-windows-gpui.md)，不宣称整个依赖树均为稳定版。
 
 ## 功能与交互
 

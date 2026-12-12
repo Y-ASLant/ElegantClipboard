@@ -182,8 +182,7 @@ pub fn run(data_dir: &Path) -> anyhow::Result<Option<String>> {
         crate::design_system::set_fonts(fonts, cx);
         let window_bounds = Bounds::centered(None, size(px(520.), px(280.)), cx);
         let shared_window = Arc::clone(&shared);
-        let shared_open_err = Arc::clone(&shared);
-        if let Err(error) = gpui_kit::open_window(
+        let opening = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(window_bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -256,12 +255,16 @@ pub fn run(data_dir: &Path) -> anyhow::Result<Option<String>> {
                 .detach();
                 view
             },
-        ) {
-            with_shared(&shared_open_err, |state| {
-                state.outcome = Some(Err(anyhow::anyhow!("无法打开导入进度窗口：{error:?}")));
-            });
-            cx.quit();
-        }
+        );
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                with_shared(&shared, |state| {
+                    state.outcome = Some(Err(anyhow::anyhow!("无法打开导入进度窗口：{error:?}")));
+                });
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
     });
 
     match outcome_read

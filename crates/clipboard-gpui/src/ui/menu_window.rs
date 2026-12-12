@@ -8,8 +8,8 @@ use gpui_kit::{AvailableSpace, Size};
 
 pub(super) struct PendingMenu {
     menu: Entity<PopupMenu>,
-    rows: MenuRows,
-    placement: MenuPlacement,
+    // Keep the identity until opening completes so dismissal also cancels an in-flight menu.
+    layout: Option<(MenuRows, MenuPlacement)>,
 }
 
 pub(super) struct HistoryMenuWindow {
@@ -44,38 +44,50 @@ impl HistoryMenuWindow {
             view.close_history_menu(cx);
             view.pending_history_menu = Some(PendingMenu {
                 menu,
-                rows,
-                placement,
+                layout: Some((rows, placement)),
             });
             cx.notify();
         });
     }
 
     fn show(
-        pending: PendingMenu,
+        menu: Entity<PopupMenu>,
+        (rows, placement): (MenuRows, MenuPlacement),
         measured: Size<Pixels>,
         owner: Option<WeakEntity<ClipboardView>>,
         cx: &mut App,
-    ) -> anyhow::Result<WindowHandle<Self>> {
-        let PendingMenu {
-            menu,
-            rows,
-            placement,
-        } = pending;
+        accept: impl FnOnce(Option<WindowHandle<Self>>, &mut App) -> bool + 'static,
+    ) {
         let (options, bounds) = placement.options(measured);
         let pad = px(MENU_SHADOW);
         let content_bounds = Bounds::new(point(pad, pad), measured);
-        let opened = cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| Self::new(menu, content_bounds, rows, owner, window, cx))
-        })?;
-        let native = opened.update(cx, |_, window, _| native_window::window_id(window))?;
-        if let Some(native) = native
-            && let Err(error) = placement.reveal(native, bounds)
-        {
+        });
+        cx.spawn(async move |cx| {
+            let result = opening.await;
+            let current = cx.update(|cx| accept(result.as_ref().ok().copied(), cx));
+            let opened = match result {
+                Ok(opened) => opened,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to open history menu");
+                    return;
+                }
+            };
+            if current {
+                let Ok(Some(native)) =
+                    opened.update(cx, |_, window, _| native_window::window_id(window))
+                else {
+                    return;
+                };
+                match placement.reveal(native, bounds) {
+                    Ok(()) => return,
+                    Err(error) => tracing::warn!(%error, "failed to show history menu"),
+                }
+            }
             let _ = opened.update(cx, |this, window, cx| this.close(window, cx));
-            return Err(error);
-        }
-        Ok(opened)
+        })
+        .detach();
     }
 
     fn new(
@@ -132,6 +144,7 @@ impl HistoryMenuWindow {
     }
 
     fn close_submenu(&mut self, cx: &mut App) {
+        self.submenu_generation += 1;
         if let Some(submenu) = self.submenu.take() {
             let _ = submenu.update(cx, |_, window, _| window.remove_window());
         }
@@ -192,44 +205,73 @@ impl HistoryMenuWindow {
                 return None;
             }
         };
-        let pending = PendingMenu {
-            menu: self.rows.submenus[index].clone(),
-            rows: MenuRows::default(),
-            placement,
-        };
-        let parent = cx.entity().downgrade();
-        Some(measure_menu(pending.menu.clone(), move |measured, cx| {
-            let Some(parent) = parent.upgrade() else {
-                return;
-            };
-            if parent.read(cx).submenu_generation != generation {
+        let menu = self.rows.submenus[index].clone();
+        let parent = cx.weak_entity();
+        Some(measure_menu(menu.clone(), move |measured, cx| {
+            if parent.read_with(cx, |this, _| this.submenu_generation).ok() != Some(generation) {
                 return;
             }
-            match Self::show(pending, measured, None, cx) {
-                Ok(submenu) => parent.update(cx, |this, _| this.submenu = Some(submenu)),
-                Err(error) => tracing::warn!(%error, "failed to open history submenu"),
-            }
+            Self::show(
+                menu,
+                (MenuRows::default(), placement),
+                measured,
+                None,
+                cx,
+                move |opened, cx| {
+                    parent
+                        .update(cx, |this, _| {
+                            if this.submenu_generation != generation {
+                                return false;
+                            }
+                            this.submenu = opened;
+                            true
+                        })
+                        .unwrap_or(false)
+                },
+            );
         }))
     }
 }
 
 impl ClipboardView {
     pub(super) fn history_menu_probe(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let menu = self.pending_history_menu.as_ref()?.menu.clone();
-        let owner = cx.entity().downgrade();
+        let pending = self.pending_history_menu.as_ref()?;
+        pending.layout.as_ref()?;
+        let menu = pending.menu.clone();
+        let owner = cx.weak_entity();
         Some(measure_menu(menu.clone(), move |measured, cx| {
-            let Some(owner) = owner.upgrade() else { return };
-            let pending = owner.update(cx, |view, _| {
+            let Ok(Some(layout)) = owner.update(cx, |view, _| {
                 view.pending_history_menu
-                    .take_if(|pending| pending.menu == menu)
-            });
-            let Some(pending) = pending else { return };
-            match HistoryMenuWindow::show(pending, measured, Some(owner.downgrade()), cx) {
-                Ok(opened) => owner.update(cx, |view, _| {
-                    view.history_menu_window = Some(opened);
-                }),
-                Err(error) => tracing::warn!(%error, "failed to open history menu"),
-            }
+                    .as_mut()
+                    .filter(|pending| pending.menu == menu)?
+                    .layout
+                    .take()
+            }) else {
+                return;
+            };
+            let id = menu.entity_id();
+            HistoryMenuWindow::show(
+                menu,
+                layout,
+                measured,
+                Some(owner.clone()),
+                cx,
+                move |opened, cx| {
+                    owner
+                        .update(cx, |view, _| {
+                            if view
+                                .pending_history_menu
+                                .take_if(|pending| pending.menu.entity_id() == id)
+                                .is_none()
+                            {
+                                return false;
+                            }
+                            view.history_menu_window = opened;
+                            true
+                        })
+                        .unwrap_or(false)
+                },
+            );
         }))
     }
 }

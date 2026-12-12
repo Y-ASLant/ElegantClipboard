@@ -1,18 +1,21 @@
 use super::*;
 use gpui_kit::component::setting::SelectIndex;
 
-pub(super) fn present(
+pub(super) async fn present(
     owner: &Entity<ClipboardView>,
     page: SettingsPage,
-    main: &mut Window,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
-    if let Some(message) = owner.read(cx).main_hide_blocker(cx) {
-        ClipboardView::show_desktop_notice(message, cx);
+    let Some((main, existing)) = cx.update(|cx| {
+        let view = owner.read(cx);
+        if let Some(message) = view.main_hide_blocker(cx) {
+            ClipboardView::show_desktop_notice(message, cx);
+            return None;
+        }
+        Some((view.main_window, view.settings_window))
+    }) else {
         return Ok(());
-    }
-
-    let existing = owner.read(cx).settings_window;
+    };
     let reused = existing.is_some_and(|handle| {
         handle
             .update(cx, |_, window, cx| {
@@ -34,33 +37,48 @@ pub(super) fn present(
             })
             .is_ok()
     });
-    if !reused {
+    let created = if reused {
+        None
+    } else {
         if existing.is_some() {
             owner.update(cx, |this, _| this.settings_window = None);
         }
-        let handle = create(owner, page, cx)?;
-        handle.update(cx, |_, window, _| {
-            native_window::set_window_visible(window, true)
-        })?;
-        owner.update(cx, |this, cx| {
-            this.settings_window = Some(handle);
-            this.refresh_data_size(cx);
-            this.refresh_daily_counts(cx);
-        });
-    }
+        let (handle, _) = cx.update(|cx| create(owner, page, cx)).await?;
+        Some(handle)
+    };
 
-    // The history panel floats above settings. Only dismiss its clean note and
-    // hide it once settings actually exists, never to prepare for a fallible open.
-    owner.update(cx, |this, cx| this.hide_window(main, cx));
-    cx.activate(true);
-    Ok(())
+    // Do not hide history until both windows are live. The main window can
+    // disappear while creation is pending, in which case discard the new one.
+    let presented = main
+        .update(cx, |_, main, cx| -> anyhow::Result<()> {
+            if let Some(handle) = created {
+                handle.update(cx, |_, window, _| {
+                    native_window::set_window_visible(window, true)
+                })?;
+                owner.update(cx, |this, cx| {
+                    this.settings_window = Some(handle);
+                    this.refresh_data_size(cx);
+                    this.refresh_daily_counts(cx);
+                });
+            }
+            owner.update(cx, |this, cx| this.hide_window(main, cx));
+            cx.activate(true);
+            Ok(())
+        })
+        .and_then(|result| result);
+    if presented.is_err()
+        && let Some(handle) = created
+    {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+    presented
 }
 
 fn create(
     owner: &Entity<ClipboardView>,
     page: SettingsPage,
     cx: &mut App,
-) -> anyhow::Result<AnyWindowHandle> {
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<SettingsWindowView>)>> {
     let view = owner.read(cx);
     let theme = view.theme;
     let language = view.language;
@@ -84,7 +102,7 @@ fn create(
         ..TitleBar::window_options()
     };
     let owner = owner.downgrade();
-    let (handle, _) = gpui_kit::open_window(options, cx, move |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         apply_theme(theme, window, cx);
         acrylic::init_window_effect(window_effect, window, cx);
         window.set_window_title(tr(language, "设置", "Settings"));
@@ -94,6 +112,5 @@ fn create(
             false
         });
         cx.new(|cx| SettingsWindowView::new(owner, page, window, cx))
-    })?;
-    Ok(handle)
+    })
 }

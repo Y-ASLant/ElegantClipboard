@@ -99,16 +99,16 @@ impl OnboardingPractice {
         #[cfg(windows)]
         let main_native = native_window::window_id(window);
         cx.spawn(async move |owner, cx| {
-            let valid = owner
-                .update(cx, |this, _| {
-                    this.active && this.generation == generation && this.hovered
-                })
-                .unwrap_or(false);
-            if !valid {
-                return;
-            }
-            match hover_popup::open_overlay(preview, None, display_id, cx) {
-                Ok(handle) => {
+            let current = |cx: &AsyncApp| {
+                owner
+                    .read_with(cx, |this, _| {
+                        this.active && this.generation == generation && this.hovered
+                    })
+                    .unwrap_or(false)
+            };
+            match hover_popup::open_overlay(preview, None, display_id, current, cx).await {
+                Ok(None) => {}
+                Ok(Some(handle)) => {
                     let accepted = owner
                         .update(cx, |this, cx| {
                             if !this.active || this.generation != generation || !this.hovered {

@@ -12,6 +12,7 @@ pub(super) struct TranslationUi {
     pub test_error: Option<TranslationError>,
     pub window: Option<AnyWindowHandle>,
     pub document: Option<TranslationDocument>,
+    window_opening: Option<u64>,
     request: Option<(u64, TranslationDestination)>,
     inline: HashMap<i64, InlineEntry>,
     next_id: u64,
@@ -87,6 +88,7 @@ impl TranslationUi {
             test_error: None,
             window: None,
             document: None,
+            window_opening: None,
             request: None,
             inline: HashMap::new(),
             next_id: 0,
@@ -99,6 +101,17 @@ impl TranslationUi {
 
     pub(super) fn busy(&self) -> bool {
         self.saving || self.request.is_some()
+    }
+
+    pub(super) fn finish_window_open(&mut self) -> bool {
+        let Some(id) = self.window_opening.take() else {
+            return false;
+        };
+        // Finished can precede the native window, so the document outlives the request.
+        self.document
+            .as_ref()
+            .is_some_and(|document| document.id == id)
+            && !matches!(self.request, Some((pending, TranslationDestination::Window)) if pending != id)
     }
 
     pub(super) fn inline_for(&self, item: &DbClipboardItem) -> Option<&InlineTranslation> {
@@ -228,6 +241,12 @@ impl ClipboardView {
                 self.translation.request = Some((id, destination));
                 if destination == TranslationDestination::Test {
                     self.translation.test_error = None;
+                } else if destination == TranslationDestination::Window
+                    && self.translation.window.is_none()
+                {
+                    // A superseded, not-yet-shown selection must stay discarded even if
+                    // reading the next selection fails before it produces SourceReady.
+                    self.translation.document = None;
                 }
                 if let Some((row, hash, resized)) = inline {
                     self.translation.inline.insert(
@@ -337,7 +356,11 @@ impl ClipboardView {
                     original: text.into(),
                     status: TranslationStatus::Loading,
                 });
-                self.show_translation_window(window, cx);
+                // The popup observes the live document. A newer selection can use the
+                // same pending window without starting a second native open.
+                if self.translation.window_opening.replace(id).is_none() {
+                    self.show_translation_window(window, cx);
+                }
             }
             TranslationEvent::Finished { id, result } => {
                 let Some((_, destination)) = self

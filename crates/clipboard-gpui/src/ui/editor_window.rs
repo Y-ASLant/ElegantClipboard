@@ -122,80 +122,105 @@ impl ClipboardView {
     ) {
         let display_id = window.display(cx).map(|display| display.id());
         let bounds = Bounds::centered(display_id, size(px(EDITOR_WIDTH), px(EDITOR_HEIGHT)), cx);
-        let theme = self.theme;
-        let language = self.language;
         let todo = self.todo_draft;
+        // Text requests already advance the generation in PreviewState::open.
+        // Reopening even the same TODO draft must invalidate its earlier builder.
+        if todo.is_some() {
+            self.editor.generation = self.editor.generation.wrapping_add(1);
+        }
         let generation = self.editor.generation;
-        let title = editor_title(language, todo);
-        let window_effect = self.window_effect.value;
-        let main_window = self.main_window;
+        let current = move |view: &ClipboardView| {
+            !view.exiting.get()
+                && view.editor_window.is_none()
+                && view.editor.generation == generation
+                && view.todo_draft == todo
+                && (todo.is_some() || view.editor_source_hash.is_some())
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            display_id,
+            titlebar: Some(TitlebarOptions {
+                title: Some(editor_title(self.language, todo).into()),
+                ..TitleBar::title_bar_options()
+            }),
+            window_min_size: Some(size(px(EDITOR_MIN_WIDTH), px(EDITOR_MIN_HEIGHT))),
+            focus: false,
+            show: false,
+            app_id: Some("com.aslant.ElegantClipboard.editor".into()),
+            ..TitleBar::window_options()
+        };
         let owner = cx.weak_entity();
-        cx.defer(move |cx| {
-            let Some(owner_entity) = owner.upgrade() else {
-                return;
+        let opening = cx.open_window(options, move |window, cx| {
+            // The editor constructor installs its document on the owner. A stale
+            // request must close without ever constructing that editor.
+            let Some(owner) = owner.upgrade().filter(|owner| current(owner.read(cx))) else {
+                window.remove_window();
+                let empty = cx.new(|_| gpui_kit::Empty);
+                return cx.new(|cx| gpui_kit::base::Root::new(empty, window, cx));
             };
-            let view = owner_entity.read(cx);
-            let current = match todo {
-                Some(draft) => view.todo_draft == Some(draft),
-                None => view.editor.generation == generation && view.editor_source_hash.is_some(),
-            };
-            if !current || view.editor_window.is_some() {
-                return;
-            }
-            // Panel is topmost and non-activating; drop that before the editor exists.
-            let _ = main_window.update(cx, |_, window, cx| {
-                owner_entity.update(cx, |view, _| view.lower_main_for_editor(window));
-            });
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id,
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    ..TitleBar::title_bar_options()
-                }),
-                window_min_size: Some(size(px(EDITOR_MIN_WIDTH), px(EDITOR_MIN_HEIGHT))),
-                focus: true,
-                show: true,
-                app_id: Some("com.aslant.ElegantClipboard.editor".into()),
-                ..TitleBar::window_options()
-            };
-            let editor_owner = owner_entity.clone();
-            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                apply_theme(theme, window, cx);
-                acrylic::init_window_effect(window_effect, window, cx);
-                window.set_window_title(title);
-                cx.new(|cx| {
-                    content_editor::ContentEditorWindow::new(
-                        &editor_owner,
-                        todo.zip(todo_source),
-                        false,
-                        window,
-                        cx,
-                    )
-                })
-            });
-            let handle = owner_entity.update(cx, |owner, cx| {
-                let handle = match opened {
-                    Ok((handle, _)) => {
-                        owner.editor_window = Some(handle);
-                        Some(handle)
-                    }
-                    Err(error) => {
-                        owner.fail_content_editor_open(error, cx);
-                        owner.restore_main_after_editor(cx);
-                        None
-                    }
-                };
+            let view = owner.read(cx);
+            let (theme, effect, title) = (
+                view.theme,
+                view.window_effect.value,
+                editor_title(view.language, todo),
+            );
+            apply_theme(theme, window, cx);
+            acrylic::init_window_effect(effect, window, cx);
+            window.set_window_title(title);
+            owner.update(cx, |view, cx| {
+                view.editor_window = Some(window.window_handle());
                 cx.notify();
-                handle
             });
-            if let Some(handle) = handle {
-                let _ = handle.update(cx, |_, editor, _| {
-                    native_window::raise_front(editor);
-                    native_window::activate_for_input(editor);
-                });
-            }
+            let editor = cx.new(|cx| {
+                content_editor::ContentEditorWindow::new(
+                    &owner,
+                    todo.zip(todo_source),
+                    false,
+                    window,
+                    cx,
+                )
+            });
+            cx.new(|cx| gpui_kit::base::Root::new(editor, window, cx))
         });
+        cx.spawn(async move |owner, cx| {
+            match opening.await {
+                Ok(handle) => {
+                    let _ = handle.update(cx, |_, editor, cx| {
+                        let Some(owner) = owner.upgrade().filter(|owner| {
+                            let view = owner.read(cx);
+                            !view.exiting.get()
+                                && view.editor_window == Some(editor.window_handle())
+                        }) else {
+                            editor.remove_window();
+                            return;
+                        };
+                        // Drop the non-activating panel's topmost level before showing the editor.
+                        let main = owner.read(cx).main_window;
+                        if main
+                            .update(cx, |_, window, cx| {
+                                owner.update(cx, |view, _| view.lower_main_for_editor(window));
+                            })
+                            .is_err()
+                        {
+                            editor.remove_window();
+                            return;
+                        }
+                        native_window::set_window_visible(editor, true);
+                        native_window::raise_front(editor);
+                        native_window::activate_for_input(editor);
+                    });
+                }
+                Err(error) => {
+                    let _ = owner.update(cx, |view, cx| {
+                        if current(view) {
+                            view.fail_content_editor_open(error, cx);
+                            view.restore_main_after_editor(cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn close_content_editor_from_window(

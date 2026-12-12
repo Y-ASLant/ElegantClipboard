@@ -1,5 +1,5 @@
 use super::category_tabs::{CATEGORY_TAB_SPECS, category_tab_flags, set_category_tab_visible};
-use super::settings_common::owner_state;
+use super::settings_common::{choice_tabs, owner_state};
 use super::settings_fields::{labeled_radios, radio_group, settings_field, settings_form};
 use super::settings_kit::{checkbox_tile, settings_grid, tiles_item};
 use super::theme_color::{COLORS, color_name};
@@ -23,68 +23,63 @@ impl SettingsWindowView {
         let theme_pending = state.theme_pending;
         let theme_color = state.theme_color;
         let theme_color_pending = state.theme_color_pending;
-        let save_language = Rc::new(self.update_owner(|owner, value, cx| {
-            if !owner.language_pending
-                && owner.language != value
-                && owner.send(Command::SetLanguage(value), cx)
-            {
-                owner.language_pending = true;
-                cx.notify();
-            }
-        }));
-        let save_theme = Rc::new(self.update_owner(|owner, value, cx| {
-            if !owner.theme_pending
-                && owner.theme != value
-                && owner.send(Command::SetTheme(value), cx)
-            {
-                owner.theme_pending = true;
-                cx.notify();
-            }
-        }));
+        let owner = self.owner.clone();
         let save_color = self.owner.clone();
         vec![
             tiles_item(
                 &["语言", "Language", "主题", "Theme"],
-                move |options, _, _| {
-                    let save_language = save_language.clone();
-                    let save_theme = save_theme.clone();
+                move |options, _, cx| {
                     settings_form(options)
                         .child(
                             settings_field()
                                 .label(tr(language, "语言", "Language"))
-                                .child(
-                                    labeled_radios(
-                                        "settings-language",
-                                        [
-                                            (LanguagePreference::Chinese, "简体中文"),
-                                            (LanguagePreference::English, "English"),
-                                        ],
-                                        language,
-                                        options.size(),
-                                        move |value, cx| save_language(value, cx),
-                                    )
-                                    .disabled(language_pending),
-                                ),
+                                .child(choice_tabs(
+                                    "settings-language",
+                                    &owner,
+                                    [LanguagePreference::Chinese, LanguagePreference::English],
+                                    ["简体中文", "English"],
+                                    language,
+                                    language_pending || options.is_disabled(),
+                                    |owner| owner.language,
+                                    |owner, language, cx| {
+                                        if !owner.language_pending
+                                            && owner.send(Command::SetLanguage(language), cx)
+                                        {
+                                            owner.language_pending = true;
+                                            cx.notify();
+                                        }
+                                    },
+                                    cx,
+                                )),
                         )
-                        .child(
-                            settings_field().label(tr(language, "主题", "Theme")).child(
-                                labeled_radios(
-                                    "settings-theme",
-                                    [
-                                        (
-                                            ThemePreference::System,
-                                            tr(language, "跟随系统", "System"),
-                                        ),
-                                        (ThemePreference::Light, tr(language, "浅色", "Light")),
-                                        (ThemePreference::Dark, tr(language, "深色", "Dark")),
-                                    ],
-                                    theme,
-                                    options.size(),
-                                    move |value, cx| save_theme(value, cx),
-                                )
-                                .disabled(theme_pending),
+                        .child(settings_field().label(tr(language, "主题", "Theme")).child(
+                            choice_tabs(
+                                "settings-theme",
+                                &owner,
+                                [
+                                    ThemePreference::System,
+                                    ThemePreference::Light,
+                                    ThemePreference::Dark,
+                                ],
+                                [
+                                    tr(language, "跟随系统", "System"),
+                                    tr(language, "浅色", "Light"),
+                                    tr(language, "深色", "Dark"),
+                                ],
+                                theme,
+                                theme_pending || options.is_disabled(),
+                                |owner| owner.theme,
+                                |owner, theme, cx| {
+                                    if !owner.theme_pending
+                                        && owner.send(Command::SetTheme(theme), cx)
+                                    {
+                                        owner.theme_pending = true;
+                                        cx.notify();
+                                    }
+                                },
+                                cx,
                             ),
-                        )
+                        ))
                 },
             ),
             self.setting(

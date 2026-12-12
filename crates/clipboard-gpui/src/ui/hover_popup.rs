@@ -118,20 +118,30 @@ impl ClipboardView {
         );
         self.hover_popup_opening = Some((id, generation));
         cx.spawn(async move |owner, cx| {
-            let Some(owner) = owner.upgrade() else { return };
-            if !owner.update(cx, |this, _| {
-                this.hover_preview.id == Some(id)
-                    && this.hover_preview.generation == generation
-                    && this.hover_source_active
-            }) {
-                return;
-            }
-            let opened = open_overlay(
+            let Some(opened) = open_overlay(
                 HoverPreviewWindowView::new((id, generation), language, result, zoom_step, setup),
-                Some(owner.downgrade()),
+                Some(owner.clone()),
                 display_id,
+                |cx| {
+                    owner
+                        .read_with(cx, |this, _| {
+                            this.hover_popup_opening == Some((id, generation))
+                                && this.hover_source_active
+                        })
+                        .unwrap_or(false)
+                },
                 cx,
-            );
+            )
+            .await
+            .transpose() else {
+                return;
+            };
+            let Some(owner) = owner.upgrade() else {
+                if let Ok(handle) = opened {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                }
+                return;
+            };
             owner.update(cx, |this, cx| {
                 if this.hover_popup_opening == Some((id, generation)) {
                     this.hover_popup_opening = None;
@@ -189,18 +199,22 @@ impl ClipboardView {
 
 /// Both history and the isolated onboarding exercise use the same passive
 /// native overlay. Callers retain ownership and reject stale async requests.
-pub(super) fn open_overlay(
+pub(super) async fn open_overlay(
     view: HoverPreviewWindowView,
     owner: Option<WeakEntity<ClipboardView>>,
     display_id: Option<DisplayId>,
+    current: impl Fn(&AsyncApp) -> bool,
     cx: &mut AsyncApp,
-) -> anyhow::Result<WindowHandle<HoverPreviewWindowView>> {
+) -> anyhow::Result<Option<WindowHandle<HoverPreviewWindowView>>> {
+    if !current(cx) {
+        return Ok(None);
+    }
     let screen = view.zoom_geometry.display;
     let scale_factor = view.zoom_geometry.scale_factor;
     // No Root/window-border plugin: the transparent work area contains the
     // surface, connector and information together.
-    let handle = cx.update(|cx| {
-        cx.open_window(
+    let handle = cx
+        .open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(screen)),
                 display_id,
@@ -217,7 +231,7 @@ pub(super) fn open_overlay(
                 app_id: Some("com.aslant.ElegantClipboard.hover".into()),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     if let Some(owner) = owner {
                         window_lifecycle::bind_satellite_release(owner, window, cx);
@@ -226,7 +240,12 @@ pub(super) fn open_overlay(
                 })
             },
         )
-    })?;
+        .await?;
+    // A leave, filter change or new hover can arrive while GPUI creates the window.
+    if !current(cx) {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        return Ok(None);
+    }
     // Every native mutation is outside App/Window/entity borrows.
     let prepared = (|| -> anyhow::Result<()> {
         let native = handle
@@ -258,5 +277,5 @@ pub(super) fn open_overlay(
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         return Err(error);
     }
-    Ok(handle)
+    Ok(Some(handle))
 }

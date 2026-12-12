@@ -16,17 +16,11 @@ impl ClipboardView {
         }
 
         self.settings_window_opening = true;
-        let main = self.main_window;
-        let owner = cx.weak_entity();
-        cx.defer(move |cx| {
+        cx.spawn(async move |owner, cx| {
             let Some(owner) = owner.upgrade() else {
                 return;
             };
-            let result = main
-                .update(cx, |_, window, cx| {
-                    opening::present(&owner, page, window, cx)
-                })
-                .and_then(|result| result);
+            let result = opening::present(&owner, page, cx).await;
             owner.update(cx, |this, cx| {
                 this.settings_window_opening = false;
                 if let Err(error) = result {
@@ -38,7 +32,8 @@ impl ClipboardView {
                 }
                 cx.notify();
             });
-        });
+        })
+        .detach();
     }
 }
 

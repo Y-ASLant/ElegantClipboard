@@ -256,8 +256,9 @@ pub fn run(
             let tray_enabled = Rc::new(Cell::new(false));
             let exiting = Rc::new(Cell::new(false));
             let smoke_exiting = exiting.clone();
-            tracing::info!(?bounds, hidden = startup.hidden, "Opening main window");
-            if let Err(error) = gpui_kit::open_window(
+            let hidden = startup.hidden;
+            tracing::info!(?bounds, hidden, "Opening main window");
+            let opening = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
@@ -269,8 +270,8 @@ pub fn run(
                         px(MIN_WINDOW_WIDTH as f32),
                         px(MIN_WINDOW_HEIGHT as f32),
                     )),
-                    focus: !cfg!(windows) && !startup.hidden,
-                    show: !cfg!(windows) && !startup.hidden,
+                    focus: !cfg!(windows) && !hidden,
+                    show: !cfg!(windows) && !hidden,
                     // This non-activating window also clocks native drag following.
                     // Keep demand-driven animation at the display cadence, not the inactive cap.
                     inactive_frame_interval: None,
@@ -282,13 +283,13 @@ pub fn run(
                     ..WindowOptions::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     window_lifecycle::log_window_geometry(window, cx, "main_created");
                     let view = cx.new(|cx| {
                         ClipboardView::new(
                             service,
                             events,
-                            startup.clone(),
+                            startup,
                             tray_enabled.clone(),
                             exiting.clone(),
                             window,
@@ -341,25 +342,26 @@ pub fn run(
                     });
                     view
                 },
-            ) {
-                tracing::error!(error = %format_args!("{error:#}"), "Main window creation failed");
-                *window_error.borrow_mut() =
-                    Some(anyhow::anyhow!("无法创建 ElegantClipboard 窗口：{error:?}"));
-                cx.quit();
-                return;
-            }
-            #[cfg(not(windows))]
-            if !startup.hidden {
-                cx.activate(true);
-            }
-            if smoke_test {
-                cx.spawn(async move |cx| {
+            );
+            cx.spawn(async move |cx| {
+                if let Err(error) = opening.await {
+                    tracing::error!(error = %format_args!("{error:#}"), "Main window creation failed");
+                    *window_error.borrow_mut() =
+                        Some(anyhow::anyhow!("无法创建 ElegantClipboard 窗口：{error:?}"));
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+                #[cfg(not(windows))]
+                if !hidden {
+                    cx.update(|cx| cx.activate(true));
+                }
+                if smoke_test {
                     cx.background_executor().timer(Duration::from_secs(3)).await;
                     smoke_exiting.set(true);
                     cx.update(|cx| cx.quit());
-                })
-                .detach();
-            }
+                }
+            })
+            .detach();
         });
     let error = startup_error.borrow_mut().take();
     error.map_or(Ok(()), Err)
