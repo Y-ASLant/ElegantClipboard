@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{accent_rgb, accent_swatch};
+use crate::design_system::{accent_rgb, accent_swatch, swatch_foreground};
 use gpui_kit::base::ColorSwatch;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -7,6 +7,9 @@ use gpui_kit::component::setting::SettingItem;
 use gpui_kit::component::tooltip::Tooltip;
 
 mod preview;
+
+const SWATCH_SIZE: Pixels = px(26.);
+const MARK_SIZE: Pixels = px(14.);
 
 pub(super) const COLORS: [ThemeColor; 4] = [
     ThemeColor::VibrantOrange,
@@ -101,6 +104,63 @@ impl AccentPicker {
     }
 }
 
+fn swatch_check(fill: Hsla) -> Icon {
+    Icon::new(IconName::Check)
+        .size(MARK_SIZE)
+        .text_color(swatch_foreground(fill))
+}
+
+fn custom_swatch(
+    picker: &Entity<ColorPickerState>,
+    selected: Option<Hsla>,
+    language: LanguagePreference,
+    disabled: bool,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let label = tr(language, "自定义主题色", "Custom theme color");
+    let mark = match selected {
+        Some(fill) => swatch_check(fill),
+        None => Icon::new(IconName::Palette)
+            .size(MARK_SIZE)
+            .text_color(cx.theme().muted_foreground),
+    };
+    let open = picker.read(cx).is_open();
+    let focused = window.last_input_was_keyboard() && picker.focus_handle(cx).is_focused(window);
+    let ring = cx.theme().foreground;
+    div()
+        .id("custom-accent")
+        .size(SWATCH_SIZE)
+        .flex_none()
+        .rounded_full()
+        .bg(selected.unwrap_or(cx.theme().muted))
+        .border_1()
+        .border_color(ring.opacity(0.14))
+        .when(open || focused, |swatch| swatch.border_color(ring))
+        .when(!open && !disabled, |swatch| {
+            swatch
+                .cursor_pointer()
+                .hover(move |style| style.border_color(ring.opacity(0.55)))
+                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        })
+        .map(|swatch| {
+            // Keep the whole disc clickable: the picker uses the icon's margin box as its trigger.
+            let mark = mark.m((SWATCH_SIZE - MARK_SIZE) * 0.5 - px(1.));
+            if disabled {
+                // ColorPicker has no disabled state. Don't leave a keyboard target during saves.
+                swatch.child(mark)
+            } else {
+                swatch.child(
+                    ColorPicker::new(picker)
+                        .small()
+                        .icon(mark)
+                        .accessibility_label(label)
+                        .featured_colors(COLORS.map(accent_swatch).into()),
+                )
+            }
+        })
+}
+
 impl SettingsWindowView {
     pub(super) fn settings_accent_item(&self, cx: &App) -> SettingItem {
         let language = self.language;
@@ -117,7 +177,6 @@ impl SettingsWindowView {
             let font_size = owner_view.fonts.value.card_font_size;
             let disabled = options.is_disabled();
             let label = tr(language, "主题色", "Theme color");
-            let custom = tr(language, "自定义", "Custom");
             let current = accent_swatch(selected);
             let name: SharedString = match selected {
                 ThemeColor::Custom(_) => current.to_hex().into(),
@@ -137,7 +196,7 @@ impl SettingsWindowView {
                     .selected(color == selected)
                     .accessibility_label(format!("{label}: {title}"))
                     .disabled(disabled)
-                    .size(px(26.))
+                    .size(SWATCH_SIZE)
                     .rounded_full()
                     .border_2()
                     .border_color(transparent_black())
@@ -147,9 +206,7 @@ impl SettingsWindowView {
                     .justify_center()
                     .bg(fill)
                     .when(!disabled, |swatch| swatch.cursor_pointer())
-                    .when(color == selected, |swatch| {
-                        swatch.child(Icon::new(IconName::Check).small().text_color(Hsla::white()))
-                    })
+                    .when(color == selected, |swatch| swatch.child(swatch_check(fill)))
                     .tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
                     .on_hover(move |fill, entered, window, cx| {
                         picker.update(cx, |picker, cx| {
@@ -180,26 +237,13 @@ impl SettingsWindowView {
                         .child(name),
                 )
                 .children(presets)
-                .child(h_flex().ml_1().gap_2().when_else(
+                .child(custom_swatch(
+                    &picker,
+                    matches!(selected, ThemeColor::Custom(_)).then_some(current),
+                    language,
                     disabled,
-                    |row| {
-                        // Kit's ColorPicker has no disabled builder. Omit its focus
-                        // target as well as the pointer trigger during a save.
-                        row.child(Icon::new(IconName::Palette).small())
-                            .child(custom)
-                    },
-                    |row| {
-                        row.cursor_pointer().child(
-                            ColorPicker::new(&picker)
-                                .small()
-                                .label(custom)
-                                .accessibility_label(format!("{label}: {custom}"))
-                                .featured_colors(COLORS.map(accent_swatch).into())
-                                .when(!matches!(selected, ThemeColor::Custom(_)), |picker| {
-                                    picker.icon(Icon::new(IconName::Palette).small())
-                                }),
-                        )
-                    },
+                    window,
+                    cx,
                 ));
             v_flex()
                 .w_full()

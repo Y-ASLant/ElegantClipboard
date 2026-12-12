@@ -70,7 +70,7 @@ pub(super) fn accent_palette(accent: AccentColor, dark: bool) -> AccentPalette {
     }
 }
 
-fn luminance(color: Hsla) -> f32 {
+pub(super) fn luminance(color: Hsla) -> f32 {
     let rgb = color.to_rgb();
     let linear = |v: f32| {
         if v <= 0.04045 {

@@ -465,6 +465,15 @@ pub fn accent_swatch(accent: AccentColor) -> Hsla {
     }
 }
 
+pub(crate) fn swatch_foreground(fill: Hsla) -> Hsla {
+    // Black and white have equal contrast at relative luminance ~0.179.
+    if accent::luminance(fill) > 0.179 {
+        Hsla::black()
+    } else {
+        Hsla::white()
+    }
+}
+
 /// Convert Kit's floating-point channels back to the bytes the user picked.
 /// GPUI's packed u32 conversion truncates and can lose one step per round trip.
 pub(crate) fn accent_rgb(value: Hsla) -> [u8; 3] {
@@ -525,7 +534,9 @@ mod contrast {
             [1, 35, 171],
         ] {
             let accent = AccentColor::Custom(rgb);
-            assert_eq!(super::accent_rgb(super::accent_swatch(accent)), rgb);
+            let swatch = super::accent_swatch(accent);
+            assert_eq!(super::accent_rgb(swatch), rgb);
+            assert!(ratio(super::swatch_foreground(swatch).into(), swatch.into()) >= 4.5);
             for dark in [false, true] {
                 let mut colors = ThemeColor::default();
                 apply_colors(&mut colors, dark, WindowEffect::Frosted, accent);
