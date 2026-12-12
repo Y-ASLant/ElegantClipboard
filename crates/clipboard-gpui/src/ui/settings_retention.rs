@@ -1,10 +1,8 @@
 use super::settings_common::owner_state;
+use super::settings_fields::{settings_actions, settings_field, settings_form};
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
-use gpui_kit::component::{
-    input::NumberInput,
-    setting::{SettingField, SettingItem},
-};
+use gpui_kit::component::{input::NumberInput, setting::SettingItem};
 
 impl ClipboardView {
     fn save_retention(&mut self, policy: RetentionPolicy, confirmed: bool, cx: &mut Context<Self>) {
@@ -70,64 +68,64 @@ impl SettingsWindowView {
         let pending = owner.retention.pending;
         let save_disabled = pending || owner.webdav.busy();
         let language = self.language;
-        let mut items = Vec::with_capacity(3 + usize::from(self.retention_error.is_some()));
-        for (label, input) in [
-            (("保留天数", "Retention days"), &self.retention_days_input),
-            (("每组数量", "Items per group"), &self.retention_count_input),
-        ] {
-            let input = input.clone();
-            items.push(
-                self.setting(
-                    label,
-                    SettingField::render(move |options, _, _| {
-                        NumberInput::new(&input)
-                            .min_w_0()
-                            .w_40()
-                            .max_w_full()
-                            .accessibility_label(tr(language, label.0, label.1))
-                            .with_size(options.size())
-                            .disabled(options.is_disabled())
-                    }),
-                )
-                .disabled(pending),
-            );
-        }
-        if let Some(error) = &self.retention_error {
-            let error: SharedString = error.clone().into();
-            items.push(
-                SettingItem::render(move |_, _, _| {
-                    Alert::error("retention-invalid", error.clone()).small()
-                })
-                .keywords([
-                    "保存保留策略",
-                    "Save retention policy",
-                    "保留天数",
-                    "Retention days",
-                    "每组数量",
-                    "Items per group",
-                ]),
-            );
-        }
+        let fields = [
+            (
+                ("保留天数", "Retention days"),
+                self.retention_days_input.clone(),
+            ),
+            (
+                ("每组数量", "Items per group"),
+                self.retention_count_input.clone(),
+            ),
+        ];
+        let error = self.retention_error.clone().map(SharedString::from);
         let settings = cx.weak_entity();
-        items.push(
-            self.setting_action(
-                ("保存保留策略", "Save retention policy"),
-                move |options, _, _| {
-                    let settings = settings.clone();
-                    Button::new("save-retention")
-                        .primary()
-                        .with_size(options.size())
-                        .label(tr(language, "保存保留策略", "Save retention policy"))
-                        .disabled(options.is_disabled())
-                        .on_click(move |_, window, cx| {
-                            let _ = settings
-                                .update(cx, |view, cx| view.request_retention_save(window, cx));
-                        })
-                },
-            )
-            .disabled(save_disabled),
-        );
-        items
+        let save = ("保存保留策略", "Save retention policy");
+        let terms = fields.each_ref().map(|(title, _)| *title);
+        vec![
+            SettingItem::render(move |options, _, _| {
+                let form =
+                    settings_form(options).children(fields.iter().map(|&((zh, en), ref input)| {
+                        let label = tr(language, zh, en);
+                        settings_field().label(label).child(
+                            NumberInput::new(input)
+                                .w_40()
+                                .max_w_full()
+                                .accessibility_label(label)
+                                .with_size(options.size())
+                                .disabled(pending),
+                        )
+                    }));
+                let settings = settings.clone();
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(form)
+                    .when_some(error.clone(), |body, error| {
+                        body.child(Alert::error("retention-invalid", error).small())
+                    })
+                    .child(
+                        settings_actions().child(
+                            Button::new("save-retention")
+                                .primary()
+                                .with_size(options.size())
+                                .label(tr(language, save.0, save.1))
+                                .disabled(save_disabled)
+                                .on_click(move |_, window, cx| {
+                                    let _ = settings.update(cx, |view, cx| {
+                                        view.request_retention_save(window, cx)
+                                    });
+                                }),
+                        ),
+                    )
+            })
+            .keywords(
+                terms
+                    .into_iter()
+                    .chain([save])
+                    .flat_map(|(zh, en)| [zh, en]),
+            ),
+        ]
     }
 
     fn request_retention_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

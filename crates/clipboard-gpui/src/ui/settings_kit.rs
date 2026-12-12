@@ -2,6 +2,7 @@ use super::*;
 use gpui_kit::component::{
     Size,
     checkbox::Checkbox,
+    radio::Radio,
     setting::{RenderOptions, SettingItem},
     switch::Switch,
 };
@@ -13,9 +14,7 @@ pub(super) fn settings_grid(columns: u16) -> Div {
     div().w_full().min_w_0().grid().grid_cols(columns).gap_2()
 }
 
-/// Bordered tile surface. Selected tiles take the accent tint and the
-/// primary border so the current choice reads without a separate legend.
-pub(super) fn tile_frame(selected: bool, cx: &App) -> Div {
+pub(super) fn tile_frame(cx: &App) -> Div {
     div()
         .w_full()
         .min_w_0()
@@ -23,12 +22,7 @@ pub(super) fn tile_frame(selected: bool, cx: &App) -> Div {
         .p_3()
         .rounded(cx.theme().radius)
         .border_1()
-        .border_color(if selected {
-            cx.theme().primary
-        } else {
-            cx.theme().border
-        })
-        .when(selected, |frame| frame.bg(cx.theme().accent))
+        .border_color(cx.theme().border)
 }
 
 fn tile_text(title: SharedString, description: Option<SharedString>, cx: &App) -> Div {
@@ -68,7 +62,7 @@ pub(super) fn switch_tile(
     cx: &App,
 ) -> Div {
     let title: SharedString = title.into();
-    tile_frame(false, cx)
+    tile_frame(cx)
         .h_flex()
         .items_start()
         .gap_3()
@@ -98,7 +92,7 @@ pub(super) fn checkbox_tile(
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
-    tile_frame(false, cx)
+    tile_frame(cx)
         .v_flex()
         .gap_1()
         .when(disabled, |tile| tile.opacity(0.5))
@@ -123,70 +117,41 @@ pub(super) fn checkbox_tile(
         })
 }
 
-/// Selectable card for mutually exclusive choices. The whole card is the
-/// click target, and the selected card shows a check mark.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn choice_tile(
-    id: impl Into<ElementId>,
-    icon: impl Into<Icon>,
-    title: impl Into<SharedString>,
-    description: Option<SharedString>,
+/// A short, described choice with the same focus and selection as a plain radio.
+pub(super) fn choice_card(
+    title: &'static str,
+    description: &'static str,
     selected: bool,
     disabled: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    size: Size,
     cx: &App,
-) -> Stateful<Div> {
+) -> Radio {
     let primary = cx.theme().primary;
-    let title: SharedString = title.into();
-    tile_frame(selected, cx)
-        .id(id)
-        .v_flex()
-        .gap_2()
-        .when(disabled, |tile| tile.opacity(0.5).cursor_not_allowed())
-        .when(!disabled, |tile| {
-            tile.cursor_pointer()
-                .hover(move |hover| hover.border_color(primary))
-        })
-        .on_click(move |_, window, cx| {
-            if !disabled {
-                on_click(window, cx);
-            }
+    Radio::new(title)
+        .label(title)
+        .with_size(size)
+        .disabled(disabled)
+        .flex_1()
+        .flex_basis(rems(10.))
+        .self_stretch()
+        .min_w_0()
+        .p_3()
+        .font_medium()
+        .whitespace_normal()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(if selected { primary } else { cx.theme().border })
+        .when(selected, |radio| radio.bg(cx.theme().accent))
+        .when(!disabled, |radio| {
+            radio.hover(move |style| style.border_color(primary))
         })
         .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(icon).small().flex_shrink_0())
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .text_sm()
-                        .font_medium()
-                        .whitespace_normal()
-                        .child(title),
-                )
-                .when(selected, |row| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(primary)
-                            .child(Icon::new(IconName::Check).small()),
-                    )
-                }),
+            div()
+                .text_xs()
+                .font_normal()
+                .text_color(cx.theme().muted_foreground)
+                .child(description),
         )
-        .when_some(description, |tile, description| {
-            tile.child(
-                div()
-                    .text_xs()
-                    .line_height(relative(1.4))
-                    .text_color(cx.theme().muted_foreground)
-                    .whitespace_normal()
-                    .child(description),
-            )
-        })
 }
 
 /// Read-only metric tile: a caption, the value, and an optional hint.
@@ -196,7 +161,7 @@ pub(super) fn stat_tile(
     hint: Option<SharedString>,
     cx: &App,
 ) -> Div {
-    tile_frame(false, cx)
+    tile_frame(cx)
         .v_flex()
         .gap_1()
         .child(

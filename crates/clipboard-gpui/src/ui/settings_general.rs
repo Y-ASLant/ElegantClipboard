@@ -1,13 +1,15 @@
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, add_setting_keywords};
-use super::settings_kit::{settings_grid, switch_tile, tiles_item};
+use super::settings_fields::{SettingLabel, add_setting_keywords, paired_columns};
 use super::*;
-use gpui_kit::component::setting::SettingItem;
 #[cfg(windows)]
-use gpui_kit::component::{setting::SettingField, switch::Switch};
+use gpui_kit::component::setting::SettingField;
+use gpui_kit::component::{
+    group_box::GroupBox, label::Label, setting::SettingItem, switch::Switch,
+};
 
 #[derive(Clone, Copy)]
 struct BehaviorSwitch {
+    id: &'static str,
     label: SettingLabel,
     description: Option<SettingLabel>,
     read: fn(&ClipboardView) -> (bool, bool),
@@ -22,8 +24,9 @@ impl SettingsWindowView {
         };
         let language = self.language;
         let owner = self.owner.clone();
-        let switches = [
+        let window = [
             BehaviorSwitch {
+                id: "settings-remember-size",
                 label: ("记住窗口大小", "Remember window size"),
                 description: None,
                 read: |state| (state.persist_window_size, state.persist_window_size_pending),
@@ -34,6 +37,7 @@ impl SettingsWindowView {
                 },
             },
             BehaviorSwitch {
+                id: "settings-close-after-paste",
                 label: ("粘贴后关闭窗口", "Close after paste"),
                 description: None,
                 read: |state| {
@@ -46,6 +50,7 @@ impl SettingsWindowView {
                 on_sent: |owner| owner.paste_close_window.pending = true,
             },
             BehaviorSwitch {
+                id: "settings-move-after-paste",
                 label: ("粘贴后移到列表首位", "Move to top after paste"),
                 description: None,
                 read: |state| {
@@ -57,7 +62,11 @@ impl SettingsWindowView {
                 command: Command::SetPasteMoveToTop,
                 on_sent: |owner| owner.paste_move_to_top.pending = true,
             },
+        ]
+        .map(|setting| (setting, (setting.read)(state)));
+        let search = [
             BehaviorSwitch {
+                id: "settings-reset-search-on-hide",
                 label: (
                     "隐藏时重置搜索、筛选和滚动",
                     "Reset search, filters and scroll on hide",
@@ -71,6 +80,7 @@ impl SettingsWindowView {
                 on_sent: |owner| owner.auto_reset_state.pending = true,
             },
             BehaviorSwitch {
+                id: "settings-clear-search-on-show",
                 label: ("唤出时清空搜索", "Clear search when shown"),
                 description: Some((
                     "只清空搜索词，不动筛选与滚动位置。",
@@ -87,6 +97,7 @@ impl SettingsWindowView {
             },
             #[cfg(not(windows))]
             BehaviorSwitch {
+                id: "settings-focus-search-on-show",
                 label: ("唤出时聚焦搜索", "Focus search when shown"),
                 description: Some((
                     "唤出窗口时焦点落在搜索框；关闭则聚焦列表。",
@@ -101,47 +112,90 @@ impl SettingsWindowView {
                 command: Command::SetSearchAutoFocus,
                 on_sent: |owner| owner.search_auto_focus.pending = true,
             },
-        ];
-        let states = switches.map(|switch| (switch.read)(state));
-        vec![tiles_item(
-            &["窗口行为", "Window behavior"],
-            move |options, _, cx| {
-                settings_grid(2).children(switches.into_iter().zip(states).enumerate().map(
-                    |(index, (switch, (checked, pending)))| {
-                        let BehaviorSwitch {
-                            label,
-                            description,
-                            read,
-                            command,
-                            on_sent,
-                        } = switch;
-                        let owner = owner.clone();
-                        switch_tile(
-                            SharedString::from(format!("settings-behavior-{index}")),
-                            tr(language, label.0, label.1),
-                            description.map(|(zh, en)| SharedString::from(tr(language, zh, en))),
-                            checked,
-                            pending,
-                            options.size(),
-                            move |checked, _, cx| {
-                                let enabled = *checked;
-                                let _ = owner.update(cx, |owner, cx| {
-                                    let (current, pending) = read(owner);
-                                    if !pending
-                                        && enabled != current
-                                        && owner.send(command(enabled), cx)
-                                    {
-                                        on_sent(owner);
-                                        cx.notify();
-                                    }
-                                });
-                            },
-                            cx,
-                        )
-                    },
-                ))
-            },
-        )]
+        ]
+        .map(|setting| (setting, (setting.read)(state)));
+        vec![
+            SettingItem::render(move |options, _, cx| {
+                let group = |id, (zh, en), rows: &[(BehaviorSwitch, (bool, bool))]| {
+                    GroupBox::new()
+                        .id(id)
+                        .title(tr(language, zh, en))
+                        .gap_2()
+                        .content_style(StyleRefinement::default().gap_2())
+                        .children(rows.iter().copied().map(|(setting, (checked, pending))| {
+                            let BehaviorSwitch {
+                                id,
+                                label,
+                                description,
+                                read,
+                                command,
+                                on_sent,
+                            } = setting;
+                            let owner = owner.clone();
+                            let title = tr(language, label.0, label.1);
+                            h_flex()
+                                .id(id)
+                                .min_w_0()
+                                .items_start()
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .gap_1()
+                                        .child(Label::new(title).text_sm())
+                                        .when_some(description, |text, (zh, en)| {
+                                            text.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .whitespace_normal()
+                                                    .child(tr(language, zh, en)),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    Switch::new(id)
+                                        .flex_shrink_0()
+                                        .accessibility_label(title)
+                                        .with_size(options.size())
+                                        .checked(checked)
+                                        .disabled(pending || options.is_disabled())
+                                        .on_change(move |&enabled, _, cx| {
+                                            let _ = owner.update(cx, |owner, cx| {
+                                                let (current, pending) = read(owner);
+                                                if !pending
+                                                    && enabled != current
+                                                    && owner.send(command(enabled), cx)
+                                                {
+                                                    on_sent(owner);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }),
+                                )
+                        }))
+                };
+                paired_columns([
+                    group(
+                        "window-and-paste",
+                        ("窗口与粘贴", "Window and paste"),
+                        &window,
+                    ),
+                    group("search-behavior", ("搜索", "Search"), &search),
+                ])
+            })
+            .keywords(
+                window
+                    .into_iter()
+                    .chain(search)
+                    .flat_map(|(setting, _)| {
+                        std::iter::once(setting.label).chain(setting.description)
+                    })
+                    .chain([("窗口与粘贴", "Window and paste"), ("搜索", "Search")])
+                    .flat_map(|(zh, en)| [zh, en]),
+            ),
+        ]
     }
 
     pub(super) fn settings_diagnostics_items(&self, cx: &App) -> Vec<SettingItem> {

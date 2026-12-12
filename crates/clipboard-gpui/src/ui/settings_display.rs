@@ -1,15 +1,14 @@
 use super::category_tabs::{CATEGORY_TAB_SPECS, category_tab_flags, set_category_tab_visible};
-use super::settings_common::{choice_tabs, owner_state};
-use super::settings_fields::choice_field;
-use super::settings_kit::{
-    checkbox_tile, choice_tile, settings_grid, tile_frame, tiles_heading, tiles_item,
-};
+use super::settings_common::owner_state;
+use super::settings_fields::{labeled_radios, radio_group, settings_field, settings_form};
+use super::settings_kit::{checkbox_tile, settings_grid, tiles_item};
 use super::theme_color::{COLORS, color_name};
 use super::*;
 use clipboard_core::preferences::{CardCornerPreference, PinMarkerStyle};
-use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
+    checkbox::Checkbox,
     input::NumberInput,
+    radio::Radio,
     setting::{SettingField, SettingItem},
 };
 
@@ -24,133 +23,113 @@ impl SettingsWindowView {
         let theme_pending = state.theme_pending;
         let theme_color = state.theme_color;
         let theme_color_pending = state.theme_color_pending;
-        let owner = self.owner.clone();
-        let themes = [
-            (
-                ThemePreference::System,
-                Icon::new(KitIcon::Monitor),
-                ("跟随系统", "System"),
-                ("随系统明暗切换", "Follows the system appearance"),
+        let save_language = Rc::new(self.update_owner(|owner, value, cx| {
+            if !owner.language_pending
+                && owner.language != value
+                && owner.send(Command::SetLanguage(value), cx)
+            {
+                owner.language_pending = true;
+                cx.notify();
+            }
+        }));
+        let save_theme = Rc::new(self.update_owner(|owner, value, cx| {
+            if !owner.theme_pending
+                && owner.theme != value
+                && owner.send(Command::SetTheme(value), cx)
+            {
+                owner.theme_pending = true;
+                cx.notify();
+            }
+        }));
+        let save_color = self.owner.clone();
+        vec![
+            tiles_item(
+                &["语言", "Language", "主题", "Theme"],
+                move |options, _, _| {
+                    let save_language = save_language.clone();
+                    let save_theme = save_theme.clone();
+                    settings_form(options)
+                        .child(
+                            settings_field()
+                                .label(tr(language, "语言", "Language"))
+                                .child(
+                                    labeled_radios(
+                                        "settings-language",
+                                        [
+                                            (LanguagePreference::Chinese, "简体中文"),
+                                            (LanguagePreference::English, "English"),
+                                        ],
+                                        language,
+                                        options.size(),
+                                        move |value, cx| save_language(value, cx),
+                                    )
+                                    .disabled(language_pending),
+                                ),
+                        )
+                        .child(
+                            settings_field().label(tr(language, "主题", "Theme")).child(
+                                labeled_radios(
+                                    "settings-theme",
+                                    [
+                                        (
+                                            ThemePreference::System,
+                                            tr(language, "跟随系统", "System"),
+                                        ),
+                                        (ThemePreference::Light, tr(language, "浅色", "Light")),
+                                        (ThemePreference::Dark, tr(language, "深色", "Dark")),
+                                    ],
+                                    theme,
+                                    options.size(),
+                                    move |value, cx| save_theme(value, cx),
+                                )
+                                .disabled(theme_pending),
+                            ),
+                        )
+                },
             ),
-            (
-                ThemePreference::Light,
-                Icon::new(IconName::Sun),
-                ("浅色", "Light"),
-                ("始终使用浅色界面", "Always uses the light appearance"),
-            ),
-            (
-                ThemePreference::Dark,
-                Icon::new(IconName::Moon),
-                ("深色", "Dark"),
-                ("始终使用深色界面", "Always uses the dark appearance"),
-            ),
-        ];
-        vec![tiles_item(
-            &["语言", "Language", "主题", "Theme", "主题色", "Theme color"],
-            move |_, _, cx| {
-                let owner = owner.clone();
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(tiles_heading(tr(language, "语言", "Language"), cx))
-                    // Two languages are a segmented choice, not two wide cards.
-                    .child(choice_tabs(
-                        "settings-language",
-                        &owner,
-                        [LanguagePreference::Chinese, LanguagePreference::English],
-                        ["简体中文", "English"],
-                        language,
-                        language_pending,
-                        |owner| owner.language,
-                        |owner, value, cx| {
-                            if !owner.language_pending
-                                && owner.language != value
-                                && owner.send(Command::SetLanguage(value), cx)
-                            {
-                                owner.language_pending = true;
-                                cx.notify();
-                            }
-                        },
-                        cx,
-                    ))
-                    .child(tiles_heading(tr(language, "主题", "Theme"), cx))
-                    .child(settings_grid(3).children(themes.iter().enumerate().map(
-                        |(index, &(value, ref icon, (zh, en), (detail_zh, detail_en)))| {
-                            let owner = owner.clone();
-                            choice_tile(
-                                SharedString::from(format!("settings-theme-{index}")),
-                                icon.clone(),
-                                tr(language, zh, en),
-                                Some(SharedString::from(tr(language, detail_zh, detail_en))),
-                                theme == value,
-                                theme_pending,
-                                move |_, cx| {
-                                    let _ = owner.update(cx, |owner, cx| {
-                                        if !owner.theme_pending
-                                            && owner.theme != value
-                                            && owner.send(Command::SetTheme(value), cx)
-                                        {
-                                            owner.theme_pending = true;
-                                            cx.notify();
-                                        }
-                                    });
-                                },
-                                cx,
+            self.setting(
+                ("主题色", "Theme color"),
+                SettingField::render(move |options, _, _| {
+                    let owner = save_color.clone();
+                    radio_group(
+                        "settings-theme-color",
+                        COLORS.map(|color| {
+                            let label = color_name(language, color);
+                            (
+                                color,
+                                Radio::new(label)
+                                    .with_size(options.size())
+                                    .accessibility_label(label)
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .size_3()
+                                                    .flex_shrink_0()
+                                                    .rounded_full()
+                                                    .bg(crate::design_system::accent_swatch(color)),
+                                            )
+                                            .child(label),
+                                    ),
                             )
+                        }),
+                        theme_color,
+                        move |color, cx| {
+                            let _ = owner.update(cx, |owner, cx| owner.save_theme_color(color, cx));
                         },
-                    )))
-                    .child(tiles_heading(tr(language, "主题色", "Theme color"), cx))
-                    .child(
-                        settings_grid(4).children(COLORS.into_iter().enumerate().map(
-                            |(index, color)| {
-                                let owner = owner.clone();
-                                let selected = theme_color == color;
-                                let primary = cx.theme().primary;
-                                tile_frame(selected, cx)
-                                    .id(SharedString::from(format!("settings-theme-color-{index}")))
-                                    .v_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .when(theme_color_pending, |tile| {
-                                        tile.opacity(0.5).cursor_not_allowed()
-                                    })
-                                    .when(!theme_color_pending, |tile| {
-                                        tile.cursor_pointer()
-                                            .hover(move |hover| hover.border_color(primary))
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        let _ = owner.update(cx, |owner, cx| {
-                                            owner.save_theme_color(color, cx);
-                                        });
-                                    })
-                                    .child(
-                                        div()
-                                            .size_6()
-                                            .rounded_full()
-                                            .bg(crate::design_system::accent_swatch(color)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .whitespace_normal()
-                                            .child(color_name(language, color)),
-                                    )
-                            },
-                        )),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .whitespace_normal()
-                            .child(tr(
-                                language,
-                                "主按钮、链接和悬停连线使用的颜色。",
-                                "Color used by primary buttons, links, and the hover connector.",
-                            )),
-                    )
-            },
-        )]
+                    .disabled(options.is_disabled())
+                }),
+            )
+            .description(tr(
+                language,
+                "用于主按钮、链接和悬停连线。",
+                "Used for primary buttons, links, and the hover connector.",
+            ))
+            .layout(Axis::Vertical)
+            .disabled(theme_color_pending),
+        ]
     }
 
     pub(super) fn settings_radius_material_items(&self, cx: &App) -> Vec<SettingItem> {
@@ -159,81 +138,120 @@ impl SettingsWindowView {
         };
         let language = state.language;
         let corner = state.corner_radius;
-        let mut global_radius = self
-            .setting(
-                ("全局圆角", "Global corner radius"),
-                choice_field(
-                    [
-                        (
-                            CornerRadiusPreference::System,
-                            tr(language, "跟随系统", "System"),
-                        ),
-                        (
-                            CornerRadiusPreference::Fixed(0),
-                            tr(language, "关闭", "Off"),
-                        ),
-                        (CornerRadiusPreference::Fixed(4), "4 px"),
-                        (CornerRadiusPreference::Fixed(16), "16 px"),
-                    ],
-                    corner.value,
-                    self.update_owner(|owner, value, cx| {
-                        if !owner.corner_radius.pending
-                            && owner.corner_radius.value != value
-                            && owner.send(Command::SetCornerRadius(value), cx)
-                        {
-                            owner.corner_radius.pending = true;
-                            cx.notify();
-                        }
-                    }),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .disabled(corner.pending);
-        if let CornerRadiusPreference::Fixed(value) = corner.value
-            && ![0, 4, 16].contains(&value)
-        {
-            global_radius = global_radius.description(match language {
-                LanguagePreference::Chinese => {
-                    format!("当前保留旧设置：{value} px。选择一个选项后更新。")
-                }
-                LanguagePreference::English => {
-                    format!("Keeping the saved legacy radius: {value} px. Choose an option to update it.")
-                }
-            });
-        }
-
+        let card_corner = state.card_corner;
+        let legacy = match corner.value {
+            CornerRadiusPreference::Fixed(value) if ![0, 4, 16].contains(&value) => {
+                Some(SharedString::from(match language {
+                    LanguagePreference::Chinese => {
+                        format!("当前保留旧设置：{value} px。选择一个选项后更新。")
+                    }
+                    LanguagePreference::English => format!(
+                        "Keeping the saved legacy radius: {value} px. Choose an option to update it."
+                    ),
+                }))
+            }
+            _ => None,
+        };
+        let owner = self.owner.clone();
+        let description = (
+            "剪贴板卡片和预览卡片。默认是全局圆角的一半。",
+            "Clipboard cards and preview cards. Default is half the global radius.",
+        );
+        let legacy_term = legacy.clone();
         let mut items = vec![
-            global_radius,
-            self.setting(
-                ("卡片圆角", "Card corners"),
-                choice_field(
-                    [
-                        (CardCornerPreference::Half, tr(language, "默认", "Default")),
-                        (
-                            CardCornerPreference::Global,
-                            tr(language, "跟随全局", "Global"),
-                        ),
-                        (CardCornerPreference::Off, tr(language, "关闭", "Off")),
-                    ],
-                    state.card_corner.value,
-                    self.update_owner(|owner, value, cx| {
-                        if !owner.card_corner.pending
-                            && owner.card_corner.value != value
-                            && owner.send(Command::SetCardCorner(value), cx)
-                        {
-                            owner.card_corner.pending = true;
-                            cx.notify();
-                        }
-                    }),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .description(tr(
-                language,
-                "剪贴板卡片和预览卡片。默认是全局圆角的一半。",
-                "Clipboard cards and preview cards. Default is half the global radius.",
-            ))
-            .disabled(state.card_corner.pending),
+            SettingItem::render(move |options, _, _| {
+                let global_owner = owner.clone();
+                let card_owner = owner.clone();
+                settings_form(options)
+                    .child(
+                        settings_field()
+                            .label(tr(language, "全局圆角", "Global corner radius"))
+                            .when_some(legacy.clone(), |field, description| {
+                                field.description(description)
+                            })
+                            .child(
+                                labeled_radios(
+                                    "settings-global-radius",
+                                    [
+                                        (
+                                            CornerRadiusPreference::System,
+                                            tr(language, "跟随系统", "System"),
+                                        ),
+                                        (
+                                            CornerRadiusPreference::Fixed(0),
+                                            tr(language, "关闭", "Off"),
+                                        ),
+                                        (CornerRadiusPreference::Fixed(4), "4 px"),
+                                        (CornerRadiusPreference::Fixed(16), "16 px"),
+                                    ],
+                                    corner.value,
+                                    options.size(),
+                                    move |value, cx| {
+                                        let _ = global_owner.update(cx, |owner, cx| {
+                                            if !owner.corner_radius.pending
+                                                && owner.corner_radius.value != value
+                                                && owner.send(Command::SetCornerRadius(value), cx)
+                                            {
+                                                owner.corner_radius.pending = true;
+                                                cx.notify();
+                                            }
+                                        });
+                                    },
+                                )
+                                .disabled(corner.pending),
+                            ),
+                    )
+                    .child(
+                        settings_field()
+                            .label(tr(language, "卡片圆角", "Card corners"))
+                            .description(tr(language, description.0, description.1))
+                            .child(
+                                labeled_radios(
+                                    "settings-card-corners",
+                                    [
+                                        (
+                                            CardCornerPreference::Half,
+                                            tr(language, "默认", "Default"),
+                                        ),
+                                        (
+                                            CardCornerPreference::Global,
+                                            tr(language, "跟随全局", "Global"),
+                                        ),
+                                        (CardCornerPreference::Off, tr(language, "关闭", "Off")),
+                                    ],
+                                    card_corner.value,
+                                    options.size(),
+                                    move |value, cx| {
+                                        let _ = card_owner.update(cx, |owner, cx| {
+                                            if !owner.card_corner.pending
+                                                && owner.card_corner.value != value
+                                                && owner.send(Command::SetCardCorner(value), cx)
+                                            {
+                                                owner.card_corner.pending = true;
+                                                cx.notify();
+                                            }
+                                        });
+                                    },
+                                )
+                                .disabled(card_corner.pending),
+                            ),
+                    )
+            })
+            .keywords(
+                [
+                    "全局圆角",
+                    "Global corner radius",
+                    "卡片圆角",
+                    "Card corners",
+                    description.0,
+                    description.1,
+                    "4 px",
+                    "16 px",
+                ]
+                .into_iter()
+                .map(SharedString::from)
+                .chain(legacy_term),
+            ),
         ];
         self.add_window_effect_items(state, cx, &mut items);
         items
@@ -290,7 +308,7 @@ impl SettingsWindowView {
         )]
     }
 
-    /// Card metadata toggles as checkbox tiles.
+    /// Independent metadata fields share one compact checklist.
     pub(super) fn settings_card_detail_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -328,36 +346,34 @@ impl SettingsWindowView {
             ),
         ];
         let values = fields.map(|(_, get, _)| get(&display));
-        vec![tiles_item(
-            &["卡片信息", "Card details", "显示", "Display"],
-            move |options, _, cx| {
-                settings_grid(3).children(fields.into_iter().zip(values).enumerate().map(
-                    |(index, ((label, _, set), checked))| {
-                        let owner = owner.clone();
-                        checkbox_tile(
-                            SharedString::from(format!("settings-card-detail-{index}")),
-                            tr(language, label.0, label.1),
-                            None,
-                            checked,
-                            pending || options.is_disabled(),
-                            options.size(),
-                            move |checked, _, cx| {
-                                let checked = *checked;
-                                let _ = owner.update(cx, |owner, cx| {
-                                    let mut next = owner.display.value;
-                                    set(&mut next, checked);
-                                    owner.save_display(next, cx);
-                                });
-                            },
-                            cx,
-                        )
-                    },
-                ))
-            },
-        )]
+        vec![
+            SettingItem::render(move |options, _, _| {
+                h_flex().flex_wrap().gap_4().children(
+                    fields.into_iter().zip(values).enumerate().map(
+                        |(index, (((zh, en), _, set), checked))| {
+                            let owner = owner.clone();
+                            Checkbox::new(("settings-card-detail", index))
+                                .flex_auto()
+                                .label(tr(language, zh, en))
+                                .with_size(options.size())
+                                .checked(checked)
+                                .disabled(pending || options.is_disabled())
+                                .on_change(move |&checked, _, cx| {
+                                    let _ = owner.update(cx, |owner, cx| {
+                                        let mut next = owner.display.value;
+                                        set(&mut next, checked);
+                                        owner.save_display(next, cx);
+                                    });
+                                })
+                        },
+                    ),
+                )
+            })
+            .keywords(fields.into_iter().flat_map(|((zh, en), _, _)| [zh, en])),
+        ]
     }
 
-    /// Card layout rows: density, pin marker, preview lines, time and source.
+    /// Pair visual choices and metadata formats; line count stays a numeric field.
     pub(super) fn settings_card_layout_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -367,56 +383,89 @@ impl SettingsWindowView {
         let pending = state.display.pending;
         let preview_lines = self.preview_lines.input().clone();
         let preview_label = ("卡片预览行数", "Card preview lines");
+        let owner = self.owner.clone();
         vec![
-            self.setting(
-                ("卡片密度", "Card density"),
-                choice_field(
-                    [
-                        (CardDensity::Compact, tr(language, "紧凑", "Compact")),
-                        (CardDensity::Standard, tr(language, "标准", "Standard")),
-                        (CardDensity::Spacious, tr(language, "宽松", "Spacious")),
-                    ],
-                    display.card_density,
-                    self.update_owner(|owner, density, cx| {
-                        owner.save_display(
-                            DisplayPreference {
-                                card_density: density,
-                                ..owner.display.value
-                            },
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .disabled(pending),
-            self.setting(
-                ("置顶标识", "Pin marker"),
-                choice_field(
-                    [
-                        (
-                            PinMarkerStyle::Swallowtail,
-                            tr(language, "燕尾缺口", "Swallowtail"),
-                        ),
-                        (
-                            PinMarkerStyle::FoldedCorner,
-                            tr(language, "折角", "Folded corner"),
-                        ),
-                    ],
-                    display.pin_marker_style,
-                    self.update_owner(|owner, style, cx| {
-                        owner.save_display(
-                            DisplayPreference {
-                                pin_marker_style: style,
-                                ..owner.display.value
-                            },
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .disabled(pending),
+            tiles_item(
+                &["卡片密度", "Card density", "置顶标识", "Pin marker"],
+                {
+                    let owner = owner.clone();
+                    move |options, _, _| {
+                        let density_owner = owner.clone();
+                        let marker_owner = owner.clone();
+                        settings_form(options)
+                            .child(
+                                settings_field()
+                                    .label(tr(language, "卡片密度", "Card density"))
+                                    .child(
+                                        labeled_radios(
+                                            "settings-card-density",
+                                            [
+                                                (
+                                                    CardDensity::Compact,
+                                                    tr(language, "紧凑", "Compact"),
+                                                ),
+                                                (
+                                                    CardDensity::Standard,
+                                                    tr(language, "标准", "Standard"),
+                                                ),
+                                                (
+                                                    CardDensity::Spacious,
+                                                    tr(language, "宽松", "Spacious"),
+                                                ),
+                                            ],
+                                            display.card_density,
+                                            options.size(),
+                                            move |card_density, cx| {
+                                                let _ = density_owner.update(cx, |owner, cx| {
+                                                    owner.save_display(
+                                                        DisplayPreference {
+                                                            card_density,
+                                                            ..owner.display.value
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                        .disabled(pending),
+                                    ),
+                            )
+                            .child(
+                                settings_field()
+                                    .label(tr(language, "置顶标识", "Pin marker"))
+                                    .child(
+                                        labeled_radios(
+                                            "settings-pin-marker",
+                                            [
+                                                (
+                                                    PinMarkerStyle::Swallowtail,
+                                                    tr(language, "燕尾缺口", "Swallowtail"),
+                                                ),
+                                                (
+                                                    PinMarkerStyle::FoldedCorner,
+                                                    tr(language, "折角", "Folded corner"),
+                                                ),
+                                            ],
+                                            display.pin_marker_style,
+                                            options.size(),
+                                            move |pin_marker_style, cx| {
+                                                let _ = marker_owner.update(cx, |owner, cx| {
+                                                    owner.save_display(
+                                                        DisplayPreference {
+                                                            pin_marker_style,
+                                                            ..owner.display.value
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                        .disabled(pending),
+                                    ),
+                            )
+                    }
+                },
+            ),
             self.setting(
                 preview_label,
                 SettingField::render(move |options, _, _| {
@@ -429,52 +478,84 @@ impl SettingsWindowView {
                 }),
             )
             .disabled(pending),
-            self.setting(
-                ("时间格式", "Time format"),
-                choice_field(
-                    [
-                        (TimeFormat::Absolute, tr(language, "绝对时间", "Absolute")),
-                        (TimeFormat::Relative, tr(language, "相对时间", "Relative")),
-                    ],
-                    display.time_format,
-                    self.update_owner(|owner, format, cx| {
-                        owner.save_display(
-                            DisplayPreference {
-                                time_format: format,
-                                ..owner.display.value
-                            },
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .disabled(pending || !display.show_time),
-            self.setting(
-                ("来源显示", "Source display"),
-                choice_field(
-                    [
-                        (
-                            SourceAppDisplay::Both,
-                            tr(language, "名称和图标", "Name and icon"),
-                        ),
-                        (SourceAppDisplay::Name, tr(language, "仅名称", "Name only")),
-                        (SourceAppDisplay::Icon, tr(language, "仅图标", "Icon only")),
-                    ],
-                    display.source_app_display,
-                    self.update_owner(|owner, mode, cx| {
-                        owner.save_display(
-                            DisplayPreference {
-                                source_app_display: mode,
-                                ..owner.display.value
-                            },
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .disabled(pending || !display.show_source_app),
+            tiles_item(
+                &["时间格式", "Time format", "来源显示", "Source display"],
+                move |options, _, _| {
+                    let time_owner = owner.clone();
+                    let source_owner = owner.clone();
+                    settings_form(options)
+                        .child(
+                            settings_field()
+                                .label(tr(language, "时间格式", "Time format"))
+                                .child(
+                                    labeled_radios(
+                                        "settings-card-time-format",
+                                        [
+                                            (
+                                                TimeFormat::Absolute,
+                                                tr(language, "绝对时间", "Absolute"),
+                                            ),
+                                            (
+                                                TimeFormat::Relative,
+                                                tr(language, "相对时间", "Relative"),
+                                            ),
+                                        ],
+                                        display.time_format,
+                                        options.size(),
+                                        move |time_format, cx| {
+                                            let _ = time_owner.update(cx, |owner, cx| {
+                                                owner.save_display(
+                                                    DisplayPreference {
+                                                        time_format,
+                                                        ..owner.display.value
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                    .disabled(pending || !display.show_time),
+                                ),
+                        )
+                        .child(
+                            settings_field()
+                                .label(tr(language, "来源显示", "Source display"))
+                                .child(
+                                    labeled_radios(
+                                        "settings-card-source-display",
+                                        [
+                                            (
+                                                SourceAppDisplay::Both,
+                                                tr(language, "名称和图标", "Name and icon"),
+                                            ),
+                                            (
+                                                SourceAppDisplay::Name,
+                                                tr(language, "仅名称", "Name only"),
+                                            ),
+                                            (
+                                                SourceAppDisplay::Icon,
+                                                tr(language, "仅图标", "Icon only"),
+                                            ),
+                                        ],
+                                        display.source_app_display,
+                                        options.size(),
+                                        move |source_app_display, cx| {
+                                            let _ = source_owner.update(cx, |owner, cx| {
+                                                owner.save_display(
+                                                    DisplayPreference {
+                                                        source_app_display,
+                                                        ..owner.display.value
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                    .disabled(pending || !display.show_source_app),
+                                ),
+                        )
+                },
+            ),
         ]
     }
 }

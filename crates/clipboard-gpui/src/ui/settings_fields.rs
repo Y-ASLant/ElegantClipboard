@@ -1,8 +1,9 @@
 use super::settings_common::owner_state;
 use super::*;
-use gpui_kit::base::RadioGroup as ChoiceGroup;
 use gpui_kit::component::{
-    radio::Radio,
+    Size,
+    form::{Field, Form},
+    radio::{Radio, RadioGroup},
     setting::{AnySettingField, RenderOptions, SettingField, SettingItem},
 };
 
@@ -57,6 +58,77 @@ pub(super) fn settings_actions() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
 }
 
+// Use the space inside the group, not Kit's 480 px page breakpoint. The
+// percentage keeps a third column from fitting even in a maximized window.
+fn paired_column<T: Styled>(item: T) -> T {
+    item.flex_1()
+        .flex_basis(relative(0.4))
+        .min_w(px(300.))
+        // A tile's grid height (100%) would span every wrapped row.
+        .h_auto()
+        .self_stretch()
+}
+
+pub(super) fn paired_columns<T: Styled + IntoElement>(items: impl IntoIterator<Item = T>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .w_full()
+        .gap_2()
+        .children(items.into_iter().map(paired_column))
+}
+
+pub(super) fn settings_field() -> Field {
+    paired_column(Field::new())
+}
+
+pub(super) fn settings_form(options: &RenderOptions) -> Form {
+    Form::vertical()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .with_size(options.size())
+        .min_w_0()
+        .gap_x_4()
+        .gap_y_3()
+}
+
+pub(super) fn radio_group<T: Copy + PartialEq + 'static, const N: usize>(
+    id: impl Into<ElementId>,
+    choices: [(T, Radio); N],
+    current: T,
+    apply: impl Fn(T, &mut App) + 'static,
+) -> RadioGroup {
+    let values = choices.each_ref().map(|(value, _)| *value);
+    RadioGroup::horizontal(id)
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .selected_index(values.iter().position(|&value| value == current))
+        .children(choices.map(|(_, radio)| radio))
+        .on_change(move |&index, _, cx| {
+            let value = values[index];
+            if value != current {
+                apply(value, cx);
+            }
+        })
+}
+
+pub(super) fn labeled_radios<T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    choices: [(T, &'static str); N],
+    current: T,
+    size: Size,
+    apply: impl Fn(T, &mut App) + 'static,
+) -> RadioGroup {
+    radio_group(
+        id,
+        choices.map(|(value, label)| (value, Radio::new(label).label(label).with_size(size))),
+        current,
+        apply,
+    )
+}
+
 pub(super) fn choice_field<T: Copy + PartialEq + 'static, const N: usize>(
     choices: [(T, &'static str); N],
     current: T,
@@ -75,42 +147,29 @@ pub(super) fn radio_field<T: Copy + PartialEq + 'static, const N: usize>(
     apply: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
     let apply = Rc::new(apply);
-    let selected = choices.iter().position(|(value, ..)| *value == current);
     SettingField::render(move |options, _, _| {
         let apply = apply.clone();
-        let size = options.size();
-        let disabled = options.is_disabled();
-        let page = options.page_ix();
-        let group = options.group_ix();
-        let item = options.item_ix();
-        // One stable row. Measuring then switching axis calls refresh every frame:
-        // the measured width depends on the axis just chosen, so the row jitters.
-        ChoiceGroup::new(SharedString::from(format!(
-            "settings-choice-{page}-{group}-{item}"
-        )))
-        .axis(Axis::Horizontal)
-        .child(
-            h_flex().flex_wrap().items_center().gap_3().children(
-                choices
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (value, label, option_disabled))| {
-                        let apply = apply.clone();
-                        Radio::new(SharedString::from(format!(
-                            "settings-choice-{page}-{group}-{item}-{index}"
-                        )))
-                        .with_size(size)
+        let id = SharedString::from(format!(
+            "settings-choice-{}-{}-{}",
+            options.page_ix(),
+            options.group_ix(),
+            options.item_ix(),
+        ));
+        radio_group(
+            id,
+            choices.map(|(value, label, disabled)| {
+                (
+                    value,
+                    Radio::new(label)
                         .label(label)
-                        .checked(selected == Some(index))
-                        .disabled(disabled || option_disabled)
-                        .on_change(move |checked, _, cx| {
-                            if *checked && !option_disabled && value != current {
-                                apply(value, cx);
-                            }
-                        })
-                    }),
-            ),
+                        .with_size(options.size())
+                        .disabled(disabled),
+                )
+            }),
+            current,
+            move |value, cx| apply(value, cx),
         )
+        .disabled(options.is_disabled())
     })
 }
 

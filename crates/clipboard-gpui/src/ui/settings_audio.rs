@@ -1,6 +1,5 @@
-use super::settings_common::{choice_tabs, owner_state};
-use super::settings_fields::SettingLabel;
-use super::settings_kit::{settings_grid, tiles_item};
+use super::settings_common::owner_state;
+use super::settings_fields::{SettingLabel, labeled_radios, paired_columns};
 use super::*;
 use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
@@ -89,20 +88,10 @@ impl SettingsWindowView {
         let audio = state.audio.value;
         let pending = state.audio.pending;
         let owner = self.owner.clone();
-        vec![tiles_item(
-            &[
-                "反馈音",
-                "Feedback sounds",
-                "音效",
-                "Audio",
-                "复制音效",
-                "粘贴音效",
-                "Copy sound",
-                "Paste sound",
-            ],
-            move |options, _, cx| {
-                settings_grid(2).children([SoundChannel::Copy, SoundChannel::Paste].map(
-                    |channel| {
+        let channels = [SoundChannel::Copy, SoundChannel::Paste];
+        vec![
+            SettingItem::render(move |options, _, cx| {
+                paired_columns(channels.map(|channel| {
                         let owner = owner.clone();
                         let enabled = channel.enabled(audio);
                         let [enabled_label, timing_label, preview_label] = channel.labels();
@@ -165,27 +154,31 @@ impl SettingsWindowView {
                                             .text_color(cx.theme().muted_foreground)
                                             .child(tr(language, timing_label.0, timing_label.1)),
                                     )
-                                    .child(choice_tabs(
-                                        match channel {
-                                            SoundChannel::Copy => "audio-timing-copy",
-                                            SoundChannel::Paste => "audio-timing-paste",
-                                        },
-                                        &owner,
-                                        [SoundTiming::Immediate, SoundTiming::AfterSuccess],
-                                        [
-                                            tr(language, "立即", "Immediate"),
-                                            tr(language, "成功后", "After success"),
-                                        ],
-                                        channel.timing(audio),
-                                        pending || options.is_disabled() || !enabled,
-                                        move |owner| channel.timing(owner.audio.value),
-                                        move |owner, timing, cx| {
-                                            let mut next = owner.audio.value;
-                                            channel.set_timing(&mut next, timing);
-                                            owner.save_audio(next, cx);
-                                        },
-                                        cx,
-                                    )),
+                                    .child(
+                                        labeled_radios(
+                                            match channel {
+                                                SoundChannel::Copy => "audio-timing-copy",
+                                                SoundChannel::Paste => "audio-timing-paste",
+                                            },
+                                            [
+                                                (SoundTiming::Immediate, tr(language, "立即", "Immediate")),
+                                                (SoundTiming::AfterSuccess, tr(language, "成功后", "After success")),
+                                            ],
+                                            channel.timing(audio),
+                                            options.size(),
+                                            {
+                                                let owner = owner.clone();
+                                                move |timing, cx| {
+                                                    let _ = owner.update(cx, |owner, cx| {
+                                                        let mut next = owner.audio.value;
+                                                        channel.set_timing(&mut next, timing);
+                                                        owner.save_audio(next, cx);
+                                                    });
+                                                }
+                                            },
+                                        )
+                                        .disabled(pending || options.is_disabled() || !enabled),
+                                    ),
                             )
                             .child(
                                 Button::new(SharedString::from(format!(
@@ -217,9 +210,13 @@ impl SettingsWindowView {
                                     }
                                 }),
                             )
-                    },
-                ))
-            },
-        )]
+                }))
+            })
+            .keywords(
+                channels.into_iter()
+                    .flat_map(SoundChannel::labels)
+                    .flat_map(|(zh, en)| [zh, en]),
+            ),
+        ]
     }
 }

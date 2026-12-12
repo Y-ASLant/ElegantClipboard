@@ -1,10 +1,9 @@
 use super::settings_common::owner_state;
-use super::settings_fields::SettingLabel;
+use super::settings_fields::{SettingLabel, radio_group};
 use super::settings_kit::{
-    checkbox_tile, choice_tile, settings_grid, stat_tile, switch_tile, tiles_item,
+    checkbox_tile, choice_card, settings_grid, stat_tile, switch_tile, tiles_item,
 };
 use super::*;
-use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
     chart::BarChart,
     empty::{Empty, EmptyDescription},
@@ -65,7 +64,7 @@ impl SettingsWindowView {
         )]
     }
 
-    /// Deduplication strategy as choice tiles, plus the clipboard restore switch.
+    /// One deduplication strategy, independent of clipboard restoration.
     pub(super) fn settings_dedup_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(owner) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -79,13 +78,11 @@ impl SettingsWindowView {
         let choices = [
             (
                 DedupStrategy::MoveToTop,
-                KitIcon::Layers,
                 ("移到列表顶部", "Move to top"),
                 ("合并为同一条记录", "Merges copies into one entry"),
             ),
             (
                 DedupStrategy::AlwaysNew,
-                KitIcon::Rows3,
                 ("各存一条", "Keep separate entries"),
                 (
                     "保留每次复制的独立时间线",
@@ -93,67 +90,75 @@ impl SettingsWindowView {
                 ),
             ),
         ];
-        vec![tiles_item(
-            &["去重", "Deduplication", "监听", "Monitor"],
-            move |options, _, cx| {
+        let restore_label = ("粘贴后恢复原剪贴板", "Restore clipboard after pasting");
+        let restore_description = (
+            "受控粘贴完成后把粘贴前的内容写回；个别应用可能需要再次手动粘贴。",
+            "Writes the pre-paste clipboard content back afterwards; some apps may need a manual paste.",
+        );
+        vec![
+            SettingItem::render(move |options, _, cx| {
+                let save_strategy = owner.clone();
+                let save_restore = owner.clone();
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .child(settings_grid(2).children(choices.into_iter().enumerate().map(
-                        |(index, (value, icon, (zh, en), (detail_zh, detail_en)))| {
-                            let owner = owner.clone();
-                            choice_tile(
-                                SharedString::from(format!("settings-dedup-{index}")),
-                                icon,
-                                tr(language, zh, en),
-                                Some(SharedString::from(tr(language, detail_zh, detail_en))),
-                                strategy == value,
-                                strategy_pending || options.is_disabled(),
-                                move |_, cx| {
-                                    let _ = owner.update(cx, |owner, cx| {
-                                        if !owner.dedup_strategy.pending
-                                            && owner.dedup_strategy.value != value
-                                            && owner.send(Command::SetDedupStrategy(value), cx)
-                                        {
-                                            owner.dedup_strategy.pending = true;
-                                            cx.notify();
-                                        }
-                                    });
-                                },
-                                cx,
+                    .child(radio_group(
+                        "settings-dedup",
+                        choices.map(|(value, (zh, en), (detail_zh, detail_en))| {
+                            (
+                                value,
+                                choice_card(
+                                    tr(language, zh, en),
+                                    tr(language, detail_zh, detail_en),
+                                    strategy == value,
+                                    strategy_pending || options.is_disabled(),
+                                    options.size(),
+                                    cx,
+                                ),
                             )
+                        }),
+                        strategy,
+                        move |value, cx| {
+                            let _ = save_strategy.update(cx, |owner, cx| {
+                                if !owner.dedup_strategy.pending
+                                    && owner.dedup_strategy.value != value
+                                    && owner.send(Command::SetDedupStrategy(value), cx)
+                                {
+                                    owner.dedup_strategy.pending = true;
+                                    cx.notify();
+                                }
+                            });
                         },
-                    )))
+                    ))
                     .child(switch_tile(
                         "settings-restore-clipboard",
-                        tr(language, "粘贴后恢复原剪贴板", "Restore clipboard after pasting"),
-                        Some(SharedString::from(tr(
-                            language,
-                            "受控粘贴完成后把粘贴前的内容写回；个别应用可能需要再次手动粘贴。",
-                            "Writes the pre-paste clipboard content back afterwards; some apps may need a manual paste.",
-                        ))),
+                        tr(language, restore_label.0, restore_label.1),
+                        Some(tr(language, restore_description.0, restore_description.1).into()),
                         restore,
                         restore_pending || options.is_disabled(),
                         options.size(),
-                        {
-                            let owner = owner.clone();
-                            move |enabled, _, cx| {
-                                let enabled = *enabled;
-                                let _ = owner.update(cx, |owner, cx| {
-                                    if !owner.restore_clipboard.pending
-                                        && owner.restore_clipboard.value != enabled
-                                        && owner.send(Command::SetRestoreClipboard(enabled), cx)
-                                    {
-                                        owner.restore_clipboard.pending = true;
-                                        cx.notify();
-                                    }
-                                });
-                            }
+                        move |&enabled, _, cx| {
+                            let _ = save_restore.update(cx, |owner, cx| {
+                                if !owner.restore_clipboard.pending
+                                    && owner.restore_clipboard.value != enabled
+                                    && owner.send(Command::SetRestoreClipboard(enabled), cx)
+                                {
+                                    owner.restore_clipboard.pending = true;
+                                    cx.notify();
+                                }
+                            });
                         },
                         cx,
                     ))
-            },
-        )]
+            })
+            .keywords(
+                choices
+                    .into_iter()
+                    .flat_map(|(_, label, description)| [label, description])
+                    .chain([restore_label, restore_description, ("监听", "Monitor")])
+                    .flat_map(|(zh, en)| [zh, en]),
+            ),
+        ]
     }
 
     pub(super) fn settings_daily_counts_items(&self, cx: &App) -> Vec<SettingItem> {

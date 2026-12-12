@@ -1,10 +1,8 @@
 use super::super::settings_common::owner_state;
-use super::super::settings_fields::settings_actions;
-use super::super::settings_kit::{settings_grid, tile_frame};
+use super::super::settings_fields::paired_columns;
+use super::super::settings_kit::tile_frame;
 use super::super::*;
 use gpui_kit::component::setting::SettingItem;
-
-type SlotRow = Box<dyn Fn(&App) -> Div>;
 
 impl SettingsWindowView {
     /// Recent and favorite paste slots behind one tab rail, so the page shows
@@ -17,7 +15,7 @@ impl SettingsWindowView {
         let pending = state.shortcut_change_pending()
             || crate::capabilities::paste_unavailable_reason(language).is_some();
         let owner = self.owner.clone();
-        let rows_for = |favorite: bool| -> Vec<SlotRow> {
+        let rows_for = |favorite: bool| {
             (1..=10)
                 .map(|slot| {
                     let binding = state
@@ -32,9 +30,9 @@ impl SettingsWindowView {
                         true,
                         cx,
                     );
-                    Box::new(move |cx: &App| render(Some(slot), cx)) as SlotRow
+                    move |cx: &App| render(Some(slot), cx)
                 })
-                .collect()
+                .collect::<Vec<_>>()
         };
         let recent = rows_for(false);
         let favorites = rows_for(true);
@@ -59,54 +57,59 @@ impl SettingsWindowView {
             v_flex()
                 .w_full()
                 .min_w_0()
-                .gap_3()
+                .gap_2()
                 .child(
-                    TabBar::new("settings-paste-slots-tabs")
-                        .w_full()
-                        .segmented()
-                        .selected_index(usize::from(favorite))
-                        .on_click({
-                            let tab = tab.clone();
-                            move |index: &usize, _, cx| {
-                                let favorite = *index == 1;
-                                tab.update(cx, |state, cx| {
-                                    if *state != favorite {
-                                        *state = favorite;
-                                        cx.notify();
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            TabBar::new("settings-paste-slots-tabs")
+                                .flex_1()
+                                .min_w_0()
+                                .segmented()
+                                .selected_index(usize::from(favorite))
+                                .on_click({
+                                    let tab = tab.clone();
+                                    move |index: &usize, _, cx| {
+                                        let favorite = *index == 1;
+                                        tab.update(cx, |state, cx| {
+                                            if *state != favorite {
+                                                *state = favorite;
+                                                cx.notify();
+                                            }
+                                        });
                                     }
-                                });
-                            }
-                        })
-                        .last_empty_space(div().w_0())
-                        .children([
-                            Tab::new()
-                                .flex_1()
-                                .label(tr(language, "普通槽位", "Recent slots")),
-                            Tab::new()
-                                .flex_1()
-                                .label(tr(language, "收藏槽位", "Favorite slots")),
-                        ]),
+                                })
+                                .last_empty_space(div().w_0())
+                                .children([
+                                    Tab::new().flex_1().label(tr(
+                                        language,
+                                        "普通槽位",
+                                        "Recent slots",
+                                    )),
+                                    Tab::new().flex_1().label(tr(
+                                        language,
+                                        "收藏槽位",
+                                        "Favorite slots",
+                                    )),
+                                ]),
+                        )
+                        .child(
+                            Button::new("disable-all")
+                                .ghost()
+                                .flex_shrink_0()
+                                .with_size(options.size())
+                                .label(tr(language, "停用本组", "Disable this group"))
+                                .disabled(disabled)
+                                .on_click(move |_, _, cx| {
+                                    let _ = disable_owner.update(cx, |owner, cx| {
+                                        owner.disable_paste_shortcut_group(favorite, cx)
+                                    });
+                                }),
+                        ),
                 )
-                .child(
-                    settings_grid(2).children(
-                        rows.iter()
-                            .map(|render| tile_frame(false, cx).child(render(cx))),
-                    ),
-                )
-                .child(
-                    settings_actions().child(
-                        Button::new("disable-all")
-                            .ghost()
-                            .with_size(options.size())
-                            .label(tr(language, "全部停用", "Disable all"))
-                            .disabled(disabled)
-                            .on_click(move |_, _, cx| {
-                                let _ = disable_owner.update(cx, |owner, cx| {
-                                    owner.disable_paste_shortcut_group(favorite, cx)
-                                });
-                            }),
-                    ),
-                )
+                .child(paired_columns(
+                    rows.iter().map(|render| tile_frame(cx).child(render(cx))),
+                ))
         })
         .keywords(
             [
@@ -126,8 +129,7 @@ impl SettingsWindowView {
                     SharedString::from(format!("收藏 {slot}")),
                     SharedString::from(format!("Favorite {slot}")),
                 ]
-            }))
-            .collect::<Vec<SharedString>>(),
+            })),
         )
     }
 }

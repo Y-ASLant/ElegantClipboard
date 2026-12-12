@@ -3,10 +3,11 @@ use super::*;
 use gpui_kit::component::{
     group_box::GroupBoxVariant,
     setting::{SettingGroup, SettingItem, SettingPage, SettingSection, Settings},
+    text::Text,
 };
 
 const SETTINGS_ID: &str = "clipboard-settings";
-const SIDEBAR_WIDTH: Pixels = px(232.);
+const SIDEBAR_WIDTH: Pixels = px(212.);
 
 const SECTIONS: [(SettingLabel, &[SettingsPage]); 3] = [
     (
@@ -61,6 +62,43 @@ impl SettingsPage {
     }
 }
 
+// Kit filters each item independently. Carry the form's searchable metadata
+// into the action row so its save button and validation feedback stay together.
+fn link_form_actions(
+    actions: &mut [SettingItem],
+    title: Option<SettingLabel>,
+    aliases: &[&'static str],
+    fields: &[SettingItem],
+) {
+    for action in actions {
+        let terms = match action {
+            SettingItem::Item { keywords, .. } | SettingItem::Element { keywords, .. } => keywords,
+        };
+        if let Some((zh, en)) = title {
+            terms.extend([SharedString::from(zh), SharedString::from(en)]);
+        }
+        terms.extend(aliases.iter().copied().map(SharedString::from));
+        for field in fields {
+            let keywords = match field {
+                SettingItem::Item {
+                    title,
+                    description,
+                    keywords,
+                    ..
+                } => {
+                    terms.push(title.clone());
+                    if let Some(Text::String(description)) = description {
+                        terms.push(description.clone());
+                    }
+                    keywords
+                }
+                SettingItem::Element { keywords, .. } => keywords,
+            };
+            terms.extend_from_slice(keywords);
+        }
+    }
+}
+
 impl SettingsWindowView {
     fn settings_page(&self, page: SettingsPage, cx: &mut Context<Self>) -> SettingPage {
         let language = self.language;
@@ -70,47 +108,46 @@ impl SettingsWindowView {
             .default_open(self.navigation.read(cx).selected_index().page_ix == page as usize)
             .header_style(
                 &StyleRefinement::default()
+                    .gap_1()
                     .px_4()
                     .py_3()
                     .text_lg()
                     .font_semibold(),
             );
-        // Titled groups whose items are plain rows keep the Kit outline card;
-        // groups of tiles drop the card so tiles are the only surface.
-        let rows = |(group_zh, group_en): SettingLabel,
-                    aliases: &[&'static str],
-                    items: Vec<SettingItem>| {
-            SettingGroup::new()
-                .variant(GroupBoxVariant::Outline)
-                .title(tr(language, group_zh, group_en))
-                .items(items.into_iter().map(|item| {
-                    let item = add_setting_keywords(item, &[zh, en, group_zh, group_en]);
+        let group =
+            |title: Option<SettingLabel>, aliases: &[&'static str], items: Vec<SettingItem>| {
+                let mut group = SettingGroup::new().variant(GroupBoxVariant::Normal);
+                if let Some((zh, en)) = title {
+                    group = group.gap_2().title(tr(language, zh, en));
+                }
+                group.items(items.into_iter().map(|item| {
+                    let item = add_setting_keywords(item, &[zh, en]);
+                    let item = match title {
+                        Some((zh, en)) => add_setting_keywords(item, &[zh, en]),
+                        None => item,
+                    };
                     add_setting_keywords(item, aliases)
                 }))
+            };
+        let tiles = |title, aliases: &[&'static str], items| group(Some(title), aliases, items);
+        let rows = |title, aliases: &[&'static str], items| {
+            tiles(title, aliases, items).variant(GroupBoxVariant::Outline)
         };
-        let tiles = |(group_zh, group_en): SettingLabel,
-                     aliases: &[&'static str],
-                     items: Vec<SettingItem>| {
-            SettingGroup::new()
-                .variant(GroupBoxVariant::Normal)
-                .title(tr(language, group_zh, group_en))
-                .items(items.into_iter().map(|item| {
-                    let item = add_setting_keywords(item, &[zh, en, group_zh, group_en]);
-                    add_setting_keywords(item, aliases)
-                }))
+        let mut actions = match page {
+            SettingsPage::Translation => self.settings_translation_action_items(cx),
+            SettingsPage::Sync => self.settings_webdav_action_items(cx),
+            _ => Vec::new(),
         };
-        let untitled = |items: Vec<SettingItem>| {
-            SettingGroup::new().variant(GroupBoxVariant::Normal).items(
-                items
-                    .into_iter()
-                    .map(|item| add_setting_keywords(item, &[zh, en])),
-            )
-        };
+        let mut draft =
+            |title: Option<SettingLabel>, aliases: &[&'static str], items: Vec<SettingItem>| {
+                link_form_actions(&mut actions, title, aliases, &items);
+                group(title, aliases, items)
+            };
         let copy = |zh, en| tr(language, zh, en);
         match page {
             SettingsPage::General => page_view.groups([
                 tiles(("窗口位置", "Window position"), &[], self.settings_positioning_items(cx)),
-                tiles(("窗口行为", "Window behavior"), &[], self.settings_behavior_items(cx)),
+                rows(("窗口行为", "Window behavior"), &[], self.settings_behavior_items(cx)),
                 rows(("开机启动", "Startup"), &[], self.settings_startup_items(cx)),
                 tiles(
                     ("反馈音", "Feedback sounds"),
@@ -132,22 +169,27 @@ impl SettingsWindowView {
                     vec![self.settings_paste_slots_item(cx)],
                 ),
             ]),
-            SettingsPage::Translation => page_view.groups([
-                tiles(("翻译开关", "Translation switches"), &["翻译", "Translation"], self.settings_translation_toggle_items(cx)),
-                rows(("服务", "Provider"), &["翻译", "Translation"], self.settings_translation_provider_items(cx)),
-                rows(("语言", "Languages"), &["翻译", "Translation"], self.settings_translation_language_items(cx)),
-                rows(
-                    ("划词翻译", "Selection translation"),
-                    &["翻译", "Translation", "快捷键", "Shortcut"],
+            SettingsPage::Translation => page_view.description(copy(
+                "保存后应用服务、语言与划词快捷键的更改。",
+                "Save to apply changes to the provider, languages, and selection shortcut.",
+            )).groups([
+                draft(None, &[], self.settings_translation_toggle_items(cx)),
+                draft(
+                    Some(("服务与语言", "Provider and languages")),
+                    &[],
+                    self.settings_translation_service_items(cx),
+                ).variant(GroupBoxVariant::Outline),
+                draft(
+                    Some(("划词翻译", "Selection translation")),
+                    &["快捷键", "Shortcut"],
                     self.settings_translation_shortcut_items(cx),
-                ),
-                rows(("操作", "Actions"), &["翻译", "Translation"], self.settings_translation_action_items(cx)),
+                ).variant(GroupBoxVariant::Outline),
+                rows(("操作", "Actions"), &[], actions),
             ]),
             SettingsPage::Appearance => page_view.groups([
-                tiles(("语言与主题", "Language and theme"), &[], self.settings_language_theme_items(cx)),
+                rows(("语言与主题", "Language and theme"), &[], self.settings_language_theme_items(cx)),
                 rows(("圆角与材质", "Corners and material"), &[], self.settings_radius_material_items(cx)),
                 rows(("字体", "Fonts"), &[], self.settings_fonts_items(cx)),
-                tiles(("字体预览", "Font preview"), &["字体", "Fonts"], self.settings_fonts_preview_items(cx)),
             ]),
             SettingsPage::List => page_view.groups([
                 tiles(
@@ -160,7 +202,7 @@ impl SettingsWindowView {
                     &["历史列表", "History list", "显示", "Display"],
                     self.settings_card_layout_items(cx),
                 ),
-                tiles(
+                rows(
                     ("卡片信息", "Card details"),
                     &["历史列表", "History list", "显示", "Display"],
                     self.settings_card_detail_items(cx),
@@ -187,11 +229,14 @@ impl SettingsWindowView {
             ]),
             SettingsPage::Storage => page_view.groups([
                 tiles(("数据概览", "Data overview"), &["数据", "Data"], self.settings_overview_items(cx)),
-                rows(("保留", "Retention"), &["数据", "Data"], self.settings_retention_items(cx))
-                    .description(copy(
+                {
+                    let description = (
                         "每个分组独立限制；置顶和收藏不计入、不自动删除。0 表示关闭该限制。",
                         "Limits apply per group. Pinned and favorite items are excluded and protected. 0 disables a limit.",
-                    )),
+                    );
+                    rows(("保留", "Retention"), &["数据", "Data", description.0, description.1], self.settings_retention_items(cx))
+                        .description(copy(description.0, description.1))
+                },
                 tiles(("每日条数", "Daily counts"), &["数据", "Data"], self.settings_daily_counts_items(cx))
                     .description(copy(
                         "最近 7 天每天保存的剪贴板记录数（含今天）。",
@@ -208,14 +253,17 @@ impl SettingsWindowView {
                         "Import or restore replaces history in the current save location, then restarts. You can change the location under Local first. Legacy ZIPs contain history and media only; GPUI backups include settings. Reset app lets you choose settings, save location, and history; the first two are checked by default.",
                     )),
             ]),
-            SettingsPage::Sync => page_view.groups([
+            SettingsPage::Sync => page_view.description(copy(
+                "通过 WebDAV 同步剪贴板；更改连接和同步选项后需要保存。",
+                "Sync your clipboard over WebDAV. Save changes to the connection or sync options.",
+            )).groups([
                 tiles(("同步状态", "Sync status"), &["WebDAV"], self.settings_webdav_status_items(cx)),
-                rows(("连接", "Connection"), &["WebDAV"], self.settings_webdav_connection_items(cx)),
-                tiles(("同步内容", "Sync content"), &["WebDAV", "同步选项", "Sync options"], self.settings_webdav_selection_items(cx)),
-                rows(("限制与计划", "Limits and schedule"), &["WebDAV", "同步选项", "Sync options"], self.settings_webdav_limits_items(cx)),
-                rows(("同步操作", "Sync actions"), &["WebDAV"], self.settings_webdav_action_items(cx)),
+                draft(Some(("连接", "Connection")), &["WebDAV"], self.settings_webdav_connection_items(cx)).variant(GroupBoxVariant::Outline),
+                draft(Some(("同步内容", "Sync content")), &["WebDAV", "同步选项", "Sync options"], self.settings_webdav_selection_items(cx)),
+                draft(Some(("限制与计划", "Limits and schedule")), &["WebDAV", "同步选项", "Sync options"], self.settings_webdav_limits_items(cx)).variant(GroupBoxVariant::Outline),
+                rows(("同步操作", "Sync actions"), &["WebDAV"], actions),
             ]),
-            SettingsPage::About => page_view.group(untitled(self.settings_about_items(cx))),
+            SettingsPage::About => page_view.group(group(None, &[], self.settings_about_items(cx))),
         }
     }
 }

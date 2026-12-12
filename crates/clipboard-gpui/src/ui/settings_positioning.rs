@@ -1,7 +1,7 @@
 use super::settings_common::owner_state;
-use super::settings_kit::{choice_tile, settings_grid, tiles_item};
+use super::settings_fields::radio_group;
+use super::settings_kit::choice_card;
 use super::*;
-use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
 
 impl SettingsWindowView {
@@ -17,7 +17,6 @@ impl SettingsWindowView {
         let choices = [
             (
                 WindowPositionPreference::FollowCursor,
-                KitIcon::MousePointer,
                 ("跟随光标", "Follow cursor"),
                 (
                     "在光标所在的屏幕唤出",
@@ -26,52 +25,61 @@ impl SettingsWindowView {
             ),
             (
                 WindowPositionPreference::ScreenCenter,
-                KitIcon::Monitor,
                 ("当前屏幕居中", "Center on screen"),
                 ("在当前屏幕正中唤出", "Opens centered on the current screen"),
             ),
             (
                 WindowPositionPreference::FixedPosition,
-                KitIcon::Pin,
                 ("保持位置", "Keep position"),
                 (
                     "沿用上次关闭窗口时的位置",
-                    "Reuses the position from the last session",
+                    "Reuses the last window position",
                 ),
             ),
         ];
-        let mut items = vec![tiles_item(
-            &["唤出位置", "Open at", "窗口位置", "Window position"],
-            move |_, _, cx| {
-                settings_grid(3).children(choices.into_iter().enumerate().map(
-                    |(index, (value, icon, (zh, en), (detail_zh, detail_en)))| {
-                        let owner = owner.clone();
-                        choice_tile(
-                            SharedString::from(format!("settings-position-{index}")),
-                            icon,
-                            tr(language, zh, en),
-                            Some(SharedString::from(tr(language, detail_zh, detail_en))),
-                            current == value,
-                            pending
-                                || (reason.is_some()
-                                    && value != WindowPositionPreference::FixedPosition),
-                            move |_, cx| {
-                                let _ = owner.update(cx, |owner, cx| {
-                                    owner.save_pending(
-                                        |owner| &mut owner.window_position,
-                                        true,
-                                        value,
-                                        Command::SetWindowPosition,
-                                        cx,
-                                    );
-                                });
-                            },
-                            cx,
+        let mut items = vec![
+            SettingItem::render(move |options, _, cx| {
+                let owner = owner.clone();
+                radio_group(
+                    "settings-position",
+                    choices.map(|(value, (zh, en), (detail_zh, detail_en))| {
+                        (
+                            value,
+                            choice_card(
+                                tr(language, zh, en),
+                                tr(language, detail_zh, detail_en),
+                                current == value,
+                                pending
+                                    || (reason.is_some()
+                                        && value != WindowPositionPreference::FixedPosition),
+                                options.size(),
+                                cx,
+                            ),
                         )
+                    }),
+                    current,
+                    move |value, cx| {
+                        let _ = owner.update(cx, |owner, cx| {
+                            owner.save_pending(
+                                |owner| &mut owner.window_position,
+                                true,
+                                value,
+                                Command::SetWindowPosition,
+                                cx,
+                            );
+                        });
                     },
-                ))
-            },
-        )];
+                )
+            })
+            .keywords(
+                choices
+                    .into_iter()
+                    .flat_map(|(_, (zh, en), (detail_zh, detail_en))| {
+                        [zh, en, detail_zh, detail_en]
+                    })
+                    .chain(["唤出位置", "Open at"]),
+            ),
+        ];
         if let Some(reason) = reason {
             items.push(
                 SettingItem::render(move |_, _, _| {

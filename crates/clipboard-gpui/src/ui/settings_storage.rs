@@ -11,8 +11,7 @@ use gpui_kit::component::{
 use usage::data_usage;
 
 impl SettingsWindowView {
-    /// Usage composition: a donut of the data folders beside the numbers, and
-    /// the totals as tiles so the page opens with something to read.
+    /// Pair the usage breakdown with its total and refresh command.
     pub(super) fn settings_overview_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(owner) = owner_state(&self.owner, cx) else {
             return Vec::new();

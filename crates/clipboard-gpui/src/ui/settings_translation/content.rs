@@ -1,9 +1,11 @@
 use super::super::settings_common::{owner_state, settings_description};
-use super::super::settings_fields::{SettingLabel, radio_field, settings_actions};
-use super::super::settings_kit::{settings_grid, switch_tile, tiles_item};
+use super::super::settings_fields::{
+    labeled_radios, paired_columns, settings_actions, settings_field, settings_form,
+};
+use super::super::settings_kit::{checkbox_tile, switch_tile, tiles_item};
 use super::super::translation_events::{TranslationUi, translation_error};
 use super::super::*;
-use super::{ChoiceSelect, Field, TranslationForm, proxy_label};
+use super::{Field, TranslationForm, proxy_label};
 use clipboard_platform::translation::{TranslationProvider, selection_supported};
 use clipboard_platform::{TranslationSource, http_proxy::ProxyMode};
 use gpui_kit::component::{
@@ -26,19 +28,23 @@ impl SettingsWindowView {
         let language = self.language;
         let enabled = form.enabled;
         let record = form.record_translation;
-        let set_enabled = Rc::new(Self::change_translation_draft(cx, |form, value| {
-            form.enabled = value
-        }));
-        let set_record = Rc::new(Self::change_translation_draft(cx, |form, value| {
-            form.record_translation = value
-        }));
+        let set_enabled = Self::change_translation_draft(cx, |form, value| form.enabled = value);
+        let set_record =
+            Self::change_translation_draft(cx, |form, value| form.record_translation = value);
         vec![tiles_item(
-            &["启用翻译", "Enable translation", "翻译", "Translation"],
+            &[
+                "翻译开关",
+                "Translation switches",
+                "启用翻译",
+                "Enable translation",
+                "将复制的译文保存到历史记录",
+                "Save copied translations to history",
+            ],
             move |options, _, cx| {
                 let set_enabled = set_enabled.clone();
                 let set_record = set_record.clone();
-                settings_grid(2)
-                    .child(switch_tile(
+                paired_columns([
+                    switch_tile(
                         "settings-translation-enabled",
                         tr(language, "启用翻译", "Enable translation"),
                         None,
@@ -47,8 +53,8 @@ impl SettingsWindowView {
                         options.size(),
                         move |checked, _, cx| set_enabled(*checked, cx),
                         cx,
-                    ))
-                    .child(switch_tile(
+                    ),
+                    checkbox_tile(
                         "settings-translation-record",
                         tr(
                             language,
@@ -61,13 +67,13 @@ impl SettingsWindowView {
                         options.size(),
                         move |checked, _, cx| set_record(*checked, cx),
                         cx,
-                    ))
+                    ),
+                ])
             },
         )]
     }
 
-    /// Provider, credentials and proxy rows.
-    pub(in crate::ui) fn settings_translation_provider_items(
+    pub(in crate::ui) fn settings_translation_service_items(
         &self,
         cx: &mut Context<Self>,
     ) -> Vec<SettingItem> {
@@ -79,20 +85,39 @@ impl SettingsWindowView {
         let language = self.language;
         let provider_select = form.provider_select.clone();
         let provider_label_text = tr(language, "翻译服务", "Translation provider");
+        let proxy = form.proxy;
+        let set_proxy = Self::change_translation_draft(cx, |form, value| form.proxy = value);
         let mut items = vec![
-            self.setting(
-                ("翻译服务", "Translation provider"),
-                SettingField::render(move |options, _, _| {
-                    Select::new(&provider_select)
-                        .with_size(options.size())
-                        .w_72()
-                        .max_w_full()
-                        .disabled(options.is_disabled())
-                        .accessibility_label(provider_label_text)
-                        .search_placeholder(tr(language, "搜索服务", "Search providers"))
-                }),
-            )
-            .layout(Axis::Vertical)
+            SettingItem::render(move |options, _, _| {
+                settings_form(options)
+                    .child(
+                        settings_field().label(provider_label_text).child(
+                            Select::new(&provider_select)
+                                .with_size(options.size())
+                                .w_72()
+                                .max_w_full()
+                                .disabled(options.is_disabled())
+                                .accessibility_label(provider_label_text)
+                                .search_placeholder(tr(language, "搜索服务", "Search providers")),
+                        ),
+                    )
+                    .child(
+                        settings_field()
+                            .label(tr(language, "代理模式", "Proxy mode"))
+                            .child(
+                                labeled_radios(
+                                    "settings-translation-proxy",
+                                    [ProxyMode::System, ProxyMode::None, ProxyMode::Custom]
+                                        .map(|mode| (mode, proxy_label(mode, language))),
+                                    proxy,
+                                    options.size(),
+                                    set_proxy.clone(),
+                                )
+                                .disabled(options.is_disabled()),
+                            ),
+                    )
+            })
+            .keywords(["翻译服务", "Translation provider", "代理模式", "Proxy mode"])
             .disabled(saving),
         ];
         let provider_fields: &[Field] = match form.provider {
@@ -113,38 +138,23 @@ impl SettingsWindowView {
                 .iter()
                 .map(|&field| self.translation_text_item(field, saving)),
         );
-        items.push(
-            self.setting(
-                ("代理模式", "Proxy mode"),
-                radio_field(
-                    [ProxyMode::System, ProxyMode::None, ProxyMode::Custom]
-                        .map(|mode| (mode, proxy_label(mode, language), false)),
-                    form.proxy,
-                    Self::change_translation_draft(cx, |form, value| form.proxy = value),
-                ),
-            )
-            .layout(Axis::Vertical)
-            .disabled(saving),
-        );
         if form.proxy == ProxyMode::Custom {
             items.push(self.translation_text_item(Field::ProxyUrl, saving));
         }
+        self.append_language_items(&mut items, saving, cx);
         items
     }
 
-    /// Language selection rows.
-    pub(in crate::ui) fn settings_translation_language_items(
+    fn append_language_items(
         &self,
-        cx: &mut Context<Self>,
-    ) -> Vec<SettingItem> {
-        let Some(owner) = owner_state(&self.owner, cx) else {
-            return Vec::new();
-        };
+        items: &mut Vec<SettingItem>,
+        saving: bool,
+        cx: &Context<Self>,
+    ) {
         let form = &self.translation;
-        let saving = owner.translation.saving;
         let language = self.language;
         let automatic = form.automatic;
-        let mut items = vec![
+        items.push(
             self.setting(
                 ("自动选择翻译语言", "Choose languages automatically"),
                 SettingField::switch(
@@ -158,22 +168,31 @@ impl SettingsWindowView {
                 "Chinese is translated into English; other languages are translated into Chinese.",
             ))
             .disabled(saving),
-        ];
-        if !form.automatic {
-            items.extend([
-                self.translation_language_item(
-                    &form.source_select,
-                    ("源语言", "Source language"),
-                    saving,
-                ),
-                self.translation_language_item(
-                    &form.target_select,
-                    ("目标语言", "Target language"),
-                    saving,
-                ),
-            ]);
+        );
+        if !automatic {
+            let fields = [
+                (("源语言", "Source language"), form.source_select.clone()),
+                (("目标语言", "Target language"), form.target_select.clone()),
+            ];
+            items.push(
+                SettingItem::render(move |options, _, _| {
+                    settings_form(options).children(fields.iter().map(|&((zh, en), ref select)| {
+                        let label = tr(language, zh, en);
+                        settings_field().label(label).child(
+                            Select::new(select)
+                                .with_size(options.size())
+                                .w_72()
+                                .max_w_full()
+                                .disabled(options.is_disabled())
+                                .accessibility_label(label)
+                                .search_placeholder(tr(language, "搜索语言", "Search languages")),
+                        )
+                    }))
+                })
+                .keywords(["源语言", "Source language", "目标语言", "Target language"])
+                .disabled(saving),
+            );
         }
-        items
     }
 
     /// Selection-translation shortcut row.
@@ -216,31 +235,6 @@ impl SettingsWindowView {
                     })
             }),
         )
-        .disabled(saving)
-    }
-
-    fn translation_language_item(
-        &self,
-        select: &Entity<ChoiceSelect>,
-        (zh, en): SettingLabel,
-        saving: bool,
-    ) -> SettingItem {
-        let select = select.clone();
-        let language = self.language;
-        let label = tr(language, zh, en);
-        self.setting(
-            (zh, en),
-            SettingField::render(move |options, _, _| {
-                Select::new(&select)
-                    .with_size(options.size())
-                    .w_72()
-                    .max_w_full()
-                    .disabled(options.is_disabled())
-                    .accessibility_label(label)
-                    .search_placeholder(tr(language, "搜索语言", "Search languages"))
-            }),
-        )
-        .layout(Axis::Vertical)
         .disabled(saving)
     }
 
@@ -449,8 +443,8 @@ impl SettingsWindowView {
 
     fn change_translation_draft<T: 'static>(
         cx: &Context<Self>,
-        set: impl Fn(&mut TranslationForm, T) + 'static,
-    ) -> impl Fn(T, &mut App) + 'static {
+        set: impl Fn(&mut TranslationForm, T) + Clone + 'static,
+    ) -> impl Fn(T, &mut App) + Clone + 'static {
         let settings = cx.weak_entity();
         move |value, cx| {
             let _ = settings.update(cx, |view, cx| {
