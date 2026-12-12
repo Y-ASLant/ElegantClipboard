@@ -31,29 +31,43 @@ impl SettingsWindowView {
                 "刷新占用",
                 "Refresh usage",
             ],
-            move |options, _, cx| {
+            move |options, window, cx| {
                 let refresh_owner = refresh_owner.clone();
-                v_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(data_usage(language, data_size.as_ref(), cx))
-                    .child(
-                        settings_actions().child(
-                            Button::new("settings-window-refresh")
-                                .ghost()
-                                .with_size(options.size())
-                                .icon(IconName::RotateCw)
-                                .label(tr(language, "刷新占用", "Refresh usage"))
-                                .disabled(options.is_disabled() || pending)
-                                .loading(pending)
-                                .on_click(move |_, _, cx| {
-                                    let _ = refresh_owner.update(cx, |owner, cx| {
-                                        owner.refresh_data_size(cx);
-                                        owner.refresh_daily_counts(cx);
-                                    });
-                                }),
-                        ),
+                let label = tr(language, "刷新占用", "Refresh usage");
+                // A fast query can finish before the next frame. Animate the click, not pending.
+                let turns = window.use_state(cx, |_, _| 0usize);
+                let turn = *turns.read(cx);
+                let icon = Icon::new(IconName::RotateCw).small();
+                let icon = if turn == 0 {
+                    icon.into_any_element()
+                } else {
+                    icon.with_animation(
+                        ("usage-refresh-turn", turn),
+                        Animation::new(Duration::from_millis(500)).with_easing(ease_in_out),
+                        |icon, progress| icon.rotate(percentage(progress)),
                     )
+                    .into_any_element()
+                };
+                let refresh = Button::new("settings-window-refresh")
+                    .ghost()
+                    .small()
+                    .size_6()
+                    .p_0()
+                    .child(icon)
+                    .tooltip(label)
+                    .accessibility_label(label)
+                    .disabled(options.is_disabled() || pending)
+                    .on_click(move |_, _, cx| {
+                        turns.update(cx, |turn, cx| {
+                            *turn = turn.wrapping_add(1);
+                            cx.notify();
+                        });
+                        let _ = refresh_owner.update(cx, |owner, cx| {
+                            owner.refresh_data_size(cx);
+                            owner.refresh_daily_counts(cx);
+                        });
+                    });
+                data_usage(language, data_size.as_ref(), refresh, cx)
             },
         )]
     }

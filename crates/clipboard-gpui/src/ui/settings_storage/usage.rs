@@ -5,18 +5,17 @@ use gpui_kit::component::chart::PieChart;
 pub(super) fn data_usage(
     language: LanguagePreference,
     data_size: Option<&DataSizeInfo>,
+    refresh: Button,
     cx: &App,
-) -> AnyElement {
+) -> Div {
     let Some(size) = data_size else {
-        return settings_description(
-            tr(
-                language,
-                "尚未统计，点击刷新占用",
-                "Not calculated yet. Select Refresh usage.",
-            ),
-            cx,
-        )
-        .into_any_element();
+        return h_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                settings_description(tr(language, "尚未统计", "Not calculated yet"), cx).flex_1(),
+            )
+            .child(refresh);
     };
     let label = |zh, en| SharedString::from(tr(language, zh, en));
     let slices = [
@@ -89,13 +88,16 @@ pub(super) fn data_usage(
                         .flex_1()
                         .gap_2()
                         .child(
-                            div()
-                                .pb_2()
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .pb_1()
                                 .border_b_1()
                                 .border_color(cx.theme().border)
                                 .text_sm()
                                 .font_medium()
-                                .child(label("占用构成", "Storage breakdown")),
+                                .child(label("占用构成", "Storage breakdown"))
+                                .child(refresh),
                         )
                         .children(
                             slices
@@ -165,5 +167,4 @@ pub(super) fn data_usage(
                 .small(),
             )
         })
-        .into_any_element()
 }

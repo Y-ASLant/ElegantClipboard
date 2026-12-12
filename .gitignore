@@ -22,5 +22,4 @@ Thumbs.db
 desktop.ini
 
 # Local analysis output
-.rtk/
 .claude/
