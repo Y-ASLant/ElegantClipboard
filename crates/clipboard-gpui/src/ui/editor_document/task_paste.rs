@@ -4,8 +4,7 @@ use markdown_editor::{
     BlockEditorModel, BlockEditorState, BlockKind, BlockSelection, MarkKind, MarkState,
 };
 
-// A normal external paste of one line is literal in BlockEditor 0.4.1. Its block-copy
-// format opts into the same structural Markdown importer used for multi-line lists.
+// External single-line tasks need the editor's block-copy format to import as a list.
 const BLOCK_MARKDOWN: &str = "gpui-kit/block-editor/blocks-markdown/v1";
 
 pub(super) fn paste(input: &Entity<BlockEditorState>, cx: &mut App) {
@@ -81,6 +80,7 @@ fn task_line(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use markdown_editor::BlockKind::{ListItem, Root};
     use markdown_editor::BlockPosition;
 
     #[test]
@@ -93,7 +93,34 @@ mod tests {
         assert!(accepts_blocks(&model));
         let pasted = todo_checklist::parser_source("- [x] done\n- [ ]").unwrap();
         assert!(model.paste_blocks(&pasted).unwrap());
-        assert_eq!(model.source(), "before\n\n- [x] done\n- [ ] ");
+        // The caret continues outside the pasted list. Check editable content,
+        // not how the serializer represents the empty paragraph at the end.
+        let blocks: Vec<_> = model
+            .document()
+            .leaves()
+            .map(|leaf| (leaf.parent().unwrap().kind(), leaf.text().unwrap()))
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                (Root, "before"),
+                (
+                    ListItem {
+                        checked: Some(true)
+                    },
+                    "done"
+                ),
+                (
+                    ListItem {
+                        checked: Some(false)
+                    },
+                    ""
+                ),
+                (Root, ""),
+            ]
+        );
+        assert_eq!(model.caret(), Some(model.document().last_caret()));
+        assert!(!model.source().contains("[]()"));
         assert!(model.undo());
         assert_eq!(model.source(), "before");
 
