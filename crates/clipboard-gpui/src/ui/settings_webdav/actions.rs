@@ -1,7 +1,6 @@
 use super::super::settings_common::settings_description;
 use super::super::settings_fields::settings_actions;
 use super::*;
-use chrono::{DateTime, Local};
 
 impl SettingsWindowView {
     pub(in crate::ui) fn settings_webdav_action_items(
@@ -19,39 +18,16 @@ impl SettingsWindowView {
         let enabled = state.config.enabled;
         let disabled = dirty || busy || state.config.connection.url.is_empty();
         let status = if state.saving {
-            label("正在保存 WebDAV 设置…", "Saving WebDAV settings…")
+            Some(label("正在保存…", "Saving…"))
         } else if let Some(action) = state.operation() {
-            match action {
+            Some(match action {
                 WebDavAction::Test => label("正在测试连接…", "Testing connection…"),
                 WebDavAction::Upload => label("正在上传…", "Uploading…"),
                 WebDavAction::Download => label("正在下载…", "Downloading…"),
-            }
-        } else if dirty {
-            label(
-                "请先保存更改，再测试或同步。",
-                "Save changes before testing or syncing.",
-            )
-        } else if !state.config.enabled {
-            label(
-                "同步已停用；仍可测试已保存的连接。",
-                "Sync is off; you can still test the saved connection.",
-            )
+            })
         } else {
-            label("同步已启用。", "Sync is enabled.")
+            dirty.then(|| label("未保存", "Unsaved changes"))
         };
-        let last_sync = state.last_sync.as_deref().map_or_else(
-            || label("从未同步", "Never").to_owned(),
-            |time| {
-                DateTime::parse_from_rfc3339(time).map_or_else(
-                    |_| time.to_owned(),
-                    |date| {
-                        date.with_timezone(&Local)
-                            .format("%Y-%m-%d %H:%M:%S")
-                            .to_string()
-                    },
-                )
-            },
-        );
         let save_error = self.webdav.validation_error.map(str::to_owned).or_else(|| {
             state.save_error.as_ref().map(|error| {
                 format!(
@@ -100,18 +76,9 @@ impl SettingsWindowView {
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .child(settings_description(
-                        label(
-                            "手动或自动上传会覆盖服务器上的快照。下载会将快照合并到本地历史，不会替换本地历史。",
-                            "Manual and automatic uploads replace the server snapshot. Downloads merge into local history without replacing it.",
-                        ),
-                        cx,
-                    ))
-                    .child(settings_description(status, cx))
-                    .child(settings_description(
-                        format!("{}: {last_sync}", label("上次成功同步", "Last successful sync")),
-                        cx,
-                    ))
+                    .when_some(status, |body, status| {
+                        body.child(settings_description(status, cx))
+                    })
                     .when_some(save_error.clone(), |body, error| {
                         body.child(Alert::error("webdav-save-error", error).small().whitespace_normal())
                     })
@@ -160,9 +127,9 @@ impl SettingsWindowView {
                             ))
                             .child(action(
                                 "webdav-upload",
-                                label("立即上传", "Upload now"),
+                                label("上传并覆盖", "Upload and replace"),
                                 WebDavAction::Upload,
-                            ))
+                            ).tooltip(label("覆盖服务器上的快照", "Replace the server snapshot")))
                             .child(action(
                                 "webdav-download",
                                 label("立即下载…", "Download now…"),
@@ -187,6 +154,8 @@ impl SettingsWindowView {
                 "Test connection",
                 "立即上传",
                 "Upload now",
+                "上传并覆盖",
+                "Upload and replace",
                 "立即下载",
                 "Download now",
             ]),

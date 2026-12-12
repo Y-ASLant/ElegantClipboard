@@ -122,11 +122,6 @@ impl SettingsWindowView {
                     .disabled(options.is_disabled())
                 }),
             )
-            .description(tr(
-                language,
-                "用于主按钮、链接和悬停连线。",
-                "Used for primary buttons, links, and the hover connector.",
-            ))
             .layout(Axis::Vertical)
             .disabled(theme_color_pending),
         ]
@@ -141,22 +136,14 @@ impl SettingsWindowView {
         let card_corner = state.card_corner;
         let legacy = match corner.value {
             CornerRadiusPreference::Fixed(value) if ![0, 4, 16].contains(&value) => {
-                Some(SharedString::from(match language {
-                    LanguagePreference::Chinese => {
-                        format!("当前保留旧设置：{value} px。选择一个选项后更新。")
-                    }
-                    LanguagePreference::English => format!(
-                        "Keeping the saved legacy radius: {value} px. Choose an option to update it."
-                    ),
-                }))
+                Some(SharedString::from(format!(
+                    "{} · {value} px",
+                    tr(language, "全局圆角", "Global corner radius")
+                )))
             }
             _ => None,
         };
         let owner = self.owner.clone();
-        let description = (
-            "剪贴板卡片和预览卡片。默认是全局圆角的一半。",
-            "Clipboard cards and preview cards. Default is half the global radius.",
-        );
         let legacy_term = legacy.clone();
         let mut items = vec![
             SettingItem::render(move |options, _, _| {
@@ -165,10 +152,9 @@ impl SettingsWindowView {
                 settings_form(options)
                     .child(
                         settings_field()
-                            .label(tr(language, "全局圆角", "Global corner radius"))
-                            .when_some(legacy.clone(), |field, description| {
-                                field.description(description)
-                            })
+                            .label(legacy.clone().unwrap_or_else(|| {
+                                tr(language, "全局圆角", "Global corner radius").into()
+                            }))
                             .child(
                                 labeled_radios(
                                     "settings-global-radius",
@@ -204,14 +190,13 @@ impl SettingsWindowView {
                     .child(
                         settings_field()
                             .label(tr(language, "卡片圆角", "Card corners"))
-                            .description(tr(language, description.0, description.1))
                             .child(
                                 labeled_radios(
                                     "settings-card-corners",
                                     [
                                         (
                                             CardCornerPreference::Half,
-                                            tr(language, "默认", "Default"),
+                                            tr(language, "全局的一半", "Half global"),
                                         ),
                                         (
                                             CardCornerPreference::Global,
@@ -243,8 +228,10 @@ impl SettingsWindowView {
                     "Global corner radius",
                     "卡片圆角",
                     "Card corners",
-                    description.0,
-                    description.1,
+                    "剪贴板卡片和预览卡片。默认是全局圆角的一半。",
+                    "Clipboard cards and preview cards. Default is half the global radius.",
+                    "全局的一半",
+                    "Half global",
                     "4 px",
                     "16 px",
                 ]
@@ -278,13 +265,6 @@ impl SettingsWindowView {
                         checkbox_tile(
                             SharedString::from(format!("settings-category-{index}")),
                             tr(language, zh, en),
-                            (index == 0).then(|| {
-                                SharedString::from(tr(
-                                    language,
-                                    "「全部」和「收藏」始终显示。",
-                                    "“All” and “Favorites” always stay on.",
-                                ))
-                            }),
                             locked || flags[index],
                             pending || locked || options.is_disabled(),
                             options.size(),

@@ -177,7 +177,6 @@ impl SettingsWindowView {
                                 checkbox_tile(
                                     SharedString::from(format!("settings-hover-content-{index}")),
                                     tr(language, label.0, label.1),
-                                    None,
                                     checked,
                                     pending || unavailable || options.is_disabled(),
                                     options.size(),
@@ -205,7 +204,6 @@ impl SettingsWindowView {
                                 checkbox_tile(
                                     SharedString::from(format!("settings-hover-detail-{index}")),
                                     tr(language, toggle.label.0, toggle.label.1),
-                                    None,
                                     checked,
                                     pending
                                         || (toggle.requires_source && !source_on)
@@ -240,7 +238,7 @@ impl SettingsWindowView {
         let preference = state.hover_preference.value;
         let pending = state.hover_preference.pending;
         let delay_input = self.hover_delay.input().clone();
-        let delay_label = ("停留延时", "Hover delay");
+        let delay_label = ("停留延时（毫秒）", "Hover delay (ms)");
         let zoom_input = self.hover_zoom.input().clone();
         let zoom_label = ("图片缩放步进", "Image zoom step");
         vec![
@@ -255,7 +253,6 @@ impl SettingsWindowView {
                         .disabled(options.is_disabled())
                 }),
             )
-            .description(tr(language, "100–2000 毫秒。", "100–2000 ms."))
             .disabled(pending),
             self.setting(
                 ("浮窗位置", "Position"),
@@ -290,7 +287,6 @@ impl SettingsWindowView {
                         .disabled(options.is_disabled())
                 }),
             )
-            .description(tr(language, "5–50。", "5–50."))
             .disabled(pending),
         ]
     }

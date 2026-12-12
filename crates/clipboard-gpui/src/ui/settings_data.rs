@@ -44,7 +44,6 @@ impl SettingsWindowView {
                         checkbox_tile(
                             SharedString::from(format!("settings-monitor-{index}")),
                             tr(language, zh, en),
-                            None,
                             checked,
                             saved.pending || !next.valid() || options.is_disabled(),
                             options.size(),
@@ -104,12 +103,11 @@ impl SettingsWindowView {
                     .gap_2()
                     .child(radio_group(
                         "settings-dedup",
-                        choices.map(|(value, (zh, en), (detail_zh, detail_en))| {
+                        choices.map(|(value, (zh, en), _)| {
                             (
                                 value,
                                 choice_card(
                                     tr(language, zh, en),
-                                    tr(language, detail_zh, detail_en),
                                     strategy == value,
                                     strategy_pending || options.is_disabled(),
                                     options.size(),
@@ -133,7 +131,6 @@ impl SettingsWindowView {
                     .child(switch_tile(
                         "settings-restore-clipboard",
                         tr(language, restore_label.0, restore_label.1),
-                        Some(tr(language, restore_description.0, restore_description.1).into()),
                         restore,
                         restore_pending || options.is_disabled(),
                         options.size(),

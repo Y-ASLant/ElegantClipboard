@@ -40,11 +40,6 @@ impl SettingsWindowView {
                     .child(switch_tile(
                         "settings-todo-enabled",
                         tr(language, "显示待办", "Show TODO"),
-                        Some(SharedString::from(tr(
-                            language,
-                            "隐藏待办入口不会删除已有待办。",
-                            "Hiding the TODO tab does not delete existing TODOs.",
-                        ))),
                         preference.enabled,
                         pending || options.is_disabled(),
                         options.size(),
@@ -71,7 +66,6 @@ impl SettingsWindowView {
                             checkbox_tile(
                                 SharedString::from(format!("settings-todo-field-{index}")),
                                 tr(language, label.0, label.1),
-                                None,
                                 checked,
                                 pending || options.is_disabled(),
                                 options.size(),

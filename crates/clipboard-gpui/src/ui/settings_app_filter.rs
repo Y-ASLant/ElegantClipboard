@@ -58,18 +58,6 @@ impl SettingsWindowView {
                     }),
                 ),
             )
-            .description(match mode {
-                AppFilterMode::Blacklist => tr(
-                    language,
-                    "匹配规则的应用不记录；来源未知时继续记录",
-                    "Matching apps are skipped; unknown sources are recorded",
-                ),
-                AppFilterMode::Whitelist => tr(
-                    language,
-                    "只记录匹配规则的应用；规则为空或来源未知时继续记录",
-                    "Only matching apps are recorded; empty rules or unknown sources are recorded",
-                ),
-            })
             .layout(Axis::Vertical)
             .disabled(pending),
             self.setting(
@@ -80,15 +68,16 @@ impl SettingsWindowView {
                     };
                     let rules = &owner.app_filter.value.rules;
                     if rules.is_empty() {
+                        let message = if owner.app_filter.value.enabled && mode == AppFilterMode::Whitelist {
+                            tr(language, "白名单为空，仍记录所有应用", "Empty allowlist: all apps are recorded")
+                        } else {
+                            tr(language, "暂无规则", "No rules")
+                        };
                         return Empty::new()
                             .p_0()
                             .items_start()
                             .text_left()
-                            .child(EmptyDescription::new().child(tr(
-                                language,
-                                "尚无规则，可输入进程名或 *、? 通配符",
-                                "No rules yet. Enter a process name or use * and ? wildcards",
-                            )))
+                            .child(EmptyDescription::new().child(message))
                             .into_any_element();
                     }
                     div()

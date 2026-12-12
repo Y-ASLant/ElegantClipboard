@@ -1,6 +1,7 @@
 use super::super::settings_common::{owner_state, settings_description};
 use super::super::settings_fields::{
-    labeled_radios, paired_columns, settings_actions, settings_field, settings_form,
+    add_setting_keywords, labeled_radios, paired_columns, settings_actions, settings_field,
+    settings_form,
 };
 use super::super::settings_kit::{checkbox_tile, switch_tile, tiles_item};
 use super::super::translation_events::{TranslationUi, translation_error};
@@ -47,7 +48,6 @@ impl SettingsWindowView {
                     switch_tile(
                         "settings-translation-enabled",
                         tr(language, "启用翻译", "Enable translation"),
-                        None,
                         enabled,
                         saving || options.is_disabled(),
                         options.size(),
@@ -61,7 +61,6 @@ impl SettingsWindowView {
                             "将复制的译文保存到历史记录",
                             "Save copied translations to history",
                         ),
-                        None,
                         record,
                         saving || options.is_disabled(),
                         options.size(),
@@ -154,21 +153,20 @@ impl SettingsWindowView {
         let form = &self.translation;
         let language = self.language;
         let automatic = form.automatic;
-        items.push(
-            self.setting(
-                ("自动选择翻译语言", "Choose languages automatically"),
-                SettingField::switch(
-                    move |_| automatic,
-                    Self::change_translation_draft(cx, |form, value| form.automatic = value),
-                ),
-            )
-            .description(tr(
-                language,
+        let automatic_language = self.setting(
+            ("自动选择翻译语言", "Choose languages automatically"),
+            SettingField::switch(
+                move |_| automatic,
+                Self::change_translation_draft(cx, |form, value| form.automatic = value),
+            ),
+        );
+        items.push(add_setting_keywords(
+            automatic_language.disabled(saving),
+            &[
                 "中文译成英语，其他语言译成中文。",
                 "Chinese is translated into English; other languages are translated into Chinese.",
-            ))
-            .disabled(saving),
-        );
+            ],
+        ));
         if !automatic {
             let fields = [
                 (("源语言", "Source language"), form.source_select.clone()),
@@ -332,23 +330,16 @@ impl SettingsWindowView {
                     )
                     .when(listening, |body| body.child(panel(cx)))
                     .when_some(shortcut_error.clone(), |body, error| {
-                        body.child(Alert::error("translation-shortcut-error", error).small().whitespace_normal())
+                        body.child(
+                            Alert::error("translation-shortcut-error", error)
+                                .small()
+                                .whitespace_normal(),
+                        )
                     })
             }),
         )
         .layout(Axis::Vertical)
         .disabled(saving)
-        .description(if cfg!(target_os = "linux") {
-            label(
-                "清除后关闭快捷键。仅在启用翻译并保存后生效；使用快捷键后，先预览划词文本，再确认翻译。",
-                "Clear the shortcut to turn it off. It works after you save with translation enabled. After using it, review the selected text before confirming translation.",
-            )
-        } else {
-            label(
-                "清除后关闭快捷键。仅在启用翻译并保存后生效。",
-                "Clear it to turn the shortcut off. It works only after you save with translation enabled.",
-            )
-        })
     }
 
     fn translation_action_item(&self, state: &TranslationUi, cx: &Context<Self>) -> SettingItem {
@@ -369,16 +360,13 @@ impl SettingsWindowView {
         } else if busy {
             Some(label("正在翻译…", "Translating…"))
         } else if dirty {
-            Some(label(
-                "请先保存更改，再测试翻译。",
-                "Save changes before testing translation.",
-            ))
+            Some(label("未保存", "Unsaved changes"))
         } else {
             None
         };
-        let description = label(
-            "仅发送您主动提交的文本。测试会发送“Hello”。",
-            "Only text you explicitly submit is sent. A test sends “Hello”.",
+        let test_hint = label(
+            "向翻译服务发送“Hello”",
+            "Send “Hello” to the translation provider",
         );
         let save_label = label("保存翻译设置", "Save translation settings");
         let test_label = label("测试翻译", "Test translation");
@@ -389,7 +377,6 @@ impl SettingsWindowView {
             v_flex()
                 .w_full()
                 .gap_2()
-                .child(settings_description(description, cx))
                 .when_some(status, |body, status| {
                     body.child(settings_description(status, cx))
                 })
@@ -414,6 +401,7 @@ impl SettingsWindowView {
                                 .outline()
                                 .with_size(options.size())
                                 .label(test_label)
+                                .tooltip(test_hint)
                                 .disabled(busy || dirty || listening)
                                 .on_click(move |_, _, cx| {
                                     let _ =

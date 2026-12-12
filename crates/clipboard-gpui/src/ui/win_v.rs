@@ -54,11 +54,6 @@ impl SettingsWindowView {
                         });
                     }))
         }))
-        .description(tr(
-            language,
-            "开启后使用 Win+V 唤出；关闭后恢复原来的唤出键。切换会重启 Windows 资源管理器。",
-            "Use Win+V to open history. Turning this off restores the custom shortcut. Changing this restarts File Explorer.",
-        ))
         .disabled(pending || self.shortcut_editing == Some(ShortcutTarget::Main))
     }
 }

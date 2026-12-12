@@ -42,11 +42,6 @@ impl SettingsWindowView {
                     },
                 ),
             )
-            .description(tr(
-                language,
-                "读取来源应用提供的全部格式，兼容性更好；复制大内容时可能让来源应用变慢。开启时不会使用下方名单；关闭后已保存名单继续生效。",
-                "Reads every format the source app offers. More compatible, but large copies can briefly slow that app. While on, the list below is unused; turn off to use the saved list again.",
-            ))
             .disabled(pending),
             self.setting(
                 ("读取格式名单", "Read format list"),
@@ -116,12 +111,7 @@ impl SettingsWindowView {
                         })
                 }),
             )
-            .layout(Axis::Vertical)
-            .description(tr(
-                language,
-                "填写剪贴板实际名称，例如 CF_UNICODETEXT、HTML Format、PNG 或 Biff12，不要填写“图片”或“文本”。",
-                "Enter the exact clipboard name, such as CF_UNICODETEXT, HTML Format, PNG, or Biff12. Do not enter categories such as image or text.",
-            )),
+            .layout(Axis::Vertical),
             self.setting_action(("添加格式名", "Add format name"), move |options, _, _| {
                 let settings = settings.clone();
                 Button::new("capture-format-add")

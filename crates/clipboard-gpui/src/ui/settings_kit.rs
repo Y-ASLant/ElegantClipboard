@@ -25,36 +25,9 @@ pub(super) fn tile_frame(cx: &App) -> Div {
         .border_color(cx.theme().border)
 }
 
-fn tile_text(title: SharedString, description: Option<SharedString>, cx: &App) -> Div {
-    v_flex()
-        .min_w_0()
-        .flex_1()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_medium()
-                .whitespace_normal()
-                .child(title),
-        )
-        .when_some(description, |column, description| {
-            column.child(
-                div()
-                    .text_xs()
-                    .line_height(relative(1.4))
-                    .text_color(cx.theme().muted_foreground)
-                    .whitespace_normal()
-                    .child(description),
-            )
-        })
-}
-
-/// Switch tile: title and description on the left, the switch on the right.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn switch_tile(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
-    description: Option<SharedString>,
     checked: bool,
     disabled: bool,
     size: Size,
@@ -64,10 +37,18 @@ pub(super) fn switch_tile(
     let title: SharedString = title.into();
     tile_frame(cx)
         .h_flex()
-        .items_start()
+        .items_center()
         .gap_3()
+        .py_2()
         .when(disabled, |tile| tile.opacity(0.5))
-        .child(tile_text(title.clone(), description, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .whitespace_normal()
+                .child(title.clone()),
+        )
         .child(
             Switch::new(id)
                 .flex_shrink_0()
@@ -79,13 +60,9 @@ pub(super) fn switch_tile(
         )
 }
 
-/// Checkbox tile: the checkbox carries the label so the row is one click
-/// target for the control itself.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn checkbox_tile(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
-    description: Option<SharedString>,
     checked: bool,
     disabled: bool,
     size: Size,
@@ -93,8 +70,9 @@ pub(super) fn checkbox_tile(
     cx: &App,
 ) -> Div {
     tile_frame(cx)
-        .v_flex()
-        .gap_1()
+        .h_flex()
+        .items_center()
+        .py_2()
         .when(disabled, |tile| tile.opacity(0.5))
         .child(
             Checkbox::new(id)
@@ -105,22 +83,10 @@ pub(super) fn checkbox_tile(
                 .with_size(size)
                 .on_change(on_change),
         )
-        .when_some(description, |tile, description| {
-            tile.child(
-                div()
-                    .text_xs()
-                    .line_height(relative(1.4))
-                    .text_color(cx.theme().muted_foreground)
-                    .whitespace_normal()
-                    .child(description),
-            )
-        })
 }
 
-/// A short, described choice with the same focus and selection as a plain radio.
 pub(super) fn choice_card(
     title: &'static str,
-    description: &'static str,
     selected: bool,
     disabled: bool,
     size: Size,
@@ -135,7 +101,8 @@ pub(super) fn choice_card(
         .flex_basis(rems(10.))
         .self_stretch()
         .min_w_0()
-        .p_3()
+        .px_3()
+        .py_2()
         .font_medium()
         .whitespace_normal()
         .rounded(cx.theme().radius)
@@ -145,13 +112,6 @@ pub(super) fn choice_card(
         .when(!disabled, |radio| {
             radio.hover(move |style| style.border_color(primary))
         })
-        .child(
-            div()
-                .text_xs()
-                .font_normal()
-                .text_color(cx.theme().muted_foreground)
-                .child(description),
-        )
 }
 
 /// Read-only metric tile: a caption, the value, and an optional hint.

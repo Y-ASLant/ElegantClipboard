@@ -92,6 +92,7 @@ impl SettingsWindowView {
                                 .w_40()
                                 .max_w_full()
                                 .accessibility_label(label)
+                                .placeholder(tr(language, "0 不限", "0 = unlimited"))
                                 .with_size(options.size())
                                 .disabled(pending),
                         )

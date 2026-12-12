@@ -42,12 +42,11 @@ impl SettingsWindowView {
                 let owner = owner.clone();
                 radio_group(
                     "settings-position",
-                    choices.map(|(value, (zh, en), (detail_zh, detail_en))| {
+                    choices.map(|(value, (zh, en), _)| {
                         (
                             value,
                             choice_card(
                                 tr(language, zh, en),
-                                tr(language, detail_zh, detail_en),
                                 current == value,
                                 pending
                                     || (reason.is_some()

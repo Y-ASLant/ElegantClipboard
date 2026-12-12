@@ -50,19 +50,19 @@ impl SettingsWindowView {
             (false, true) => radio_field([opaque, mica], preference.effect, apply),
             (false, false) => radio_field([opaque], preference.effect, apply),
         };
-        let material_label = ("背景材质", "Background material");
-        let mut material = self
-            .setting(material_label, field)
-            .layout(Axis::Vertical)
-            .disabled(pending);
-        if supported && backend == WindowEffectBackend::LegacyAcrylic {
-            material = material.description(tr(
-                language,
-                "当前通过 Windows 兼容模式呈现毛玻璃。",
-                "Frosted glass is using the Windows compatibility backend.",
-            ));
-        }
-        items.push(material);
+        let material_label = if supported && backend == WindowEffectBackend::LegacyAcrylic {
+            (
+                "背景材质（兼容模式）",
+                "Background material (compatibility mode)",
+            )
+        } else {
+            ("背景材质", "Background material")
+        };
+        items.push(
+            self.setting(material_label, field)
+                .layout(Axis::Vertical)
+                .disabled(pending),
+        );
 
         let warning = if !supported {
             let saved = effect_label(language, preference.effect);
@@ -134,11 +134,6 @@ impl SettingsWindowView {
                     }),
                 )
                 .layout(Axis::Vertical)
-                .description(tr(
-                    language,
-                    "拖动调整 0–100，数值越高背景越实。窗口、侧栏与内容卡片共享材质层次；文字、控件和浮层保持清晰，不改变系统模糊半径。",
-                    "Drag 0–100. Higher density makes the background more solid. The window, sidebar and content cards share material surfaces; text, controls and overlays stay clear. The system blur radius is unchanged.",
-                ))
                 .disabled(pending),
             );
         }

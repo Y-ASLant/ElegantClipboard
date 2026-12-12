@@ -1,5 +1,5 @@
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, add_setting_keywords, paired_columns};
+use super::settings_fields::{SettingLabel, paired_columns};
 use super::*;
 #[cfg(windows)]
 use gpui_kit::component::setting::SettingField;
@@ -11,7 +11,7 @@ use gpui_kit::component::{
 struct BehaviorSwitch {
     id: &'static str,
     label: SettingLabel,
-    description: Option<SettingLabel>,
+    search_terms: Option<SettingLabel>,
     read: fn(&ClipboardView) -> (bool, bool),
     command: fn(bool) -> Command,
     on_sent: fn(&mut ClipboardView),
@@ -28,7 +28,7 @@ impl SettingsWindowView {
             BehaviorSwitch {
                 id: "settings-remember-size",
                 label: ("记住窗口大小", "Remember window size"),
-                description: None,
+                search_terms: None,
                 read: |state| (state.persist_window_size, state.persist_window_size_pending),
                 command: Command::SetPersistWindowSize,
                 on_sent: |owner| {
@@ -39,7 +39,7 @@ impl SettingsWindowView {
             BehaviorSwitch {
                 id: "settings-close-after-paste",
                 label: ("粘贴后关闭窗口", "Close after paste"),
-                description: None,
+                search_terms: None,
                 read: |state| {
                     (
                         state.paste_close_window.value,
@@ -52,7 +52,7 @@ impl SettingsWindowView {
             BehaviorSwitch {
                 id: "settings-move-after-paste",
                 label: ("粘贴后移到列表首位", "Move to top after paste"),
-                description: None,
+                search_terms: None,
                 read: |state| {
                     (
                         state.paste_move_to_top.value,
@@ -71,7 +71,7 @@ impl SettingsWindowView {
                     "隐藏时重置搜索、筛选和滚动",
                     "Reset search, filters and scroll on hide",
                 ),
-                description: Some((
+                search_terms: Some((
                     "窗口隐藏时清空搜索词、分类筛选并滚回顶部。",
                     "Hiding clears the search, category filter and scroll position.",
                 )),
@@ -82,7 +82,7 @@ impl SettingsWindowView {
             BehaviorSwitch {
                 id: "settings-clear-search-on-show",
                 label: ("唤出时清空搜索", "Clear search when shown"),
-                description: Some((
+                search_terms: Some((
                     "只清空搜索词，不动筛选与滚动位置。",
                     "Clears only search text, leaving filters and scroll position.",
                 )),
@@ -99,7 +99,7 @@ impl SettingsWindowView {
             BehaviorSwitch {
                 id: "settings-focus-search-on-show",
                 label: ("唤出时聚焦搜索", "Focus search when shown"),
-                description: Some((
+                search_terms: Some((
                     "唤出窗口时焦点落在搜索框；关闭则聚焦列表。",
                     "Showing the window focuses search; otherwise focus stays on the list.",
                 )),
@@ -115,7 +115,7 @@ impl SettingsWindowView {
         ]
         .map(|setting| (setting, (setting.read)(state)));
         vec![
-            SettingItem::render(move |options, _, cx| {
+            SettingItem::render(move |options, _, _| {
                 let group = |id, (zh, en), rows: &[(BehaviorSwitch, (bool, bool))]| {
                     GroupBox::new()
                         .id(id)
@@ -126,34 +126,20 @@ impl SettingsWindowView {
                             let BehaviorSwitch {
                                 id,
                                 label,
-                                description,
                                 read,
                                 command,
                                 on_sent,
+                                ..
                             } = setting;
                             let owner = owner.clone();
                             let title = tr(language, label.0, label.1);
                             h_flex()
                                 .id(id)
                                 .min_w_0()
-                                .items_start()
-                                .gap_2()
-                                .child(
-                                    v_flex()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .gap_1()
-                                        .child(Label::new(title).text_sm())
-                                        .when_some(description, |text, (zh, en)| {
-                                            text.child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .whitespace_normal()
-                                                    .child(tr(language, zh, en)),
-                                            )
-                                        }),
-                                )
+                                .items_center()
+                                .min_h(px(visual::CONTROL_HEIGHT_COMPACT))
+                                .gap_3()
+                                .child(Label::new(title).text_sm().min_w_0().flex_1())
                                 .child(
                                     Switch::new(id)
                                         .flex_shrink_0()
@@ -184,13 +170,14 @@ impl SettingsWindowView {
                     ),
                     group("search-behavior", ("搜索", "Search"), &search),
                 ])
+                .gap_x_6()
             })
             .keywords(
                 window
                     .into_iter()
                     .chain(search)
                     .flat_map(|(setting, _)| {
-                        std::iter::once(setting.label).chain(setting.description)
+                        std::iter::once(setting.label).chain(setting.search_terms)
                     })
                     .chain([("窗口与粘贴", "Window and paste"), ("搜索", "Search")])
                     .flat_map(|(zh, en)| [zh, en]),
@@ -218,11 +205,6 @@ impl SettingsWindowView {
                     },
                 ),
             )
-            .description(tr(
-                self.language,
-                "记录应用运行与粘贴过程日志，便于排查问题。",
-                "Log app and paste activity to help diagnose issues.",
-            ))
             .disabled(state.diagnostics_enabled.pending),
         ]
     }
@@ -280,13 +262,7 @@ impl SettingsWindowView {
                     })
             }),
         );
-        let item = add_setting_keywords(item, &[tr(language, label.1, label.0)]);
-        item.description(tr(
-            language,
-            "监听并粘贴到以管理员身份运行的程序时需要。",
-            "Needed to monitor and paste into apps running as administrator.",
-        ))
-        .disabled(state.run_as_admin.pending)
+        item.disabled(state.run_as_admin.pending)
     }
 }
 

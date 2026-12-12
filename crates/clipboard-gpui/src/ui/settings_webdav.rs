@@ -393,7 +393,7 @@ impl SettingsWindowView {
                     |_| time.to_owned(),
                     |date| {
                         date.with_timezone(&Local)
-                            .format("%Y-%m-%d %H:%M")
+                            .format("%Y-%m-%d %H:%M:%S")
                             .to_string()
                     },
                 )
@@ -484,7 +484,6 @@ impl SettingsWindowView {
                         checkbox_tile(
                             SharedString::from(format!("settings-webdav-selection-{index}")),
                             label(zh, en),
-                            (index == 3).then(|| label(description.0, description.1).into()),
                             current,
                             saving || options.is_disabled(),
                             options.size(),
@@ -525,33 +524,28 @@ impl SettingsWindowView {
                     NumberInput::new(&interval)
                         .with_size(options.size())
                         .stepper(false)
+                        .placeholder("30–86400")
                         .accessibility_label(label(interval_label.0, interval_label.1))
                         .disabled(options.is_disabled())
                         .w_40()
                         .max_w_full()
                 }),
             )
-            .description(label(
-                "30–86400 秒；仅在启用同步时上传。",
-                "30–86400 seconds; uploads only while sync is enabled.",
-            ))
             .disabled(saving);
         vec![
             SettingItem::render(move |options, _, _| {
                 settings_form(options).children(limits.iter().map(|&((zh, en), ref input)| {
                     let title = label(zh, en);
-                    settings_field()
-                        .label(title)
-                        .description(label(no_limit.0, no_limit.1))
-                        .child(
-                            NumberInput::new(input)
-                                .with_size(options.size())
-                                .stepper(false)
-                                .accessibility_label(title)
-                                .disabled(options.is_disabled())
-                                .w_40()
-                                .max_w_full(),
-                        )
+                    settings_field().label(title).child(
+                        NumberInput::new(input)
+                            .with_size(options.size())
+                            .stepper(false)
+                            .placeholder(label("0 不限", "0 = unlimited"))
+                            .accessibility_label(title)
+                            .disabled(options.is_disabled())
+                            .w_40()
+                            .max_w_full(),
+                    )
                 }))
             })
             .keywords(

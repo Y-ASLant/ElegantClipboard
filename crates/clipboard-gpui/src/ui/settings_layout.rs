@@ -3,7 +3,6 @@ use super::*;
 use gpui_kit::component::{
     group_box::GroupBoxVariant,
     setting::{SettingGroup, SettingItem, SettingPage, SettingSection, Settings},
-    text::Text,
 };
 
 const SETTINGS_ID: &str = "clipboard-settings";
@@ -81,15 +80,9 @@ fn link_form_actions(
         for field in fields {
             let keywords = match field {
                 SettingItem::Item {
-                    title,
-                    description,
-                    keywords,
-                    ..
+                    title, keywords, ..
                 } => {
                     terms.push(title.clone());
-                    if let Some(Text::String(description)) = description {
-                        terms.push(description.clone());
-                    }
                     keywords
                 }
                 SettingItem::Element { keywords, .. } => keywords,
@@ -143,7 +136,6 @@ impl SettingsWindowView {
                 link_form_actions(&mut actions, title, aliases, &items);
                 group(title, aliases, items)
             };
-        let copy = |zh, en| tr(language, zh, en);
         match page {
             SettingsPage::General => page_view.groups([
                 tiles(("窗口位置", "Window position"), &[], self.settings_positioning_items(cx)),
@@ -158,21 +150,14 @@ impl SettingsWindowView {
             ]),
             SettingsPage::Shortcuts => page_view.groups([
                 rows(("唤出", "Open history"), &[], self.settings_shortcut_items(cx)),
-                rows(("快速粘贴", "Quick paste"), &[], self.settings_quick_paste_items(cx))
-                    .description(copy(
-                        "从其他应用粘贴当前分组靠前的记录，默认关闭。",
-                        "Paste top items in the current group from other apps. Off by default.",
-                    )),
+                rows(("快速粘贴", "Quick paste"), &[], self.settings_quick_paste_items(cx)),
                 tiles(
                     ("粘贴槽位", "Paste slots"),
                     &["快速粘贴", "Quick paste", "普通槽位", "Recent slots", "收藏槽位", "Favorite slots"],
                     vec![self.settings_paste_slots_item(cx)],
                 ),
             ]),
-            SettingsPage::Translation => page_view.description(copy(
-                "保存后应用服务、语言与划词快捷键的更改。",
-                "Save to apply changes to the provider, languages, and selection shortcut.",
-            )).groups([
+            SettingsPage::Translation => page_view.groups([
                 draft(None, &[], self.settings_translation_toggle_items(cx)),
                 draft(
                     Some(("服务与语言", "Provider and languages")),
@@ -221,42 +206,27 @@ impl SettingsWindowView {
                 rows(("待办卡片", "TODO cards"), &["显示", "Display"], self.settings_todo_density_items(cx)),
             ]),
             SettingsPage::Capture => page_view.groups([
-                tiles(("内容类型", "Content types"), &["监听"], self.settings_monitor_items(cx))
-                    .description(copy("至少保留一种。", "Keep at least one content type.")),
+                tiles(("内容类型", "Content types"), &["监听"], self.settings_monitor_items(cx)),
                 rows(("采集格式", "Capture formats"), &["监听"], self.settings_capture_formats_items(cx)),
                 tiles(("去重", "Deduplication"), &["监听"], self.settings_dedup_items(cx)),
                 rows(("来源应用", "Source apps"), &["监听", "应用过滤", "App filter"], self.settings_app_filter_items(cx)),
             ]),
             SettingsPage::Storage => page_view.groups([
                 tiles(("数据概览", "Data overview"), &["数据", "Data"], self.settings_overview_items(cx)),
-                {
-                    let description = (
-                        "每个分组独立限制；置顶和收藏不计入、不自动删除。0 表示关闭该限制。",
-                        "Limits apply per group. Pinned and favorite items are excluded and protected. 0 disables a limit.",
-                    );
-                    rows(("保留", "Retention"), &["数据", "Data", description.0, description.1], self.settings_retention_items(cx))
-                        .description(copy(description.0, description.1))
-                },
-                tiles(("每日条数", "Daily counts"), &["数据", "Data"], self.settings_daily_counts_items(cx))
-                    .description(copy(
-                        "最近 7 天每天保存的剪贴板记录数（含今天）。",
-                        "Retained clipboard items per day for the past 7 days, including today.",
-                    )),
+                rows(
+                    ("保留", "Retention"),
+                    &["数据", "Data", "每个分组独立限制；置顶和收藏不计入、不自动删除。0 表示关闭该限制。", "Limits apply per group. Pinned and favorite items are excluded and protected. 0 disables a limit."],
+                    self.settings_retention_items(cx),
+                ),
+                tiles(("每日条数 · 近 7 天", "Daily counts · Last 7 days"), &["数据", "Data"], self.settings_daily_counts_items(cx)),
                 rows(
                     ("本机", "Local"),
                     &["数据", "Data", "删除全部历史", "Delete all history", "本地数据", "Local data"],
                     self.settings_storage_items(cx),
                 ),
-                rows(("导入与恢复", "Import & restore"), &["数据", "Data"], self.settings_import_items(cx))
-                    .description(copy(
-                        "导入/恢复写入当前保存位置（可先在「本机」更改），会替换该处历史并重启。旧版 ZIP 只导入历史与媒体；GPUI 备份含设置。重置应用可勾选设置、保存位置与历史，默认勾选前两项。",
-                        "Import or restore replaces history in the current save location, then restarts. You can change the location under Local first. Legacy ZIPs contain history and media only; GPUI backups include settings. Reset app lets you choose settings, save location, and history; the first two are checked by default.",
-                    )),
+                rows(("导入与恢复", "Import & restore"), &["数据", "Data"], self.settings_import_items(cx)),
             ]),
-            SettingsPage::Sync => page_view.description(copy(
-                "通过 WebDAV 同步剪贴板；更改连接和同步选项后需要保存。",
-                "Sync your clipboard over WebDAV. Save changes to the connection or sync options.",
-            )).groups([
+            SettingsPage::Sync => page_view.groups([
                 tiles(("同步状态", "Sync status"), &["WebDAV"], self.settings_webdav_status_items(cx)),
                 draft(Some(("连接", "Connection")), &["WebDAV"], self.settings_webdav_connection_items(cx)).variant(GroupBoxVariant::Outline),
                 draft(Some(("同步内容", "Sync content")), &["WebDAV", "同步选项", "Sync options"], self.settings_webdav_selection_items(cx)),

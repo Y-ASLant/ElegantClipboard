@@ -442,19 +442,24 @@ impl SettingsWindowView {
         items.push(self.win_v_setting(state, pending));
         #[cfg(any(windows, target_os = "linux"))]
         if cfg!(windows) || state.key_interceptor.is_some() {
-            items.push(self.setting(
-                ("唤出时接管键盘", "Capture keyboard when shown"),
-                self.owner_switch(
-                    |owner| owner.panel_keyboard_capture.value,
-                    |owner, enabled, cx| owner.save_pending(
-                        |owner| &mut owner.panel_keyboard_capture, true, enabled, Command::SetPanelKeyboardCapture, cx,
+            items.push(
+                self.setting(
+                    ("唤出时接管键盘", "Capture keyboard when shown"),
+                    self.owner_switch(
+                        |owner| owner.panel_keyboard_capture.value,
+                        |owner, enabled, cx| {
+                            owner.save_pending(
+                                |owner| &mut owner.panel_keyboard_capture,
+                                true,
+                                enabled,
+                                Command::SetPanelKeyboardCapture,
+                                cx,
+                            )
+                        },
                     ),
-                ),
-            ).description(tr(
-                language,
-                "默认开启：直接打字即可搜索。关闭后，方向键、翻页键和 Esc 仍操作面板，未进入搜索框时文字留给原应用。两种模式都不主动抢焦点。",
-                "On by default: type to search immediately. When off, arrows, Page Up/Down, and Esc still control the panel; typing stays in the original app until you focus search. Neither mode takes focus.",
-            )).disabled(state.panel_keyboard_capture.pending));
+                )
+                .disabled(state.panel_keyboard_capture.pending),
+            );
         }
         if let Some(reason) = unavailable {
             items.push(SettingItem::render(move |_, _, _| {

@@ -94,7 +94,7 @@ impl SettingsWindowView {
                 paired_columns(channels.map(|channel| {
                         let owner = owner.clone();
                         let enabled = channel.enabled(audio);
-                        let [enabled_label, timing_label, preview_label] = channel.labels();
+                        let [enabled_label, _, preview_label] = channel.labels();
                         div()
                             .w_full()
                             .min_w_0()
@@ -146,14 +146,9 @@ impl SettingsWindowView {
                                     ),
                             )
                             .child(
-                                v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(tr(language, timing_label.0, timing_label.1)),
-                                    )
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
                                     .child(
                                         labeled_radios(
                                             match channel {
@@ -177,18 +172,20 @@ impl SettingsWindowView {
                                                 }
                                             },
                                         )
+                                        .flex_1()
                                         .disabled(pending || options.is_disabled() || !enabled),
-                                    ),
-                            )
-                            .child(
+                                    )
+                                    .child(
                                 Button::new(SharedString::from(format!(
                                     "audio-preview-{}",
                                     channel as u8
                                 )))
-                                .outline()
-                                .with_size(options.size())
+                                .ghost()
+                                .small()
+                                .flex_shrink_0()
                                 .icon(IconName::Play)
-                                .label(tr(language, preview_label.0, preview_label.1))
+                                .label(tr(language, "试听", "Preview"))
+                                .accessibility_label(tr(language, preview_label.0, preview_label.1))
                                 .disabled(pending || options.is_disabled() || !enabled)
                                 .on_click({
                                     let play = owner.clone();
@@ -209,7 +206,7 @@ impl SettingsWindowView {
                                         }
                                     }
                                 }),
-                            )
+                            ))
                 }))
             })
             .keywords(

@@ -165,37 +165,21 @@ fn about_hero(
         .border_color(cx.theme().border)
         .child(
             img("app-icon.png")
-                .size_16()
+                .size_12()
                 .flex_shrink_0()
                 .object_fit(ObjectFit::Contain),
         )
         .child(
-            v_flex()
+            h_flex()
                 .min_w_0()
                 .flex_1()
-                .gap_1()
+                .items_center()
+                .gap_2()
+                .child(div().text_lg().font_semibold().child("ElegantClipboard"))
                 .child(
-                    h_flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_lg().font_semibold().child("ElegantClipboard"))
-                        .child(
-                            Badge::new()
-                                .small()
-                                .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .whitespace_normal()
-                        .child(tr(
-                            language,
-                            "跨平台剪贴板管理器，随时找回并复用复制的内容。",
-                            "A cross-platform clipboard manager for finding and reusing what you have copied.",
-                        )),
+                    Badge::new()
+                        .small()
+                        .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                 ),
         )
         .child(update_control(owner, view, language, cx))
@@ -307,64 +291,45 @@ fn about_shortcuts(
         .collect()
 }
 
-/// Where data lives and what leaves the device, in the app's own words.
 fn about_privacy(language: LanguagePreference, cx: &App) -> Vec<AnyElement> {
-    let notes = [
+    [
         (
             IconName::HardDrive,
-            tr(language, "本机存储", "Stored locally"),
-            tr(
-                language,
-                "历史与媒体保存在数据目录；启用 WebDAV 同步后才会上传。",
-                "History and media stay in the data folder and upload only while WebDAV sync is on.",
-            ),
+            "本机存储，按需同步",
+            "Local storage, optional sync",
         ),
         (
             IconName::Globe,
-            tr(language, "翻译", "Translation"),
-            tr(
-                language,
-                "只发送您主动提交的文本。",
-                "Only text you explicitly submit is sent.",
-            ),
+            "仅发送选定的翻译文本",
+            "Only submitted text is translated",
         ),
         (
             IconName::RefreshCw,
-            tr(language, "更新", "Updates"),
-            tr(
-                language,
-                "检查更新只读取版本发布信息。",
-                "Checking for updates only reads release information.",
-            ),
+            "更新仅查询版本信息",
+            "Update checks fetch release info only",
         ),
-    ];
-    notes
-        .into_iter()
-        .map(|(icon, title, body)| {
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_start()
-                .gap_2()
-                .child(Icon::new(icon).small().flex_shrink_0().mt_1())
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .gap_1()
-                        .child(div().text_sm().font_medium().child(title))
-                        .child(
-                            div()
-                                .text_xs()
-                                .line_height(relative(1.4))
-                                .text_color(cx.theme().muted_foreground)
-                                .whitespace_normal()
-                                .child(body),
-                        ),
-                )
-                .into_any_element()
-        })
-        .collect()
+    ]
+    .into_iter()
+    .map(|(icon, zh, en)| {
+        h_flex()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(
+                Icon::new(icon)
+                    .small()
+                    .flex_shrink_0()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .whitespace_normal()
+                    .child(tr(language, zh, en)),
+            )
+            .into_any_element()
+    })
+    .collect()
 }
 
 fn about_row(
