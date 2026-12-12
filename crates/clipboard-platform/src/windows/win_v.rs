@@ -27,7 +27,7 @@ use windows::{
         },
         UI::WindowsAndMessaging::{FindWindowW, GetShellWindow, GetWindowThreadProcessId},
     },
-    core::{Owned, PWSTR, w},
+    core::{Owned, PCWSTR, PWSTR, w},
 };
 use winreg::{RegKey, enums::*, types::FromRegValue};
 
@@ -48,27 +48,35 @@ pub fn is_replaced() -> Result<bool> {
     }
 }
 
-// 各数据目录共享 Explorer 配置。切换期间，其他实例不能写入设置或抢先注册 Win+V。
-pub(crate) struct SwitchGuard(Owned<HANDLE>);
+// 切换锁覆盖注册表更新和 Explorer 重启；持有锁只跟随本应用的热键线程。
+pub(crate) const SWITCH: WinVMutex = WinVMutex {
+    name: w!("Local\\ElegantClipboard.WinVSwitch"),
+    busy: "另一个实例正在切换 Win+V，请稍后重试",
+};
+pub(crate) const OWNER: WinVMutex = WinVMutex {
+    name: w!("Local\\ElegantClipboard.WinVOwner"),
+    busy: "另一个 ElegantClipboard 实例正在使用 Win+V，请在该实例中关闭替换或先退出该实例",
+};
 
-impl SwitchGuard {
-    pub(crate) fn acquire() -> Result<Self> {
-        let handle = unsafe {
-            Owned::new(CreateMutexW(
-                None,
-                false,
-                w!("Local\\ElegantClipboard.WinVSwitch"),
-            )?)
-        };
+pub(crate) struct WinVMutex {
+    name: PCWSTR,
+    busy: &'static str,
+}
+
+pub(crate) struct WinVGuard(Owned<HANDLE>);
+
+impl WinVMutex {
+    pub(crate) fn acquire(&self) -> Result<WinVGuard> {
+        let handle = unsafe { Owned::new(CreateMutexW(None, false, self.name)?) };
         match unsafe { WaitForSingleObject(*handle, 0) } {
-            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(handle)),
-            WAIT_TIMEOUT => anyhow::bail!("另一个实例正在切换 Win+V，请稍后重试"),
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(WinVGuard(handle)),
+            WAIT_TIMEOUT => anyhow::bail!(self.busy),
             _ => Err(windows::core::Error::from_thread()).context("无法锁定 Win+V 设置"),
         }
     }
 }
 
-impl Drop for SwitchGuard {
+impl Drop for WinVGuard {
     fn drop(&mut self) {
         let _ = unsafe { ReleaseMutex(*self.0) };
     }
@@ -82,7 +90,7 @@ pub fn set_replacement(
     events: Sender<(isize, u32)>,
     mut hotkey: Option<Hotkey>,
 ) -> (bool, Option<Hotkey>, Result<()>) {
-    let _switch = match SwitchGuard::acquire() {
+    let _switch = match SWITCH.acquire() {
         Ok(guard) => guard,
         Err(error) => return (was_replaced, hotkey, Err(error)),
     };
@@ -97,22 +105,17 @@ pub fn set_replacement(
         Ok(settings) => settings,
         Err(error) => return (was_replaced, hotkey, Err(error)),
     };
-    if original.as_deref().is_some_and(contains_v)
-        && !hotkey.as_ref().is_some_and(Hotkey::holds_win_v)
-    {
-        match Hotkey::start(shortcut(), events.clone()) {
-            Ok(registered) => hotkey = Some(registered),
-            Err(error) => {
-                return (
-                    true,
-                    hotkey,
-                    Err(error.context("无法取得 Win+V，请关闭占用该快捷键的应用后重试")),
-                );
-            }
+    let next = match replacement_keys(original.as_deref(), enabled, hotkey.as_ref(), &OWNER) {
+        Ok(next) => next,
+        Err(error) => {
+            return (
+                original.as_deref().is_some_and(contains_v),
+                hotkey,
+                Err(error),
+            );
         }
-    }
+    };
     let changed = (|| {
-        let next = disabled_with_win_v(original.as_deref(), enabled);
         let shell = Explorer::current()?;
         let registry_changed = next.as_deref() != original.as_deref();
         if registry_changed {
@@ -182,6 +185,20 @@ fn write_disabled(key: &RegKey, value: Option<&str>) -> Result<()> {
 
 fn contains_v(keys: &str) -> bool {
     keys.contains(['V', 'v'])
+}
+
+fn replacement_keys(
+    keys: Option<&str>,
+    enabled: bool,
+    hotkey: Option<&Hotkey>,
+    owner: &WinVMutex,
+) -> Result<Option<String>> {
+    // RegisterHotKey 失败也可能是系统或其他应用占用，不能据此阻止关闭。
+    // SWITCH 已阻止新注册，只需检查是否仍有其他实例持有 Win+V。
+    if keys.is_some_and(contains_v) && !hotkey.is_some_and(Hotkey::holds_win_v) {
+        drop(owner.acquire()?);
+    }
+    Ok(disabled_with_win_v(keys, enabled))
 }
 
 fn disabled_with_win_v(keys: Option<&str>, disabled: bool) -> Option<String> {
@@ -303,6 +320,26 @@ fn wait_for_shell(old_pid: u32, timeout: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabling_without_a_live_hotkey_is_blocked_only_by_another_instance() -> Result<()> {
+        let name = crate::instance::to_wide(&format!(
+            "Local\\ElegantClipboard.Test.WinVOwner.{}",
+            std::process::id()
+        ));
+        let owner = || WinVMutex {
+            name: PCWSTR(name.as_ptr()),
+            ..OWNER
+        };
+        let disable = || replacement_keys(Some("EvQ"), false, None, &owner());
+        let held = owner().acquire()?;
+        // Windows 互斥量可在同一线程重入，另一实例必须从不同线程探测。
+        let blocked = thread::scope(|scope| scope.spawn(disable).join().unwrap());
+        assert!(blocked.is_err());
+        drop(held);
+        assert_eq!(disable()?.as_deref(), Some("EQ"));
+        Ok(())
+    }
 
     #[test]
     fn toggling_win_v_preserves_other_disabled_hotkeys() {

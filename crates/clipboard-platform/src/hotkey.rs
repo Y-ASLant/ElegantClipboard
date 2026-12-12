@@ -119,18 +119,25 @@ impl Hotkey {
         let (modifiers, key) =
             main_hotkey_binding(choice)?.ok_or_else(|| anyhow!("快捷键已关闭"))?;
         let win_v = modifiers == MOD_WIN && key == u32::from(b'V');
-        let _switch = win_v.then(crate::win_v::SwitchGuard::acquire).transpose()?;
+        let _switch = win_v.then(|| crate::win_v::SWITCH.acquire()).transpose()?;
         let (mut thread, registration) = MessageThread::spawn(
             "history-hotkey",
             "快捷键线程未响应",
             move |thread_id, message, ready| {
-                let registration =
-                    unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers | MOD_NOREPEAT, key) };
-                let registered = registration.is_ok();
-                let _ = ready.send((thread_id, registration));
-                if !registered {
-                    return;
-                }
+                // 同一线程持锁至注销；注册失败时不留下占用标记。
+                let registration = (|| -> Result<_> {
+                    let owner = win_v.then(|| crate::win_v::OWNER.acquire()).transpose()?;
+                    unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers | MOD_NOREPEAT, key) }?;
+                    Ok(owner)
+                })();
+                let _owner = match registration {
+                    Ok(owner) => owner,
+                    Err(error) => {
+                        let _ = ready.send((thread_id, Err(error)));
+                        return;
+                    }
+                };
+                let _ = ready.send((thread_id, Ok(())));
                 pump_messages(message, |message| {
                     if message.message == WM_HOTKEY && message.wParam.0 == HOTKEY_ID as usize {
                         let _ = events.try_send(foreground_target());
