@@ -10,7 +10,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 
 | Task | How |
 | --- | --- |
-| Filter by source | Click an app icon or name on a card, or search for an app with the filter button next to the group selector. Click `×` to clear. Reopening history resets the source filter. |
+| Filter by source | Click an app icon or name on a card, or use the filter button inside the search bar. Click `×` to clear. Reopening history resets the source filter. |
 | Paste multiple entries | Merge the selection or start sequence paste. Press `Ctrl+Shift+G` to send the next entry in selection order. |
 | Drag out | Drag a selected card. Text entries merge in list order; images and files stay separate. Hold `Ctrl` when starting the drag to export each text entry as a `.txt` file. |
 | Process text | Right-click to change case, convert to camelCase, or slugify without editing the original. Enable translation to see results under the card. |

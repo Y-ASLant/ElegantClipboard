@@ -278,35 +278,45 @@ impl ClipboardView {
 
     pub(super) fn render_source_filter(
         &self,
-        max_width: Pixels,
+        suffix_width: Pixels,
         window: &Window,
         cx: &Context<Self>,
-    ) -> (Pixels, Div) {
+    ) -> Div {
         let language = self.language;
         let label = tr(language, "按来源应用筛选", "Filter by source app");
         let clear = tr(language, "清除来源筛选", "Clear source filter");
-        let height = px(visual::CONTROL_HEIGHT);
-        let clear_width = px(visual::CONTROL_HEIGHT_COMPACT);
+        let height = px(visual::CONTROL_HEIGHT - visual::SPACE_1 * 2.);
+        let clear_width = height - px(4.);
         let name = self.history.source_app();
-        let trigger = Button::new("history-source-button").small().min_w_0();
+        let trigger = Button::new("history-source-button")
+            .ghost()
+            .xsmall()
+            .min_w_0()
+            .tooltip_placement(gpui_kit::component::Placement::Bottom);
         let (width, trigger) = if let Some(name) = name {
             let name = SharedString::from(name.to_owned());
-            let text_width = visual::toolbar_text_width(
-                name.clone(),
-                visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size()),
-                window,
-                cx,
-            );
             let icon_size = rems(1.);
-            let width =
-                (text_width + icon_size.to_pixels(window.rem_size()) + clear_width + px(18.))
-                    .min(max_width)
-                    .min(px(160.));
+            let chrome = icon_size.to_pixels(window.rem_size()) + clear_width + px(10.);
+            // Leave room for the paste target and count. Never squeeze the editor
+            // just to show the first letter of a long application name.
+            let label_budget =
+                (suffix_width - chrome - rems(8.).to_pixels(window.rem_size())).min(px(88.));
+            let show_label = label_budget >= rems(2.).to_pixels(window.rem_size());
+            let width = if show_label {
+                let text_width = visual::toolbar_text_width(
+                    name.clone(),
+                    visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size()),
+                    window,
+                    cx,
+                );
+                chrome + px(visual::SPACE_1) + text_width.min(label_budget)
+            } else {
+                chrome
+            };
             let trigger = trigger
-                .ghost()
                 .w_full()
                 .h(height - px(2.))
-                .px(px(5.))
+                .px(px(3.))
                 .accessibility_label(format!("{label}: {name}"))
                 .when(!self.source_picker.is_open(), |button| {
                     button.tooltip(name.clone())
@@ -320,25 +330,27 @@ impl ClipboardView {
                             self.history.source_app_icon(),
                             icon_size,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(cx.theme().primary)
-                                .text_size(visual::FILTER_LABEL_SIZE)
-                                .child(name),
-                        ),
+                        .when(show_label, |row| {
+                            row.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(cx.theme().primary)
+                                    .text_size(visual::FILTER_LABEL_SIZE)
+                                    .child(name),
+                            )
+                        }),
                 );
             (width, trigger)
         } else {
             (
                 height,
                 trigger
-                    .outline()
                     .w(height)
                     .h(height)
-                    .icon(KitIcon::Funnel)
+                    .p_0()
+                    .icon(Icon::new(KitIcon::Funnel).size(px(visual::ICON_SIZE)))
                     .accessibility_label(label)
                     .when(!self.source_picker.is_open(), |button| {
                         button.tooltip(label)
@@ -370,7 +382,7 @@ impl ClipboardView {
                         )))
                 })
             });
-        let row = h_flex()
+        h_flex()
             .flex_none()
             .w(width)
             .h(height)
@@ -382,19 +394,19 @@ impl ClipboardView {
                     .border_color(cx.theme().primary.opacity(0.35))
                     .child(
                         Button::new("history-source-clear")
-                            .small()
+                            .xsmall()
                             .ghost()
                             .w(clear_width)
                             .h(height - px(2.))
                             .p_0()
                             .icon(Icon::new(KitIcon::X).text_color(cx.theme().primary))
                             .tooltip(clear)
+                            .tooltip_placement(gpui_kit::component::Placement::Bottom)
                             .accessibility_label(clear)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.select_source_app(None, window, cx)
                             })),
                     )
-            });
-        (width, row)
+            })
     }
 }

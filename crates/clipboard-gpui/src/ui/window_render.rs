@@ -47,13 +47,15 @@ impl ClipboardView {
         } else {
             self.status_count_label().into()
         };
-        div()
-            .flex()
-            .items_center()
+        let suffix_width = (window.viewport_size().width - px(PAGE_PADDING * 2.)) * 0.6;
+        h_flex()
             .gap(px(visual::SPACE_2))
-            .max_w((window.viewport_size().width - px(PAGE_PADDING * 2.)) * 0.6)
+            .max_w(suffix_width)
             .text_size(px(visual::TEXT_SMALL))
             .text_color(cx.theme().muted_foreground)
+            .when(!self.todos_open && !self.batch_mode, |row| {
+                row.child(self.render_source_filter(suffix_width, window, cx))
+            })
             .child(
                 div()
                     .id("search-status")

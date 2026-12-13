@@ -114,7 +114,12 @@ impl ClipboardView {
                                         if event.button == MouseButton::Left {
                                             // Preserve Kit's own caret placement, even when it
                                             // consumes the press before the bubble phase.
-                                            cx.defer_in(window, Self::focus_search_for_input);
+                                            cx.defer_in(window, |this, window, cx| {
+                                                // An embedded picker owns its own search input.
+                                                if !this.source_picker.is_open() {
+                                                    this.focus_search_for_input(window, cx);
+                                                }
+                                            });
                                         }
                                     },
                                 ))
@@ -123,7 +128,9 @@ impl ClipboardView {
                                 container.on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                                        this.focus_search_for_input(window, cx);
+                                        if !this.source_picker.is_open() {
+                                            this.focus_search_for_input(window, cx);
+                                        }
                                     }),
                                 )
                             })
@@ -210,17 +217,10 @@ impl ClipboardView {
             return row.child(self.render_category_filter(available, window, cx));
         }
 
-        let controls = available - px(visual::SPACE_2 * 2.);
-        let (mut group_width, group) = self.render_group_select(window, cx);
-        // With both labels visible, reserve at least a third for the category menu.
-        if self.history.source_app().is_some() {
-            group_width = group_width.min(controls / 3.);
-        }
-        let (source_width, source) = self.render_source_filter(controls / 3., window, cx);
-        let category_width = controls - group_width - source_width;
+        let (group_width, group) = self.render_group_select(window, cx);
+        let category_width = available - group_width - px(visual::SPACE_2);
         row.child(self.render_category_filter(category_width, window, cx))
             .child(div().w(group_width).flex_none().child(group))
-            .child(source)
     }
 
     fn render_batch_strip(&self, window: &Window, cx: &mut Context<Self>) -> Div {
