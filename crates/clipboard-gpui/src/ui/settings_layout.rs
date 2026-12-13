@@ -28,6 +28,7 @@ const SECTIONS: [(SettingLabel, &[SettingsPage]); 3] = [
             SettingsPage::Capture,
             SettingsPage::Storage,
             SettingsPage::Sync,
+            SettingsPage::About,
         ],
     ),
 ];
@@ -377,24 +378,21 @@ impl Render for SettingsWindowView {
         }
         self.sync_translation_models(window, cx);
         let navigation = self.navigation.clone();
-        let settings = SECTIONS
-            .into_iter()
-            .fold(
-                Settings::new(SETTINGS_ID)
-                    .state(&navigation)
-                    .with_size(gpui_kit::component::Size::Medium)
-                    .sidebar_width(SIDEBAR_WIDTH)
-                    .sidebar_size_range(px(200.)..px(300.))
-                    .sidebar_style(&StyleRefinement::default().bg(cx.theme().sidebar))
-                    .with_group_variant(GroupBoxVariant::Fill),
-                |settings, ((zh, en), pages)| {
-                    settings.section(
-                        SettingSection::new(tr(language, zh, en))
-                            .pages(pages.iter().map(|&page| self.settings_page(page, cx))),
-                    )
-                },
-            )
-            .page(self.settings_page(SettingsPage::About, cx));
+        let settings = SECTIONS.into_iter().fold(
+            Settings::new(SETTINGS_ID)
+                .state(&navigation)
+                .with_size(gpui_kit::component::Size::Medium)
+                .sidebar_width(SIDEBAR_WIDTH)
+                .sidebar_size_range(px(200.)..px(300.))
+                .sidebar_style(&StyleRefinement::default().bg(cx.theme().sidebar))
+                .with_group_variant(GroupBoxVariant::Fill),
+            |settings, ((zh, en), pages)| {
+                settings.section(
+                    SettingSection::new(tr(language, zh, en))
+                        .pages(pages.iter().map(|&page| self.settings_page(page, cx))),
+                )
+            },
+        );
         shell.child(
             div()
                 .flex_1()
@@ -414,14 +412,13 @@ impl Render for SettingsWindowView {
 
 #[cfg(test)]
 mod page_order {
-    use super::{SECTIONS, SettingsPage};
+    use super::SECTIONS;
 
     #[test]
     fn settings_open_at_the_requested_sidebar_page() {
         for (index, &page) in SECTIONS
             .iter()
             .flat_map(|(_, pages)| pages.iter())
-            .chain(&[SettingsPage::About])
             .enumerate()
         {
             assert_eq!(page as usize, index);
