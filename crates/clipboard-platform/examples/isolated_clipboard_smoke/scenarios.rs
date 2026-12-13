@@ -254,6 +254,9 @@ pub(super) fn core_paste_variants(
     for (transform, expected) in [
         (TextTransform::Uppercase, "NOTE SMOKE"),
         (TextTransform::InvertCase, "nOTE SMOKE"),
+        (TextTransform::CapitalizeWords, "Note Smoke"),
+        (TextTransform::CamelCase, "noteSmoke"),
+        (TextTransform::Slugify, "note-smoke"),
     ] {
         service.send(Command::Copy {
             id: note_id,

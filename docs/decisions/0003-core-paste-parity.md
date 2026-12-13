@@ -25,7 +25,7 @@
 
 ### 3. 文本转换复制/粘贴
 
-- `TextTransform`：`Trim`（去首尾空白）、`RemoveLineBreaks`（换行折叠为空格）、`Uppercase`、`Lowercase`、`InvertCase`（逐字符翻转大小写）。core 纯函数，无平台依赖。
+- `TextTransform`：`Trim`（去首尾空白）、`RemoveLineBreaks`（换行折叠为空格）、`Uppercase`、`Lowercase`、`InvertCase`（逐字符翻转大小写）、`CapitalizeWords`（保留标点与空白）、`CamelCase`（小驼峰）、`Slugify`（小写单词用连字符连接，保留中文）。core 纯函数，无平台依赖。
 - 作为复制变体接入既有 `CopyMode::Transform`：菜单提供复制与粘贴操作，统一通过 `CopyPurpose::Copy` 或 `CopyPurpose::Paste { request_id }` 表达目的，不再维护成对的 ForPaste 命令。大小写转换用 Unicode 大小写映射（`to_uppercase`/`to_lowercase`），不做 Turkey/I18n 细化。
 
 ### 4. 按格式粘贴（富文本条目）

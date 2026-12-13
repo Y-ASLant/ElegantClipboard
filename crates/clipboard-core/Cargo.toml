@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 blake3.workspace = true
+heck.workspace = true
 html5ever.workspace = true
 markdown.workspace = true
 parking_lot.workspace = true
@@ -16,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
+unicode-segmentation.workspace = true
 zip.workspace = true
 zstd.workspace = true
 

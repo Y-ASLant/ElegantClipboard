@@ -184,7 +184,7 @@ Release 以速度优先：使用默认 `opt-level = 3`，并保留 `lto = "fat"`
 - "粘贴后移到首位"默认开启；已置顶记录不改变顺序，合并粘贴不触发单条排序，仅在成功发送粘贴快捷键后调整。
 - "粘贴后恢复原剪贴板"默认关闭（`gpui_restore_clipboard`）：受控粘贴的 Original 写回前由 worker 暂存快照，粘贴送达后写回并抑制自捕获。
 - 去重策略切换（`gpui_dedup_strategy`）：move_to_top 默认 / always_new 跳过哈希触碰与同文合并。
-- 文本转换复制/粘贴（CopyMode::Transform）：去首尾空白、去换行、转大写、转小写、翻转大小写；富文本可按单一格式复制/粘贴（CopyAsFormat：纯文本/HTML/RTF，缺少所选格式报错不降级）。
+- 文本转换复制/粘贴（CopyMode::Transform）：去首尾空白、去换行、转大写、转小写、翻转大小写、单词首字母大写、小驼峰和 Slugify；富文本可按单一格式复制/粘贴（CopyAsFormat：纯文本/HTML/RTF，缺少所选格式报错不降级）。
 
 ### 首次引导
 

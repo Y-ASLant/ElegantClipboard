@@ -337,35 +337,39 @@ impl ClipboardView {
                                     [
                                         (
                                             tr(language, "去除首尾空白", "Trim whitespace"),
-                                            HistoryMenuAction::PasteTransformed(
-                                                TextTransform::Trim,
-                                            ),
+                                            TextTransform::Trim,
                                         ),
                                         (
                                             tr(language, "去除换行", "Remove line breaks"),
-                                            HistoryMenuAction::PasteTransformed(
-                                                TextTransform::RemoveLineBreaks,
-                                            ),
+                                            TextTransform::RemoveLineBreaks,
                                         ),
                                         (
                                             tr(language, "转大写", "UPPERCASE"),
-                                            HistoryMenuAction::PasteTransformed(
-                                                TextTransform::Uppercase,
-                                            ),
+                                            TextTransform::Uppercase,
                                         ),
                                         (
                                             tr(language, "转小写", "lowercase"),
-                                            HistoryMenuAction::PasteTransformed(
-                                                TextTransform::Lowercase,
-                                            ),
+                                            TextTransform::Lowercase,
                                         ),
                                         (
                                             tr(language, "翻转大小写", "Invert case"),
-                                            HistoryMenuAction::PasteTransformed(
-                                                TextTransform::InvertCase,
-                                            ),
+                                            TextTransform::InvertCase,
                                         ),
-                                    ],
+                                        (
+                                            tr(language, "单词首字母大写", "Capitalize words"),
+                                            TextTransform::CapitalizeWords,
+                                        ),
+                                        (
+                                            tr(language, "驼峰转换", "camelCase"),
+                                            TextTransform::CamelCase,
+                                        ),
+                                        ("Slugify", TextTransform::Slugify),
+                                    ]
+                                    .map(
+                                        |(label, transform)| {
+                                            (label, HistoryMenuAction::PasteTransformed(transform))
+                                        },
+                                    ),
                                 )
                             })
                             .item(history_menu_item(
