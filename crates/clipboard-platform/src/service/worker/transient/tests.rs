@@ -17,6 +17,7 @@ fn entry(sequence: u32, value: &str, now: Instant) -> PendingCapture {
             executable: None,
             detail: None,
         }),
+        false,
         now,
     )
 }

@@ -73,6 +73,7 @@ impl Worker {
             };
             self.webdav.reset();
             self.translation.reset();
+            self.notifications = Default::default();
             if let Some(warning) = warning {
                 self.send_event(Event::BackgroundError(warning))?;
             }

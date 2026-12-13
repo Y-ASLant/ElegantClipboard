@@ -217,7 +217,7 @@ impl SettingsWindowView {
                     self.settings_notification_appearance(cx),
                 ),
                 group(
-                    ("反馈音", "Feedback sounds"),
+                    ("反馈音效", "Feedback sounds"),
                     &["音效", "声音", "Audio", "复制音效", "粘贴音效"],
                     self.settings_audio_items(cx),
                 ),

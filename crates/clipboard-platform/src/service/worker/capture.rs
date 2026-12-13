@@ -1,5 +1,5 @@
 use super::super::CapturedClipboard;
-use super::Worker;
+use super::{Event, Worker};
 use crate::source_app;
 use anyhow::Result;
 use clipboard_core::{NativeFormatCapture, is_url_text, preferences::MonitorTypesPreference};
@@ -15,6 +15,7 @@ impl Worker {
         extra: Vec<NativeFormatCapture>,
         formats: Vec<String>,
         source: Option<source_app::SourceApp>,
+        silent: bool,
     ) -> Result<()> {
         self.discard_changed_stash();
         let excluded = self.app_filter.excludes(
@@ -44,31 +45,34 @@ impl Worker {
                         .capture_image(&png, width, height, &self.images_dir)?,
                 ),
             };
-        self.snapshot_pending |= id.is_some();
-        if let Some(id) = id {
-            self.history.set_captured_formats(id, &formats)?;
-        }
-        if let (Some(id), Some(source)) = (id, source) {
+        let Some(id) = id else {
+            return Ok(());
+        };
+        self.snapshot_pending = true;
+        self.history.set_captured_formats(id, &formats)?;
+        if let Some(source) = source {
             let icon = source.executable.as_deref().and_then(|executable| {
                 source_app::extract_and_cache_icon(executable, &self.icons_dir)
             });
             self.history
                 .set_source_app(id, &source.history_label(), icon.as_deref())?;
         }
-        if let Some(id) = id
-            && !extra.is_empty()
-        {
+        if !extra.is_empty() {
             let skips = self.history.attach_native_formats(id, extra)?;
             if !skips.is_empty() {
                 let names: Vec<String> = skips
                     .iter()
                     .map(|skip| format!("{}（{}）", skip.name, skip.reason))
                     .collect();
-                self.send_event(super::Event::Status(format!(
+                return self.send_event(Event::Status(format!(
                     "部分原生格式未保存：{}",
                     names.join("、")
-                )))?;
+                )));
             }
+        }
+        if !silent && self.notifications.enabled && self.notifications.copy {
+            // 通知可丢弃，不让繁忙的 UI 阻塞后续采集。
+            let _ = self.events.try_send(Event::ClipboardCaptured);
         }
         Ok(())
     }

@@ -3,7 +3,9 @@ use anyhow::{Result, anyhow};
 use clipboard_core::{
     ContentCategory, History, HistoryScope,
     database::ClipboardItem,
-    preferences::{AppFilterPreference, MonitorTypesPreference, Preferences},
+    preferences::{
+        AppFilterPreference, MonitorTypesPreference, NotificationPreference, Preferences,
+    },
     search::search_excerpt,
 };
 use clipboard_rs::ClipboardContext;
@@ -55,6 +57,7 @@ pub(super) struct Worker {
     pub(super) data_dir: PathBuf,
     pub(super) state: Arc<Mutex<CaptureState>>,
     pub(super) monitor_types: MonitorTypesPreference,
+    pub(super) notifications: NotificationPreference,
     pub(super) app_filter: AppFilterPreference,
     pub(super) transient: transient::TransientWindow,
     /// 受控粘贴前暂存的用户剪贴板（决策 0003）；仅在开启恢复时写入。

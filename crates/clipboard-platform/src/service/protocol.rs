@@ -338,9 +338,10 @@ pub enum Command {
         extra: Vec<NativeFormatCapture>,
         /// 实际采集的原生格式名称，与可还原的额外载荷独立。
         formats: Vec<String>,
-        /// true 仅来自真实 watcher：先进 300ms 瞬时确认窗口；
-        /// 测试与 smoke 注入 false 直接入库。
+        /// 真实 watcher 先进 300ms 瞬时确认窗口；测试注入 false 直接入库。
         deferred: bool,
+        /// 启动时已有的内容或读取降级的内容仍入库，但不提示复制成功。
+        silent: bool,
     },
     /// 会话日志开关；panic.log 不受影响。
     SetDiagnosticsEnabled(bool),
@@ -492,6 +493,7 @@ pub enum Event {
         result: Result<Vec<clipboard_core::HistorySource>, String>,
     },
     Status(String),
+    ClipboardCaptured,
     Copied {
         id: i64,
         purpose: CopyPurpose,

@@ -190,11 +190,10 @@ fn contains(rect: RECT, pointer: DragPointerState) -> bool {
         && pointer.y < rect.bottom
 }
 
-/// Configure a dedicated preview popup to ignore input and activation.
-/// The caller owns its lifetime and must close/hide it after dragging.
+/// Configure a nonactivating overlay. Drag and hover previews always pass clicks through.
 /// Call every native preview mutation outside all GPUI App/Window/entity borrows:
 /// SetWindowPos and style changes can synchronously dispatch window messages.
-pub fn configure_drag_preview(hwnd: isize) -> Result<()> {
+pub fn configure_drag_preview(hwnd: isize, mouse_passthrough: bool) -> Result<()> {
     validate_window_thread(hwnd)?;
     let hwnd = HWND(hwnd as *mut _);
     unsafe {
@@ -204,14 +203,14 @@ pub fn configure_drag_preview(hwnd: isize) -> Result<()> {
             &DWMNCRP_DISABLED as *const _ as *const std::ffi::c_void,
             size_of_val(&DWMNCRP_DISABLED) as u32,
         )?;
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(
-            hwnd,
-            GWL_EXSTYLE,
-            style
-                | (WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT).0
-                    as isize,
-        );
+        let mut style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+            | (WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize;
+        if mouse_passthrough {
+            style |= WS_EX_TRANSPARENT.0 as isize;
+        } else {
+            style &= !(WS_EX_TRANSPARENT.0 as isize);
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
         // Layered windows remain invisible until their attributes are initialized.
         SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
         SetWindowPos(

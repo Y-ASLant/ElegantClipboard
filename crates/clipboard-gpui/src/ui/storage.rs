@@ -109,6 +109,7 @@ impl ClipboardView {
         &mut self,
         id: i64,
         result: Result<std::path::PathBuf, String>,
+        cx: &App,
     ) -> bool {
         if self.save_as_pending != Some(id) {
             return false;
@@ -117,6 +118,8 @@ impl ClipboardView {
         match result {
             Ok(_) => {
                 self.is_error = false;
+                Notice::Export
+                    .show_desktop_notice(tr(self.language, "文件已保存", "File saved"), cx);
             }
             Err(error) => {
                 self.set_feedback_message(format!(
@@ -171,7 +174,11 @@ impl ClipboardView {
         true
     }
 
-    pub(super) fn apply_backup_exported(&mut self, result: Result<BackupReport, String>) -> bool {
+    pub(super) fn apply_backup_exported(
+        &mut self,
+        result: Result<BackupReport, String>,
+        cx: &App,
+    ) -> bool {
         self.export_pending = false;
         match result {
             Ok(report) => {
@@ -194,6 +201,11 @@ impl ClipboardView {
                             report.destination.display(),
                         )
                     });
+                } else {
+                    Notice::Export.show_desktop_notice(
+                        tr(self.language, "备份已导出", "Backup exported"),
+                        cx,
+                    );
                 }
             }
             Err(error) => {

@@ -52,6 +52,21 @@ impl ClipboardView {
             if !errors.is_empty() {
                 self.set_feedback_message(errors.join("；"));
                 self.is_error = true;
+            } else {
+                let message = if self.global_shortcuts.value {
+                    tr(
+                        self.language,
+                        "已开启快捷键监听",
+                        "Global shortcuts enabled",
+                    )
+                } else {
+                    tr(
+                        self.language,
+                        "已关闭快捷键监听",
+                        "Global shortcuts disabled",
+                    )
+                };
+                Notice::Shortcuts.show_desktop_notice(message, cx);
             }
         }
         if let Err(error) = self.refresh_tray_menu() {

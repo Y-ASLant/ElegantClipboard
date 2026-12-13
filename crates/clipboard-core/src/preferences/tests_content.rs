@@ -340,9 +340,21 @@ fn notifications_load_partial_settings_and_fall_back_on_invalid_data() -> Result
             errors: false,
             position: NotificationPosition::TopLeft,
             style: NotificationStyle::Compact,
+            mouse_passthrough: true,
             ..Default::default()
         }
     );
+    // Upgrading must retain an explicitly selected OS style and position.
+    settings.set(
+        NOTIFICATIONS_KEY,
+        r#"{"enabled":false,"position":"bottom_right","style":"system"}"#,
+    )?;
+    let prior = preferences.snapshot()?.notifications;
+    assert!(!prior.enabled);
+    assert_eq!(prior.style, NotificationStyle::System);
+    assert_eq!(prior.position, NotificationPosition::BottomRight);
+    assert!(!prior.startup && !prior.deletion && !prior.translation);
+
     preferences.reset_application_settings()?;
     assert_eq!(
         preferences.notifications()?,
@@ -352,6 +364,7 @@ fn notifications_load_partial_settings_and_fall_back_on_invalid_data() -> Result
     for invalid in [
         r#"{"copy":true,"duration_secs":4}"#,
         r#"{"copy":true,"style":"unknown"}"#,
+        r#"{"copy":true,"corner_radius":"unknown"}"#,
         "invalid",
     ] {
         settings.set(NOTIFICATIONS_KEY, invalid)?;

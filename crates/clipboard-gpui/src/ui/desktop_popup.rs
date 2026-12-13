@@ -1,14 +1,16 @@
-//! A single input-transparent desktop window, independent of the clipboard panel.
+//! A single nonactivating desktop window, independent of the clipboard panel.
+mod motion;
+
 use crate::{native::window as native_window, popup_geometry::EDGE_INSET, visual};
 use anyhow::{Context as _, Result, ensure};
 use clipboard_core::preferences::{
-    NotificationPosition, NotificationPreference, NotificationStyle,
+    NotificationCorner, NotificationPosition, NotificationPreference, NotificationStyle,
 };
 use clipboard_platform::external_drag;
 use gpui_kit::{
     assets::IconName,
-    base::{Toast, ToastTransitionStatus},
-    component::{ActiveTheme, Icon},
+    base::Toast,
+    component::{ActiveTheme, Icon, progress::ProgressCircle},
     prelude::FluentBuilder,
     *,
 };
@@ -46,13 +48,13 @@ pub(super) fn show(
 ) {
     let generation = next_generation();
     let display = cx.active_display().or_else(|| cx.primary_display());
-    let font_size = cx.theme().font_size;
     cx.spawn(async move |cx| {
         if generation != GENERATION.get() {
             return;
         }
         let message = SharedString::from(message);
-        let result = match Layout::new(display.as_deref(), preference, font_size) {
+        let layout = cx.update(|cx| Layout::new(display.as_deref(), preference, &message, cx));
+        let result = match layout {
             Ok(layout) => {
                 let duration = Duration::from_secs(u64::from(preference.duration_secs));
                 present(layout, title, &message, duration, generation, cx).await
@@ -90,13 +92,13 @@ async fn present(
     // timer. A different display, style or position needs a fresh placement.
     if let Some(handle) = VISIBLE.get() {
         let replaced = handle.update(cx, |popup, window, cx| {
-            if popup.layout != layout {
+            let Some(playback) = popup.playback.as_mut().filter(|_| popup.layout == layout) else {
                 window.remove_window();
                 return false;
-            }
+            };
             popup.title = title;
             popup.message = message.clone();
-            popup.restart_timer(duration, window, cx);
+            playback.renew(generation, duration, window, cx);
             cx.notify();
             true
         });
@@ -109,7 +111,7 @@ async fn present(
         layout,
         title,
         message: message.clone(),
-        expiry: None,
+        playback: None,
     };
     let handle = cx
         .open_window(
@@ -151,14 +153,21 @@ async fn present(
     }
 
     // Native mutations can dispatch synchronous callbacks. Never run them
-    // under a GPUI borrow, or show the window before input is disabled.
+    // under a GPUI borrow, or show the window before its input policy is set.
     let shown = (|| -> Result<()> {
         let native = handle
             .update(cx, |_, window, _| native_window::window_id(window))?
             .context("Desktop popup native handle unavailable")?;
-        layout.reveal(native)?;
+        let surface = layout.reveal(native, cx.update(|cx| cx.reduce_motion()))?;
         handle.update(cx, |popup, window, cx| {
-            popup.restart_timer(duration, window, cx);
+            popup.playback = Some(motion::Playback::start(
+                std::rc::Rc::new(surface),
+                generation,
+                duration,
+                0.,
+                window,
+                cx,
+            ));
             window.refresh();
         })
     })();
@@ -174,29 +183,21 @@ struct Popup {
     layout: Layout,
     title: &'static str,
     message: SharedString,
-    expiry: Option<Task<()>>,
+    playback: Option<motion::Playback>,
 }
 
-impl Popup {
-    fn restart_timer(&mut self, duration: Duration, window: &Window, cx: &mut Context<Self>) {
-        // Dropping the previous task cancels its timer. The task belongs to
-        // this window, so an external close also cancels it.
-        self.expiry = Some(cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(duration).await;
-            let _ = cx.update(|window, _| window.remove_window());
-        }));
-    }
-}
-
-const SHADOW: f32 = visual::SPACE_3;
+const SHADOW: f32 = visual::SPACE_6;
+const RING: f32 = 26.;
+const RING_STROKE: f32 = 2.;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Layout {
     display_id: DisplayId,
     bounds: Bounds<Pixels>,
-    #[cfg(not(target_os = "macos"))]
     scale: f32,
     position: NotificationPosition,
+    corner_radius: NotificationCorner,
+    mouse_passthrough: bool,
     detailed: bool,
     line_height: Pixels,
     lines: usize,
@@ -207,7 +208,8 @@ impl Layout {
     fn new(
         display: Option<&dyn PlatformDisplay>,
         preference: NotificationPreference,
-        font_size: Pixels,
+        message: &SharedString,
+        cx: &App,
     ) -> Result<Self> {
         let display = display.context("No desktop display available")?;
         #[cfg(target_os = "linux")]
@@ -216,12 +218,36 @@ impl Layout {
         let work = display.visible_bounds();
         #[cfg(windows)]
         let scale = crate::native::preview::display_scale(display.id())?;
+        #[cfg(target_os = "macos")]
+        let scale = 1.;
 
-        // Reserve space for the maximum wrapped text; the toast itself hugs
-        // the requested edge and only grows as far as the current text needs.
         let detailed = preference.style == NotificationStyle::Detailed;
+        let font_size = cx.theme().font_size;
         let line_height = (font_size * 1.5).ceil();
         let lines = if detailed { 4 } else { 2 };
+
+        // Size the native hit area to this message, not to four potential lines.
+        let chrome = px(2. * (visual::SPACE_3 + visual::BORDER_WIDTH) + RING + visual::SPACE_2);
+        let max_width = px(if detailed { 356. } else { 288. })
+            .min(work.size.width - px((EDGE_INSET + SHADOW) * 2.));
+        ensure!(max_width > chrome, "No room for notification text");
+        let style = gpui_kit::TextStyle {
+            font_family: cx.theme().font_family.clone(),
+            ..Default::default()
+        };
+        let text = WindowTextSystem::new(cx.text_system().clone()).shape_text(
+            message.clone(),
+            font_size,
+            &[style.to_run(message.len())],
+            Some(max_width - chrome),
+            Some(lines),
+        )?;
+        let mut width = if detailed { max_width } else { chrome };
+        let mut rows = 0;
+        for line in &text {
+            width = width.max(chrome + line.width().ceil());
+            rows += 1 + line.wrap_boundaries().len();
+        }
         let padding_y = px(if detailed {
             visual::SPACE_3
         } else {
@@ -233,18 +259,18 @@ impl Layout {
             px(0.)
         };
         let preferred = size(
-            px(if detailed { 356. } else { 288. }) + px(SHADOW * 2.),
-            line_height * lines as f32
-                + header
+            width.min(max_width) + px(SHADOW * 2.),
+            (line_height * rows.clamp(1, lines) as f32 + header).max(px(RING))
                 + (padding_y + px(visual::BORDER_WIDTH + SHADOW)) * 2.,
         );
         let bounds = popup_bounds(work, preferred, preference.position)?;
         Ok(Self {
             display_id: display.id(),
             bounds,
-            #[cfg(not(target_os = "macos"))]
             scale,
             position: preference.position,
+            corner_radius: preference.corner_radius,
+            mouse_passthrough: preference.mouse_passthrough,
             detailed,
             line_height,
             lines,
@@ -252,9 +278,7 @@ impl Layout {
         })
     }
 
-    fn reveal(self, native: isize) -> Result<()> {
-        #[cfg(windows)]
-        crate::native::preview::configure_overlay(native)?;
+    fn reveal(self, native: isize, reduced: bool) -> Result<motion::Surface> {
         #[cfg(target_os = "macos")]
         let origin = {
             // AppKit GPUI bounds are display-local. Keep the global top-left
@@ -263,9 +287,23 @@ impl Layout {
             native_window::prepare_menu_window(native, false);
             origin
         };
-        external_drag::configure_drag_preview(native)?;
+        external_drag::configure_drag_preview(native, self.mouse_passthrough)?;
         #[cfg(windows)]
-        crate::native::preview::set_bounds(native, self.bounds, self.scale)?;
+        let native_frame = {
+            // The overlay input setup disables nonclient rendering. Apply the
+            // notification's DWM policy last, before revealing the window.
+            let framed =
+                crate::native::preview::configure_notification(native, self.corner_radius)?;
+            let bounds = if framed {
+                self.bounds.inset(px(SHADOW))
+            } else {
+                self.bounds
+            };
+            crate::native::preview::set_bounds(native, bounds, self.scale)?;
+            framed
+        };
+        #[cfg(not(windows))]
+        let native_frame = false;
         #[cfg(target_os = "macos")]
         {
             external_drag::resize_drag_preview(
@@ -276,13 +314,12 @@ impl Layout {
             external_drag::move_drag_preview(native, origin.0, origin.1)?;
         }
         #[cfg(target_os = "linux")]
-        {
-            native_window::show_menu(native, self.bounds, self.scale, None)
-        }
+        native_window::show_menu(native, self.bounds, self.scale, None)?;
+        let surface =
+            motion::Surface::new(native, self.position, self.scale, native_frame, reduced)?;
         #[cfg(not(target_os = "linux"))]
-        {
-            external_drag::show_drag_preview(native)
-        }
+        external_drag::show_drag_preview(native)?;
+        Ok(surface)
     }
 }
 
@@ -318,21 +355,52 @@ fn popup_bounds(
 
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use NotificationPosition::*;
         let theme = cx.theme();
         window.set_rem_size(theme.font_size);
         let layout = self.layout;
-        let host = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .p(px(SHADOW))
-            .when(bottom(layout.position), |this| this.justify_end());
-        let host = match layout.position {
-            TopLeft | BottomLeft => host.items_start(),
-            TopCenter | BottomCenter => host.items_center(),
-            TopRight | BottomRight => host.items_end(),
+        let host = div().size_full().bg(transparent_black());
+        let Some(playback) = self.playback.as_ref() else {
+            return host;
         };
+        let framed = playback.surface.native_frame;
+        let frame = playback.sample(window);
+        let radius = match layout.corner_radius {
+            NotificationCorner::System if framed => px(0.),
+            NotificationCorner::System => crate::design_system::system_corner_radii(cx).1,
+            NotificationCorner::Card => crate::card_radius::card_radius(cx),
+            NotificationCorner::Off => px(0.),
+        };
+        // Kit's circular progress uses a proportional stroke. The bell's
+        // opaque face leaves a slim ring without shrinking its outer diameter.
+        let countdown = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(RING))
+            .child(
+                ProgressCircle::new(("notice-lifetime", playback.generation))
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .color(theme.progress_bar)
+                    .value(frame.remaining * 100.),
+            )
+            .child(
+                div()
+                    .size(px(RING - 2. * RING_STROKE))
+                    .rounded_full()
+                    .bg(theme.popover)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(IconName::Bell)
+                            .size(px(visual::ICON_SMALL))
+                            .text_color(theme.accent_foreground),
+                    ),
+            );
         let text = div()
             .min_w_0()
             .flex()
@@ -353,37 +421,27 @@ impl Render for Popup {
                     .text_ellipsis()
                     .child(self.message.clone()),
             );
-        host.child(
+        host.when(!framed, |host| host.p(px(SHADOW))).child(
             Toast::new("desktop-notice")
-                .transition_status(ToastTransitionStatus::Present)
+                .transition_status(frame.status)
                 .flex()
-                .items_start()
-                .max_w_full()
-                .when(layout.detailed, |this| this.w_full())
+                .items_center()
+                .size_full()
                 .gap(px(visual::SPACE_2))
                 .px(px(visual::SPACE_3))
                 .py(layout.padding_y)
-                .rounded(theme.radius_lg)
+                .rounded(radius)
                 .border(px(visual::BORDER_WIDTH))
-                .border_color(theme.border)
+                .border_color(if framed { theme.popover } else { theme.border })
                 .bg(theme.popover)
-                .shadow(visual::popover_shadow())
+                .when(!framed, |toast| {
+                    toast.shadow(visual::notification_shadow(theme.is_dark()))
+                })
                 .font_family(theme.font_family.clone())
                 .text_size(theme.font_size)
                 .line_height(layout.line_height)
                 .text_color(theme.popover_foreground)
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .h(layout.line_height)
-                        .child(
-                            Icon::new(IconName::Bell)
-                                .size(px(visual::ICON_SIZE))
-                                .text_color(theme.accent_foreground),
-                        ),
-                )
+                .child(countdown)
                 .child(text),
         )
     }

@@ -43,6 +43,25 @@ struct ThemeCornerDefaults {
 }
 impl Global for ThemeCornerDefaults {}
 
+/// Regular and large Kit radii before the application's global override.
+pub(crate) fn system_corner_radii(cx: &App) -> (Pixels, Pixels) {
+    let theme = cx.theme();
+    let defaults = cx.global::<ThemeCornerDefaults>();
+    let configuration = if theme.is_dark() {
+        &theme.dark_theme
+    } else {
+        &theme.light_theme
+    };
+    (
+        configuration
+            .radius
+            .map_or(defaults.radius, |value| px(value as f32)),
+        configuration
+            .radius_lg
+            .map_or(defaults.large, |value| px(value as f32)),
+    )
+}
+
 pub fn set_corner_radius(preference: CornerRadiusPreference, cx: &mut App) {
     cx.set_global(CornerRadius(preference));
     apply(cx);
@@ -83,24 +102,11 @@ pub fn apply(cx: &mut App) {
             large: cx.theme().radius_lg,
         });
     }
-    let defaults = *cx.global::<ThemeCornerDefaults>();
-    let configuration = if dark {
-        &cx.theme().dark_theme
-    } else {
-        &cx.theme().light_theme
-    };
     let (radius, large) = match cx
         .try_global::<CornerRadius>()
         .map_or_else(CornerRadiusPreference::default, |value| value.0)
     {
-        CornerRadiusPreference::System => (
-            configuration
-                .radius
-                .map_or(defaults.radius, |value| px(value as f32)),
-            configuration
-                .radius_lg
-                .map_or(defaults.large, |value| px(value as f32)),
-        ),
+        CornerRadiusPreference::System => system_corner_radii(cx),
         CornerRadiusPreference::Fixed(value) => (px(f32::from(value)), px(f32::from(value))),
     };
     let material = crate::window_effect::active(cx);

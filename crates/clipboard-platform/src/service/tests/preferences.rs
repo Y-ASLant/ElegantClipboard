@@ -165,6 +165,7 @@ fn notifications_reject_invalid_durations_and_keep_the_last_save_on_restart() ->
         style: NotificationStyle::Compact,
         position: NotificationPosition::BottomCenter,
         duration_secs: 5,
+        mouse_passthrough: false,
         ..Default::default()
     };
     service.send(Command::SetNotifications(saved))?;

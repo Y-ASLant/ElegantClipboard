@@ -145,20 +145,22 @@ impl Drop for HiddenSource {
     }
 }
 
-pub fn configure_drag_preview(window: isize) -> Result<()> {
+pub fn configure_drag_preview(window: isize, mouse_passthrough: bool) -> Result<()> {
     let x = X11::connect()?;
-    x.connection.shape_query_version()?.reply()?;
-    x.connection
-        .shape_rectangles(
-            SO::SET,
-            SK::INPUT,
-            ClipOrdering::UNSORTED,
-            window as u32,
-            0,
-            0,
-            &[],
-        )?
-        .check()?;
+    if mouse_passthrough {
+        x.connection.shape_query_version()?.reply()?;
+        x.connection
+            .shape_rectangles(
+                SO::SET,
+                SK::INPUT,
+                ClipOrdering::UNSORTED,
+                window as u32,
+                0,
+                0,
+                &[],
+            )?
+            .check()?;
+    }
     x.connection
         .change_window_attributes(
             window as u32,

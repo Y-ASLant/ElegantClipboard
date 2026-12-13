@@ -78,10 +78,10 @@ pub(super) fn outside_frame(frame: NSRect, point: NSPoint) -> bool {
 /// `kCGDraggingWindowLevel`: above the history panel's `NSPopUpWindowLevel` (101).
 const DRAGGING_WINDOW_LEVEL: isize = 500;
 
-pub fn configure_drag_preview(handle: isize) -> Result<()> {
+pub fn configure_drag_preview(handle: isize, mouse_passthrough: bool) -> Result<()> {
     let window = cocoa::window(handle)?;
     unsafe {
-        let _: () = msg_send![&window, setIgnoresMouseEvents: true];
+        let _: () = msg_send![&window, setIgnoresMouseEvents: mouse_passthrough];
         let _: () = msg_send![&window, setLevel: DRAGGING_WINDOW_LEVEL];
         let _: () = msg_send![&window, setHasShadow: false];
     }

@@ -554,6 +554,15 @@ impl ClipboardView {
         if !startup_errors.is_empty() {
             view.set_feedback_message(startup_errors.join("；"));
             view.is_error = true;
+        } else if !view.onboarding_visible() && !view.legacy_migration_visible() {
+            Notice::Startup.show_desktop_notice(
+                tr(
+                    language,
+                    "ElegantClipboard 已启动",
+                    "ElegantClipboard is running",
+                ),
+                cx,
+            );
         }
         view
     }

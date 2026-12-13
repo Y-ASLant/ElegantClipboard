@@ -227,6 +227,7 @@ mod tests {
             extra: Vec::new(),
             formats: Vec::new(),
             deferred: false,
+            silent: false,
             sequence: 0,
         }
     }
@@ -311,7 +312,9 @@ mod tests {
                 unreachable!();
             };
             let now = Instant::now();
-            window.push(new_pending(1, content, extra, formats, source, now).hold_permit(permit));
+            window.push(
+                new_pending(1, content, extra, formats, source, false, now).hold_permit(permit),
+            );
             assert!(queue.try_send(capture("x")).is_err());
             let outcomes = window.poll_due(now + TRANSIENT_WINDOW, 0, &mut || {
                 Ok((if deliver { 1 } else { 2 }, None, Vec::new(), false))
@@ -330,7 +333,9 @@ mod tests {
             else {
                 unreachable!();
             };
-            window.push(new_pending(3, content, extra, formats, source, now).hold_permit(permit));
+            window.push(
+                new_pending(3, content, extra, formats, source, false, now).hold_permit(permit),
+            );
             assert!(queue.try_send(capture("x")).is_err());
             window.drain();
             queue.try_send(capture("x"))?;

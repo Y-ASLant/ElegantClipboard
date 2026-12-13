@@ -267,7 +267,7 @@ impl ClipboardView {
                 }
             };
             let configured = (|| -> anyhow::Result<()> {
-                native::configure_drag_preview(preview_hwnd)?;
+                native::configure_drag_preview(preview_hwnd, true)?;
                 let pointer = native::poll_drag_pointer()?;
                 // Move first: a reused popup may still belong to another DPI monitor.
                 native::move_drag_preview(preview_hwnd, pointer.x - offset.0, pointer.y - offset.1)?;

@@ -2,7 +2,7 @@ use super::super::{CapturedClipboard, FailureKind};
 use super::*;
 use clipboard_core::{
     MAX_TEXT_BYTES,
-    preferences::{MonitorTypesPreference, ThemePreference},
+    preferences::{MonitorTypesPreference, NotificationPreference, Preferences, ThemePreference},
 };
 
 #[test]
@@ -68,8 +68,146 @@ fn enqueue_observed_text(service: &Service, text: String) -> Result<()> {
         extra: Vec::new(),
         formats: Vec::new(),
         deferred: false,
+        silent: false,
         sequence: 0,
     })
+}
+
+#[test]
+fn clipboard_captured_notifies_external_copies_and_touches_only_when_saved_settings_allow()
+-> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let enabled = NotificationPreference {
+        enabled: true,
+        copy: true,
+        ..Default::default()
+    };
+    {
+        let database = Database::new(directory.path().join("clipboard.db"))?;
+        Preferences::new(&database).set_notifications(enabled)?;
+    }
+    let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
+    service.send(Command::Capture("manual".into()))?;
+    wait_for(
+        &events,
+        Duration::from_secs(5),
+        "manual capture did not reach history",
+        |event| match event {
+            Event::ClipboardCaptured => panic!("startup or manual input reported a copy"),
+            Event::Snapshot { total: 1, .. } => Some(()),
+            _ => None,
+        },
+    );
+
+    // A rejected change must not mute the saved preference.
+    service.send(Command::SetNotifications(NotificationPreference {
+        copy: false,
+        duration_secs: 0,
+        ..enabled
+    }))?;
+    assert!(matches!(
+        next_event(&events),
+        Event::NotificationsSaved(Err(_))
+    ));
+    let mut previous_id = None;
+    for _ in 0..2 {
+        enqueue_observed_text(&service, "external".into())?;
+        assert!(matches!(next_event(&events), Event::ClipboardCaptured));
+        let Event::Snapshot {
+            items, total: 2, ..
+        } = next_event(&events)
+        else {
+            bail!("expected refreshed history after an external copy");
+        };
+        assert_eq!(items[0].preview.as_deref(), Some("external"));
+        if let Some(id) = previous_id.replace(items[0].id) {
+            assert_eq!(id, items[0].id);
+        }
+    }
+    for (master, copy) in [(false, true), (true, false), (true, true)] {
+        service.send(Command::SetNotifications(NotificationPreference {
+            enabled: master,
+            copy,
+            ..enabled
+        }))?;
+        assert!(matches!(
+            next_event(&events),
+            Event::NotificationsSaved(Ok(_))
+        ));
+        enqueue_observed_text(&service, "external".into())?;
+        if master && copy {
+            assert!(matches!(next_event(&events), Event::ClipboardCaptured));
+        }
+        assert!(matches!(
+            next_event(&events),
+            Event::Snapshot { total: 2, .. }
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn clipboard_captured_skips_filtered_empty_failed_and_partial_captures() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
+    next_snapshot(&events, 0);
+    service.send(Command::SetNotifications(NotificationPreference {
+        enabled: true,
+        copy: true,
+        ..Default::default()
+    }))?;
+    assert!(matches!(
+        next_event(&events),
+        Event::NotificationsSaved(Ok(_))
+    ));
+    service.send(Command::SetMonitorTypes(MonitorTypesPreference {
+        url: false,
+        ..Default::default()
+    }))?;
+    assert!(matches!(
+        next_event(&events),
+        Event::MonitorTypesSaved(Ok(_))
+    ));
+    enqueue_observed_text(&service, "https://example.com".into())?;
+    enqueue_observed_text(&service, "  ".into())?;
+    enqueue_observed_text(&service, "x".repeat(MAX_TEXT_BYTES + 1))?;
+    wait_for(
+        &events,
+        Duration::from_secs(5),
+        "oversized capture did not report a failure",
+        |event| match event {
+            Event::ClipboardCaptured => panic!("rejected capture reported a copy"),
+            Event::BackgroundError(_) => Some(()),
+            _ => None,
+        },
+    );
+
+    for silent in [true, false] {
+        service.send(Command::ObservedCapture {
+            content: CapturedClipboard::Text("partial".into()),
+            source: None,
+            extra: if silent {
+                Vec::new()
+            } else {
+                vec![clipboard_core::NativeFormatCapture {
+                    name: "application/x-empty".into(),
+                    data: Vec::new(),
+                }]
+            },
+            formats: Vec::new(),
+            deferred: false,
+            silent,
+            sequence: 0,
+        })?;
+        if !silent {
+            assert!(matches!(next_event(&events), Event::Status(_)));
+        }
+        assert!(matches!(
+            next_event(&events),
+            Event::Snapshot { total: 1, .. }
+        ));
+    }
+    Ok(())
 }
 
 #[test]
@@ -77,6 +215,15 @@ fn captures_persist_while_ui_events_are_full_and_refresh_after_drain() -> Result
     let directory = tempfile::tempdir()?;
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
     next_snapshot(&events, 0);
+    service.send(Command::SetNotifications(NotificationPreference {
+        enabled: true,
+        copy: true,
+        ..Default::default()
+    }))?;
+    assert!(matches!(
+        next_event(&events),
+        Event::NotificationsSaved(Ok(_))
+    ));
     fill_event_queue(&service);
     for i in 0..128 {
         enqueue_observed_text(&service, format!("buffered-{i}"))?;

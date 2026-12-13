@@ -23,6 +23,13 @@ pub(super) enum Notice {
     Activity,
     Error,
     Reminder(LanguagePreference),
+    Startup,
+    Capture,
+    Shortcuts,
+    Deletion,
+    Export,
+    Translation,
+    Updates,
     Preview,
 }
 
@@ -35,6 +42,13 @@ impl Notice {
                 Self::Activity => settings.activity,
                 Self::Error => settings.errors,
                 Self::Reminder(_) => settings.reminders,
+                Self::Startup => settings.startup,
+                Self::Capture => settings.capture,
+                Self::Shortcuts => settings.shortcuts,
+                Self::Deletion => settings.deletion,
+                Self::Export => settings.export,
+                Self::Translation => settings.translation,
+                Self::Updates => settings.updates,
                 Self::Preview => true,
             }
     }
@@ -94,7 +108,12 @@ mod tests {
         assert!(!Notice::Paste.enabled(settings));
         assert!(!Notice::Error.enabled(settings));
         assert!(reminder.enabled(settings));
+        settings.translation = true;
+        assert!(Notice::Translation.enabled(settings));
+        assert!(!Notice::Activity.enabled(settings));
+        assert!(!Notice::Export.enabled(settings));
         settings.enabled = false;
+        assert!(!Notice::Translation.enabled(settings));
         assert!(!Notice::Copy.enabled(settings));
         assert!(!reminder.enabled(settings));
         assert!(!Notice::Preview.enabled(settings));

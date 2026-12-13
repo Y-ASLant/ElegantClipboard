@@ -377,6 +377,7 @@ impl ClipboardView {
                 else {
                     return false;
                 };
+                let complete = tr(self.language, "翻译完成", "Translation complete");
                 if let TranslationDestination::History(row) = destination {
                     let dragging = self.card_drag_active(cx);
                     if let Some(entry) = self
@@ -400,6 +401,9 @@ impl ClipboardView {
                         // A response replaces Loading. Only a translation adds a text body;
                         // the failure/retry header fits the same space as the spinner.
                         let resized = matches!(state, InlineTranslation::Ready(_));
+                        if resized {
+                            Notice::Translation.show_desktop_notice(complete, cx);
+                        }
                         if resized && dragging {
                             entry.pending_layout = Some(state);
                         } else {
@@ -424,7 +428,10 @@ impl ClipboardView {
                     .filter(|document| document.id == id)
                 {
                     document.status = match result {
-                        Ok(Some(text)) => TranslationStatus::Ready(text),
+                        Ok(Some(text)) => {
+                            Notice::Translation.show_desktop_notice(complete, cx);
+                            TranslationStatus::Ready(text)
+                        }
                         Ok(None) => TranslationStatus::Preview,
                         Err(error) => TranslationStatus::Failed(error),
                     };

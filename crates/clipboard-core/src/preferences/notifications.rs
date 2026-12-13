@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationStyle {
-    #[default]
     System,
+    #[default]
     Compact,
     Detailed,
 }
@@ -15,12 +15,21 @@ pub enum NotificationStyle {
 #[serde(rename_all = "snake_case")]
 pub enum NotificationPosition {
     TopLeft,
+    #[default]
     TopCenter,
     TopRight,
     BottomLeft,
     BottomCenter,
-    #[default]
     BottomRight,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationCorner {
+    #[default]
+    System,
+    Card,
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,9 +41,18 @@ pub struct NotificationPreference {
     pub activity: bool,
     pub errors: bool,
     pub reminders: bool,
+    pub startup: bool,
+    pub capture: bool,
+    pub shortcuts: bool,
+    pub deletion: bool,
+    pub export: bool,
+    pub translation: bool,
+    pub updates: bool,
     pub style: NotificationStyle,
     pub position: NotificationPosition,
+    pub corner_radius: NotificationCorner,
     pub duration_secs: u8,
+    pub mouse_passthrough: bool,
 }
 
 impl Default for NotificationPreference {
@@ -46,9 +64,18 @@ impl Default for NotificationPreference {
             activity: true,
             errors: true,
             reminders: true,
+            startup: false,
+            capture: false,
+            shortcuts: false,
+            deletion: false,
+            export: false,
+            translation: false,
+            updates: false,
             style: NotificationStyle::default(),
             position: NotificationPosition::default(),
+            corner_radius: NotificationCorner::default(),
             duration_secs: 3,
+            mouse_passthrough: true,
         }
     }
 }

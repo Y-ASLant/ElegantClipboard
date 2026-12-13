@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) fn start(
-    handler: WatchHandler,
+    mut handler: WatchHandler,
     stop: Arc<AtomicBool>,
 ) -> Result<(Option<WatcherShutdown>, JoinHandle<()>)> {
     #[cfg(target_os = "linux")]
@@ -20,6 +20,7 @@ pub(super) fn start(
     ) {
         return start_wayland(handler, stop).map(|worker| (None, worker));
     }
+    handler.startup_sequence = Some(crate::sequence::current_sequence(&handler.clipboard)?);
     let mut watcher =
         ClipboardWatcherContext::new().map_err(|error| anyhow!("初始化监听失败：{error}"))?;
     #[cfg(target_os = "linux")]

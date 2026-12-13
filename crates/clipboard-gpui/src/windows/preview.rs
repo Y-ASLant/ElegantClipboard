@@ -1,13 +1,15 @@
 //! Preview geometry uses one source-monitor coordinate space, never a popup's stale DPI.
 use anyhow::{Context, Result, ensure};
+use clipboard_core::preferences::NotificationCorner;
 use gpui_kit::{Bounds, DisplayId, Pixels, Window, point, px, size};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{
-            DWMNCRP_DISABLED, DWMNCRP_ENABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-            DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-            DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+            DWMNCRP_DISABLED, DWMNCRP_ENABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT,
+            DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+            DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea,
+            DwmSetWindowAttribute,
         },
         Gdi::{
             ClientToScreen, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
@@ -22,11 +24,11 @@ use windows::Win32::{
         WindowsAndMessaging::{
             GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GetClientRect, GetWindowLongPtrW,
             GetWindowRect, GetWindowThreadProcessId, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST,
-            IsWindow, MA_NOACTIVATE, NCCALCSIZE_PARAMS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-            WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WS_CLIPSIBLINGS,
-            WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
-            WS_VISIBLE,
+            IsWindow, LWA_ALPHA, MA_NOACTIVATE, NCCALCSIZE_PARAMS, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
+            SetWindowLongPtrW, SetWindowPos, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
+            WM_NCHITTEST, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
         },
     },
 };
@@ -106,12 +108,30 @@ fn checked_window(handle: isize) -> Result<HWND> {
     Ok(hwnd)
 }
 
-/// All mutations run on the owning UI thread, outside GPUI borrows.
-pub(crate) fn configure_overlay(handle: isize) -> Result<()> {
-    configure_popup(handle, false)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopupFrame {
+    Overlay,
+    Menu,
+    Notification { rounded: bool },
 }
 
-fn configure_popup(handle: isize, menu: bool) -> Result<()> {
+/// All mutations run on the owning UI thread, outside GPUI borrows.
+pub(crate) fn configure_overlay(handle: isize) -> Result<()> {
+    configure_popup(handle, PopupFrame::Overlay).map(|_| ())
+}
+
+/// Request the Win11 frame on the actual HWND. Older DWM versions reject the
+/// corner attribute; keep the full transparent shadow gutter in that case.
+pub(crate) fn configure_notification(handle: isize, corner: NotificationCorner) -> Result<bool> {
+    let frame = match corner {
+        NotificationCorner::System => PopupFrame::Notification { rounded: true },
+        NotificationCorner::Off => PopupFrame::Notification { rounded: false },
+        NotificationCorner::Card => PopupFrame::Overlay,
+    };
+    configure_popup(handle, frame)
+}
+
+fn configure_popup(handle: isize, decoration: PopupFrame) -> Result<bool> {
     let hwnd = checked_window(handle)?;
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -124,14 +144,31 @@ fn configure_popup(handle: isize, menu: bool) -> Result<()> {
         );
         // Per-window subclassing never changes main/settings framing.
         ensure!(
-            SetWindowSubclass(hwnd, Some(preview_proc), 2, usize::from(menu)).as_bool(),
+            SetWindowSubclass(hwnd, Some(preview_proc), 2, 0).as_bool(),
             "无法设置预览窗口消息处理"
         );
         // DWM needs a frame for the outer shadow. The subclass keeps it all client area.
-        let (frame, nc_policy, corners) = if menu {
-            (WS_THICKFRAME.0 as isize, DWMNCRP_ENABLED, DWMWCP_ROUNDSMALL)
+        let corners = match decoration {
+            PopupFrame::Overlay | PopupFrame::Notification { rounded: false } => DWMWCP_DONOTROUND,
+            PopupFrame::Menu => DWMWCP_ROUNDSMALL,
+            PopupFrame::Notification { rounded: true } => DWMWCP_ROUND,
+        };
+        let supports_corners = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corners as *const _ as *const _,
+            size_of_val(&corners) as u32,
+        )
+        .is_ok();
+        let framed = match decoration {
+            PopupFrame::Overlay => false,
+            PopupFrame::Menu => true,
+            PopupFrame::Notification { .. } => supports_corners,
+        };
+        let (frame, nc_policy) = if framed {
+            (WS_THICKFRAME.0 as isize, DWMNCRP_ENABLED)
         } else {
-            (0, DWMNCRP_DISABLED, DWMWCP_DONOTROUND)
+            (0, DWMNCRP_DISABLED)
         };
         let style = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE.0 as isize)
             | (WS_POPUP | WS_CLIPSIBLINGS).0 as isize
@@ -148,19 +185,19 @@ fn configure_popup(handle: isize, menu: bool) -> Result<()> {
             &nc_policy as *const _ as *const _,
             size_of_val(&nc_policy) as u32,
         )?;
-        // Border color and corner preferences are Windows 11 hints.
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corners as *const _ as *const _,
-            size_of_val(&corners) as u32,
-        );
-        if menu {
+        if framed {
+            // GPUI hides borders on popups. Use the real system stroke only
+            // for notifications, not menu panels with their own chrome.
+            let border = if decoration == PopupFrame::Menu {
+                DWMWA_COLOR_NONE
+            } else {
+                DWMWA_COLOR_DEFAULT
+            };
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_BORDER_COLOR,
-                &DWMWA_COLOR_NONE as *const _ as *const _,
-                size_of_val(&DWMWA_COLOR_NONE) as u32,
+                &border as *const _ as *const _,
+                size_of_val(&border) as u32,
             );
         }
         SetWindowPos(
@@ -172,7 +209,7 @@ fn configure_popup(handle: isize, menu: bool) -> Result<()> {
             0,
             SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
         )?;
-        if menu {
+        if framed {
             let margins = MARGINS {
                 cxLeftWidth: 1,
                 cxRightWidth: 1,
@@ -180,16 +217,16 @@ fn configure_popup(handle: isize, menu: bool) -> Result<()> {
                 cyBottomHeight: 1,
             };
             if let Err(error) = DwmExtendFrameIntoClientArea(hwnd, &margins) {
-                tracing::warn!(%error, "failed to extend DWM menu frame");
+                tracing::warn!(%error, "failed to extend DWM popup frame");
             }
         }
+        Ok(framed)
     }
-    Ok(())
 }
 
 /// Keep the full menu client area and stack the nonactivating popup above its owner.
 pub(crate) fn prepare_menu(handle: isize, owner: Option<isize>) -> Result<()> {
-    configure_popup(handle, true)?;
+    configure_popup(handle, PopupFrame::Menu)?;
     if let Some(owner) = owner {
         let hwnd = checked_window(handle)?;
         unsafe {
@@ -265,20 +302,55 @@ pub(crate) fn set_bounds(handle: isize, bounds: Bounds<Pixels>, scale: f32) -> R
     Ok(())
 }
 
+/// The outer origin includes any DWM frame adjustment already made by set_bounds.
+pub(crate) struct NotificationMotion {
+    handle: isize,
+    origin: (i32, i32),
+}
+
+impl NotificationMotion {
+    pub(crate) fn new(handle: isize) -> Result<Self> {
+        let origin = clipboard_platform::external_drag::window_screen_origin(handle)?;
+        Ok(Self { handle, origin })
+    }
+
+    pub(crate) fn apply(&self, dx: i32, dy: i32, opacity: f32) -> Result<()> {
+        let hwnd = checked_window(self.handle)?;
+        let alpha = (opacity * 255.).round() as u8;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                self.origin.0 + dx,
+                self.origin.1 + dy,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA)?;
+        }
+        Ok(())
+    }
+}
+
 unsafe extern "system" fn preview_proc(
     hwnd: HWND,
     msg: u32,
     w: WPARAM,
     l: LPARAM,
     id: usize,
-    menu: usize,
+    _: usize,
 ) -> LRESULT {
     unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-            // WS_THICKFRAME is only for composition, not an interactive resize border.
-            WM_NCHITTEST if menu != 0 => LRESULT(HTCLIENT as isize),
-            WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+            // Use the overlay's actual input policy, not its frame or menu style.
+            WM_NCHITTEST
+                if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize != 0 =>
+            {
+                LRESULT(HTTRANSPARENT as isize)
+            }
+            WM_NCHITTEST => LRESULT(HTCLIENT as isize),
             WM_NCCALCSIZE if w.0 != 0 && l.0 != 0 => {
                 let params = l.0 as *mut NCCALCSIZE_PARAMS;
                 let rect = std::ptr::addr_of_mut!((*params).rgrc[0]);

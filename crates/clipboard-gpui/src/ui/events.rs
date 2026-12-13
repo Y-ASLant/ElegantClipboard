@@ -94,7 +94,7 @@ impl ClipboardView {
                 generation,
                 result,
             } => self.apply_text_edited(id, generation, result, window, cx),
-            Event::SavedAs { id, result } => self.apply_saved_as(id, result),
+            Event::SavedAs { id, result } => self.apply_saved_as(id, result, cx),
             Event::ExternalDragPrepared { token, result } => {
                 self.apply_external_drag_prepared(token, result)
             }
@@ -111,6 +111,17 @@ impl ClipboardView {
                     true
                 }
             },
+            Event::ClipboardCaptured => {
+                Notice::Copy.show_desktop_notice(
+                    tr(
+                        self.language,
+                        "已复制并保存到历史记录",
+                        "Copied and saved to history",
+                    ),
+                    cx,
+                );
+                false
+            }
             Event::Copied {
                 id,
                 purpose,
@@ -311,8 +322,8 @@ impl ClipboardView {
             }
             Event::DiagnosticsEnabledSaved(result) => self.apply_diagnostics_enabled_saved(result),
             Event::RunAsAdminSaved(result) => self.apply_run_as_admin_saved(result),
-            Event::UpdateChecked(result) => self.apply_update_checked(result),
-            Event::UpdateDownloaded(result) => self.apply_update_downloaded(result),
+            Event::UpdateChecked(result) => self.apply_update_checked(result, cx),
+            Event::UpdateDownloaded(result) => self.apply_update_downloaded(result, cx),
             Event::UpdateInstallStarted(result) => self.apply_update_install_started(result, cx),
             Event::MonitorTypesSaved(result) => self.apply_monitor_types_saved(result),
             Event::CaptureFormatsSaved(result) => self.apply_capture_formats_saved(result),
@@ -399,13 +410,21 @@ impl ClipboardView {
                 true
             }
             Event::Paused(paused) => {
+                if self.paused != paused {
+                    let message = if paused {
+                        tr(self.language, "已暂停采集", "Capture paused")
+                    } else {
+                        tr(self.language, "已恢复采集", "Capture resumed")
+                    };
+                    Notice::Capture.show_desktop_notice(message, cx);
+                }
                 self.paused = paused;
                 self.pause_pending = false;
                 self.is_error = false;
                 let _ = self.refresh_tray_menu();
                 true
             }
-            Event::BackupExported(result) => self.apply_backup_exported(result),
+            Event::BackupExported(result) => self.apply_backup_exported(result, cx),
             Event::CommandFailed { kind, message } => {
                 tracing::error!(?kind, "Backend command failed; details shown in UI");
                 self.apply_command_failed(kind, message, window, cx)

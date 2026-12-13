@@ -136,6 +136,7 @@ impl Service {
             translation_available,
         );
         let monitor_types = initial_preferences.monitor_types;
+        let notifications = initial_preferences.notifications;
         let app_filter = initial_preferences.app_filter.clone();
         let (drag_files, dropped_files) = mpsc::channel();
         let mut service = Self {
@@ -177,6 +178,7 @@ impl Service {
                     data_dir: worker_data_dir,
                     state: worker_state,
                     monitor_types,
+                    notifications,
                     app_filter,
                     transient: super::worker::transient::TransientWindow::new(),
                     clipboard_stash: None,
@@ -270,6 +272,7 @@ impl Service {
                                 extra,
                                 formats,
                                 deferred: true,
+                                silent,
                             } = command
                             {
                                 for flushed in worker.transient.push(
@@ -279,6 +282,7 @@ impl Service {
                                         extra,
                                         formats,
                                         source,
+                                        silent,
                                         std::time::Instant::now(),
                                     )
                                     .hold_permit(permit),
@@ -288,6 +292,7 @@ impl Service {
                                         flushed.extra,
                                         flushed.formats,
                                         flushed.source,
+                                        flushed.silent,
                                     ) {
                                         worker_feedback.error(error.to_string());
                                     }
@@ -341,6 +346,7 @@ impl Service {
             let (shutdown, watcher) = super::watcher::start(
                 WatchHandler {
                     clipboard,
+                    startup_sequence: None,
                     state,
                     commands,
                     events: events.clone(),
@@ -430,9 +436,13 @@ fn deliver_transient_due(worker: &mut Worker, feedback: &CaptureFeedback) {
         drop(state);
     }
     for entry in deliver {
-        if let Err(error) =
-            worker.handle_observed_capture(entry.content, entry.extra, entry.formats, entry.source)
-        {
+        if let Err(error) = worker.handle_observed_capture(
+            entry.content,
+            entry.extra,
+            entry.formats,
+            entry.source,
+            entry.silent,
+        ) {
             feedback.error(error.to_string());
         } else {
             worker.snapshot_pending = true;

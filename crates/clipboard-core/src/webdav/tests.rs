@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     ContentCategory, History,
     database::{ClipboardRepository, Database, NewClipboardItem, SettingsRepository},
-    preferences::{NotificationPreference, NotificationStyle, Preferences},
+    preferences::{NotificationCorner, NotificationPreference, NotificationStyle, Preferences},
 };
 use anyhow::Result;
 use rusqlite::params;
@@ -277,7 +277,9 @@ fn webdav_syncs_notifications_without_overwriting_them_with_invalid_settings() -
     let saved = NotificationPreference {
         enabled: false,
         style: NotificationStyle::Detailed,
+        corner_radius: NotificationCorner::Off,
         duration_secs: 2,
+        mouse_passthrough: false,
         ..Default::default()
     };
     preferences.set_notifications(saved)?;

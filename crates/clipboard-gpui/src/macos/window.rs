@@ -1,5 +1,7 @@
+use anyhow::Context;
 use gpui_kit::{Bounds, Pixels, Window};
-use objc2::{class, msg_send, runtime::AnyObject};
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+use objc2_foundation::{NSPoint, NSRect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub fn window_id(window: &Window) -> Option<isize> {
@@ -32,6 +34,39 @@ pub(crate) fn prepare_menu_window(native: isize, submenu: bool) {
         let _: () = msg_send![native, setOpaque: false];
         let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
         let _: () = msg_send![native, setBackgroundColor: clear];
+    }
+}
+
+pub(crate) struct NotificationMotion {
+    window: Retained<AnyObject>,
+    top_left: NSPoint,
+}
+
+impl NotificationMotion {
+    pub(crate) fn new(native: isize) -> anyhow::Result<Self> {
+        // SAFETY: GPUI supplied a live NSWindow on the AppKit thread after placement.
+        let window = unsafe { Retained::retain(native as *mut AnyObject) }
+            .context("Missing notification NSWindow")?;
+        let frame: NSRect = unsafe { msg_send![&window, frame] };
+        Ok(Self {
+            window,
+            top_left: NSPoint::new(frame.origin.x, frame.origin.y + frame.size.height),
+        })
+    }
+
+    pub(crate) fn apply(&self, dx: i32, dy: i32, opacity: f32) -> anyhow::Result<()> {
+        // AppKit screen points increase upwards; the driver's offsets increase downwards.
+        let point = NSPoint::new(
+            self.top_left.x + f64::from(dx),
+            self.top_left.y - f64::from(dy),
+        );
+        let alpha = f64::from(opacity.clamp(0., 1.));
+        // SAFETY: the retained NSWindow is animated only on the AppKit thread.
+        unsafe {
+            let _: () = msg_send![&self.window, setFrameTopLeftPoint: point];
+            let _: () = msg_send![&self.window, setAlphaValue: alpha];
+        }
+        Ok(())
     }
 }
 

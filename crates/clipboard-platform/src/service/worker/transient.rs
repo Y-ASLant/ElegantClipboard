@@ -22,6 +22,7 @@ pub(crate) struct PendingCapture {
     pub(crate) extra: Vec<NativeFormatCapture>,
     pub(crate) formats: Vec<String>,
     pub(crate) source: Option<source_app::SourceApp>,
+    pub(crate) silent: bool,
     pub(crate) due: Instant,
     pub(crate) attempts: u8,
     _permit: Option<CommandPermit>,
@@ -151,6 +152,7 @@ pub(crate) fn new_pending(
     extra: Vec<NativeFormatCapture>,
     formats: Vec<String>,
     source: Option<source_app::SourceApp>,
+    silent: bool,
     now: Instant,
 ) -> PendingCapture {
     PendingCapture {
@@ -159,6 +161,7 @@ pub(crate) fn new_pending(
         extra,
         formats,
         source,
+        silent,
         due: now + TRANSIENT_WINDOW,
         attempts: 0,
         _permit: None,

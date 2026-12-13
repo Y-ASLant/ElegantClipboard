@@ -27,6 +27,7 @@ pub(super) fn lock_capture_state(
 
 pub(super) struct WatchHandler {
     pub(super) clipboard: ClipboardContext,
+    pub(super) startup_sequence: Option<u32>,
     pub(super) state: Arc<Mutex<CaptureState>>,
     pub(super) commands: Arc<CommandQueue>,
     pub(super) events: async_channel::Sender<Event>,
@@ -80,6 +81,11 @@ impl WatchHandler {
             return Ok(());
         };
         if let Some(content) = snapshot.content {
+            // Wayland 无事件序号，首次轮询读到的是启动基线。
+            let startup = state.last_sequence == 0
+                && self
+                    .startup_sequence
+                    .is_none_or(|initial| initial == sequence);
             self.commands.try_send(Command::ObservedCapture {
                 sequence,
                 content,
@@ -87,6 +93,7 @@ impl WatchHandler {
                 extra: snapshot.extra,
                 formats: snapshot.formats,
                 deferred: true,
+                silent: startup || snapshot.warning.is_some(),
             })?;
         }
         state.last_sequence = sequence;

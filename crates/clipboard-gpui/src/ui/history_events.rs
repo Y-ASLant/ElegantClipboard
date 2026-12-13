@@ -207,13 +207,13 @@ impl ClipboardView {
         } else if self.history.apply_deleted(id) {
             self.reconcile_history_rows(cx);
         }
-        self.apply_cleanup_warning(outcome.cleanup_warning);
+        self.report_deletion(outcome, cx);
         true
     }
 
-    fn apply_cleanup_warning(&mut self, warning: Option<String>) {
-        self.is_error = warning.is_some();
-        if let Some(warning) = warning {
+    fn report_deletion(&mut self, outcome: clipboard_core::DeletionOutcome, cx: &App) {
+        self.is_error = outcome.cleanup_warning.is_some();
+        if let Some(warning) = outcome.cleanup_warning {
             self.set_feedback_message(format!(
                 "{}: {warning}",
                 tr(
@@ -222,6 +222,9 @@ impl ClipboardView {
                     "Some attachments could not be removed",
                 )
             ));
+        } else if outcome.deleted > 0 {
+            Notice::Deletion
+                .show_desktop_notice(tr(self.language, "已删除历史记录", "History deleted"), cx);
         }
     }
 
@@ -229,10 +232,10 @@ impl ClipboardView {
         &mut self,
         result: Result<clipboard_core::DeletionOutcome, String>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> bool {
         match result {
-            Ok(outcome) => self.apply_cleanup_warning(outcome.cleanup_warning),
+            Ok(outcome) => self.report_deletion(outcome, cx),
             Err(error) => {
                 self.set_feedback_message(format!(
                     "{}: {error}",
@@ -255,7 +258,7 @@ impl ClipboardView {
             Ok(outcome) => {
                 self.reset_selection();
                 self.group_move_id = None;
-                self.apply_cleanup_warning(outcome.cleanup_warning);
+                self.report_deletion(outcome, cx);
                 self.clear_all_error = None;
                 if let Some(handle) = self.settings_window {
                     cx.spawn(async move |_, cx| {
@@ -299,7 +302,7 @@ impl ClipboardView {
         match result {
             Ok(outcome) => {
                 self.reset_selection();
-                self.apply_cleanup_warning(outcome.cleanup_warning);
+                self.report_deletion(outcome, cx);
             }
             Err(error) => {
                 self.set_feedback_message(format!(

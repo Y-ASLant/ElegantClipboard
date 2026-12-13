@@ -84,7 +84,7 @@ impl SettingsWindowView {
                 SettingItem::render(move |_, _, _| {
                     Alert::warning("audio-capability", reason).small()
                 })
-                .keywords(["音效", "Audio", "反馈音", "Feedback sounds"]),
+                .keywords(["音效", "Audio", "反馈音效", "Feedback sounds"]),
             ];
         }
         let Some(state) = owner_state(&self.owner, cx) else {

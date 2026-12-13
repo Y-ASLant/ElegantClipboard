@@ -67,10 +67,18 @@ impl ClipboardView {
         }
     }
 
-    pub(super) fn apply_update_checked(&mut self, result: Result<UpdateStatus, String>) -> bool {
+    pub(super) fn apply_update_checked(
+        &mut self,
+        result: Result<UpdateStatus, String>,
+        cx: &App,
+    ) -> bool {
         match result {
             Ok(UpdateStatus::Current) => self.update_check = UpdateCheck::UpToDate,
             Ok(UpdateStatus::Available(release)) => {
+                Notice::Updates.show_desktop_notice(
+                    tr(self.language, "发现新版本", "An update is available"),
+                    cx,
+                );
                 self.update_check = UpdateCheck::Available(release)
             }
             Err(error) => self.fail_update(error),
@@ -81,9 +89,20 @@ impl ClipboardView {
     pub(super) fn apply_update_downloaded(
         &mut self,
         result: Result<std::path::PathBuf, String>,
+        cx: &App,
     ) -> bool {
         match result {
-            Ok(path) => self.update_check = UpdateCheck::Ready(path),
+            Ok(path) => {
+                self.update_check = UpdateCheck::Ready(path);
+                Notice::Updates.show_desktop_notice(
+                    tr(
+                        self.language,
+                        "更新已下载，可以安装",
+                        "Update ready to install",
+                    ),
+                    cx,
+                );
+            }
             Err(error) => self.fail_update(error),
         }
         true

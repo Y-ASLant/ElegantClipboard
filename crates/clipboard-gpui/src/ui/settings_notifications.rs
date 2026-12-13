@@ -1,8 +1,10 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{SettingLabel, choice_field, label_with_tooltip, segment_field};
+use super::settings_fields::{
+    SettingLabel, choice_field, label_with_tooltip, paired_columns, segment_field,
+};
 use super::*;
 use clipboard_core::preferences::{
-    NotificationPosition, NotificationPreference, NotificationStyle,
+    NotificationCorner, NotificationPosition, NotificationPreference, NotificationStyle,
 };
 use gpui_kit::component::{
     radio::{Radio, RadioGroup},
@@ -102,32 +104,74 @@ impl SettingsWindowView {
             return Vec::new();
         };
         let PendingPref { value, pending } = state.notifications;
-        let toggle = |label: SettingLabel, field: fn(&mut NotificationPreference) -> &mut bool| {
-            let mut current = value;
-            let checked = *field(&mut current);
-            self.setting(
-                label,
-                SettingField::switch(
-                    move |_| checked,
-                    self.edit_notifications(move |p, checked| *field(p) = checked),
-                ),
-            )
-            .disabled(pending || !value.enabled)
-        };
-        vec![
-            toggle(("复制成功", "Copy success"), |p| &mut p.copy),
-            toggle(
+        type Flag = fn(&mut NotificationPreference) -> &mut bool;
+        const EVENTS: &[(SettingLabel, Flag)] = &[
+            (("复制成功", "Copy success"), |p| &mut p.copy),
+            (
                 ("粘贴与序列进度", "Paste and sequence progress"),
                 |p| &mut p.paste,
             ),
-            toggle(("其他操作结果", "Other operation results"), |p| {
+            (("应用启动", "App startup"), |p| &mut p.startup),
+            (
+                ("采集暂停与恢复", "Capture paused or resumed"),
+                |p| &mut p.capture,
+            ),
+            (
+                ("快捷键监听开关", "Global shortcuts on or off"),
+                |p| &mut p.shortcuts,
+            ),
+            (("删除与清空历史", "History deletion"), |p| {
+                &mut p.deletion
+            }),
+            (
+                ("另存为与导出备份", "Save as and backup export"),
+                |p| &mut p.export,
+            ),
+            (("翻译完成", "Translation complete"), |p| {
+                &mut p.translation
+            }),
+            (("待办提醒", "TODO reminders"), |p| &mut p.reminders),
+            #[cfg(windows)]
+            (("版本更新", "App updates"), |p| &mut p.updates),
+            (("其他操作结果", "Other operation results"), |p| {
                 &mut p.activity
             }),
-            toggle(("错误与警告", "Errors and warnings"), |p| {
+            (("错误与警告", "Errors and warnings"), |p| {
                 &mut p.errors
             }),
-            toggle(("待办提醒", "TODO reminders"), |p| &mut p.reminders),
-        ]
+        ];
+        let language = self.language;
+        let apply = Rc::new(
+            self.edit_notifications(|p, (field, checked): (Flag, bool)| *field(p) = checked),
+        );
+        EVENTS
+            .chunks(2)
+            .map(|pair| {
+                let apply = apply.clone();
+                SettingItem::render(move |options, _, _| {
+                    paired_columns(pair.iter().map(|&((zh, en), field)| {
+                        let mut current = value;
+                        let title = tr(language, zh, en);
+                        let apply = apply.clone();
+                        h_flex()
+                            .min_h(px(visual::SPACE_6))
+                            .gap(px(visual::SPACE_2))
+                            .child(div().flex_1().min_w_0().child(title))
+                            .child(
+                                Switch::new(en)
+                                    .with_size(options.size())
+                                    .checked(*field(&mut current))
+                                    .accessibility_label(title)
+                                    .disabled(options.is_disabled())
+                                    .on_change(move |&checked, _, cx| apply((field, checked), cx)),
+                            )
+                    }))
+                    .gap_x(px(visual::SPACE_6 * 2.))
+                })
+                .disabled(pending || !value.enabled)
+                .keywords(pair.iter().flat_map(|&((zh, en), _)| [zh, en]))
+            })
+            .collect()
     }
 
     pub(super) fn settings_notification_appearance(&self, cx: &App) -> Vec<SettingItem> {
@@ -174,12 +218,17 @@ impl SettingsWindowView {
                 "Detailed",
                 "通知位置",
                 "Position",
+                "通知圆角",
+                "Notification corners",
+                "Corner radius",
                 "显示时长",
                 "Duration",
+                "鼠标穿透",
+                "Click-through",
             ]),
         ];
         if style == NotificationStyle::System {
-            let title = label("位置与时长", "Position and duration");
+            let title = label("自定义通知", "Custom notifications");
             let hint = if system_only {
                 label(
                     "当前桌面环境仅支持系统通知。",
@@ -187,8 +236,8 @@ impl SettingsWindowView {
                 )
             } else {
                 label(
-                    "选择简洁或详细样式，即可设置通知位置和显示时长。",
-                    "Choose Compact or Detailed to customize the position and duration.",
+                    "选择简洁或详细样式后，可设置通知位置、显示时长、圆角和鼠标穿透。",
+                    "Choose Compact or Detailed to adjust position, duration, corners and click-through.",
                 )
             };
             items.push(
@@ -211,10 +260,43 @@ impl SettingsWindowView {
                             "System default",
                         )))
                 })
-                .keywords(["位置", "Position", "时长", "Duration"]),
+                .keywords([
+                    "位置",
+                    "Position",
+                    "时长",
+                    "Duration",
+                    "通知圆角",
+                    "Notification corners",
+                    "Corner radius",
+                ]),
             );
             return items;
         }
+        items.push(
+            self.setting(
+                ("通知圆角", "Notification corners"),
+                choice_field(
+                    [
+                        (NotificationCorner::System, label("跟随系统", "System")),
+                        (NotificationCorner::Card, label("跟随卡片", "Match cards")),
+                        (NotificationCorner::Off, label("关闭", "Off")),
+                    ],
+                    value.corner_radius,
+                    self.edit_notifications(|p, corner| p.corner_radius = corner),
+                ),
+            )
+            .layout(Axis::Vertical)
+            .disabled(disabled)
+            .keywords([
+                "通知圆角",
+                "Notification corners",
+                "Corner radius",
+                "跟随系统",
+                "System",
+                "跟随卡片",
+                "Match cards",
+            ]),
+        );
         items.push(
             self.notification_position_item(value.position)
                 .disabled(disabled),
@@ -230,6 +312,16 @@ impl SettingsWindowView {
                     ],
                     value.duration_secs,
                     self.edit_notifications(|p, duration| p.duration_secs = duration),
+                ),
+            )
+            .disabled(disabled),
+        );
+        items.push(
+            self.setting(
+                ("鼠标穿透", "Click-through"),
+                SettingField::switch(
+                    move |_| value.mouse_passthrough,
+                    self.edit_notifications(|p, enabled| p.mouse_passthrough = enabled),
                 ),
             )
             .disabled(disabled),

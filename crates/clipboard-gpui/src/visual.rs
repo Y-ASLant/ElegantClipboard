@@ -34,6 +34,16 @@ pub fn popover_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.2)).blur_radius(px(12.))]
 }
 
+/// A soft downward shadow and a tighter edge for custom-radius surfaces.
+/// Leave three blur radii to the native boundary to avoid a rectangular cutoff.
+pub fn notification_shadow(dark: bool) -> Vec<BoxShadow> {
+    let ambient = if dark { 0.32 } else { 0.16 };
+    vec![
+        BoxShadow::new(px(0.), px(8.), hsla(0., 0., 0., ambient)).blur_radius(px(5.)),
+        BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.13)).blur_radius(px(4.)),
+    ]
+}
+
 pub fn control_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., 0.12)).blur_radius(px(3.))]
 }

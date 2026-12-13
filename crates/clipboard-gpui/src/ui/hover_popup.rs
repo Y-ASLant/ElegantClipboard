@@ -254,7 +254,7 @@ pub(super) async fn open_overlay(
             .ok_or_else(|| anyhow::anyhow!("Preview native handle unavailable"))?;
         #[cfg(windows)]
         crate::native::preview::configure_overlay(native)?;
-        clipboard_platform::external_drag::configure_drag_preview(native)?;
+        clipboard_platform::external_drag::configure_drag_preview(native, true)?;
         #[cfg(windows)]
         crate::native::preview::set_bounds(native, screen, scale_factor)?;
         #[cfg(not(windows))]

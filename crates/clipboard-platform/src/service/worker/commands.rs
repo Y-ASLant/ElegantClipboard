@@ -84,12 +84,10 @@ impl Worker {
                 source,
                 extra,
                 formats,
-                deferred,
+                silent,
                 ..
             } => {
-                // deferred 仅由 service.rs 路由瞬时窗口；到达 worker 的命令一律直通。
-                let _ = deferred;
-                self.handle_observed_capture(content, extra, formats, source)?;
+                self.handle_observed_capture(content, extra, formats, source, silent)?;
                 self.snapshot_pending = true;
                 return self.flush_capture_snapshot();
             }
@@ -412,11 +410,7 @@ impl Worker {
                 return self.save_setting(preference, Preferences::set_audio, Event::AudioSaved);
             }
             Command::SetNotifications(preference) => {
-                return self.save_setting(
-                    preference,
-                    Preferences::set_notifications,
-                    Event::NotificationsSaved,
-                );
+                return self.handle_set_notifications(preference);
             }
             Command::SetTodoPreference(preference) => {
                 return self.save_setting(

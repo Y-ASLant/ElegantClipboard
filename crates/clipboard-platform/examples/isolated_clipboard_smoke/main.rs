@@ -84,16 +84,26 @@ fn main() -> anyhow::Result<()> {
             formats = formats.with_name(name).context("冒烟原生格式名无效")?;
         }
         preferences.set_capture_formats(formats)?;
+        preferences.set_notifications(clipboard_core::preferences::NotificationPreference {
+            enabled: true,
+            copy: true,
+            ..Default::default()
+        })?;
     }
     let (service, events) = Service::start(Some(directory.path().to_owned()), true)?;
     thread::sleep(Duration::from_millis(500));
 
     let snapshot = |kind: &str| -> anyhow::Result<i64> {
         let deadline = Instant::now() + Duration::from_secs(8);
+        let mut notices = 0;
         loop {
             match events.try_recv() {
+                Ok(Event::ClipboardCaptured) => notices += 1,
                 Ok(Event::Snapshot { items, .. }) => {
                     if let Some(item) = items.iter().find(|item| item.content_type == kind) {
+                        if kind == "text" {
+                            assert_eq!(notices, 1, "expected a monitored copy notification");
+                        }
                         return Ok(item.id);
                     }
                 }
