@@ -288,9 +288,16 @@ impl ClipboardView {
         let height = px(visual::CONTROL_HEIGHT - visual::SPACE_1 * 2.);
         let clear_width = height - px(4.);
         let name = self.history.source_app();
+        let ring = px(visual::BORDER_WIDTH);
+        let trigger_height = if name.is_some() {
+            height - ring * 2.
+        } else {
+            height
+        };
         let trigger = Button::new("history-source-button")
             .ghost()
             .xsmall()
+            .h(trigger_height)
             .min_w_0()
             .tooltip_placement(gpui_kit::component::Placement::Bottom);
         let (width, trigger) = if let Some(name) = name {
@@ -315,7 +322,6 @@ impl ClipboardView {
             };
             let trigger = trigger
                 .w_full()
-                .h(height - px(2.))
                 .px(px(3.))
                 .accessibility_label(format!("{label}: {name}"))
                 .when(!self.source_picker.is_open(), |button| {
@@ -348,7 +354,6 @@ impl ClipboardView {
                 height,
                 trigger
                     .w(height)
-                    .h(height)
                     .p_0()
                     .icon(Icon::new(KitIcon::Funnel).size(px(visual::ICON_SIZE)))
                     .accessibility_label(label)
@@ -357,11 +362,22 @@ impl ClipboardView {
                     }),
             )
         };
+        // Align the outer Kit ring with the search field, not the moving suffix button.
+        let viewport = window.viewport_size();
+        let inset = px(PAGE_PADDING) + ring;
+        let search_width = viewport.width - inset * 2.;
+        let gap = (px(visual::CONTROL_HEIGHT) - trigger_height) * 0.5 + ring + px(visual::SPACE_1);
         let owner = cx.weak_entity();
         let menu = Popover::new("history-source-popover")
             .anchor(Anchor::TopRight)
+            .boundary(Bounds::new(
+                point(inset, px(0.)),
+                size(search_width, viewport.height),
+            ))
+            .offset(gap)
             .open(self.source_picker.is_open())
             .trigger_style(StyleRefinement::default().w_full())
+            .w(search_width)
             .p_1()
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
@@ -369,11 +385,10 @@ impl ClipboardView {
             })
             .when_some(self.source_picker.list.clone(), |menu, list| {
                 menu.content(move |_, window, cx| {
-                    let viewport = window.viewport_size();
                     let row_count = list.read(cx).delegate().apps.len().clamp(3, 8) as f32;
                     let height = window.rem_size() * 2. + px(1. + row_count * ROW_HEIGHT);
                     div()
-                        .w((viewport.width - px(2. * PAGE_PADDING + 12.)).min(px(300.)))
+                        .w_full()
                         .h(height.min(viewport.height - px(84.)))
                         .child(List::new(&list).search_placeholder(tr(
                             language,
@@ -397,7 +412,7 @@ impl ClipboardView {
                             .xsmall()
                             .ghost()
                             .w(clear_width)
-                            .h(height - px(2.))
+                            .h(trigger_height)
                             .p_0()
                             .icon(Icon::new(KitIcon::X).text_color(cx.theme().primary))
                             .tooltip(clear)

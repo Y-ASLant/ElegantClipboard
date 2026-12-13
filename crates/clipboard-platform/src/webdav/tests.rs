@@ -182,6 +182,41 @@ fn serve(stream: TcpStream, files: &Mutex<Files>) -> Result<()> {
 }
 
 #[test]
+fn empty_groups_alone_round_trip_without_replacing_local_groups() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let target = tempfile::tempdir()?;
+    let history = History::open(source.path().join("clipboard.db"))?;
+    let imported = History::open(target.path().join("clipboard.db"))?;
+    for name in ["Later", "Work", "待办"] {
+        history.create_group(name)?;
+    }
+    let work = imported.create_group("Work")?;
+    let local = imported.capture("keep this record")?.unwrap();
+    imported.move_to_group(local, None, Some(work.id))?;
+
+    let server = Server::new(SyncSelection::default())?;
+    assert_eq!(server.upload(source.path())?, 0);
+    let report = server.download(target.path(), &imported)?;
+    assert_eq!((report.items, report.empty_groups_added), (0, 2));
+    assert_eq!(
+        server
+            .download(target.path(), &imported)?
+            .empty_groups_added,
+        0
+    );
+    let groups = imported.groups()?;
+    assert_eq!(groups[0].id, work.id);
+    assert_eq!(
+        groups
+            .iter()
+            .map(|g| (g.name.as_str(), g.item_count))
+            .collect::<Vec<_>>(),
+        [("Work", 1), ("Later", 0), ("待办", 0)]
+    );
+    Ok(())
+}
+
+#[test]
 fn webdav_round_trip_merges_text_and_verified_media_with_limits() -> Result<()> {
     let source = tempfile::tempdir()?;
     let target = tempfile::tempdir()?;
@@ -439,7 +474,8 @@ fn webdav_download_resolves_legacy_files_missing_from_the_embedded_index() -> Re
         WebDavReport::Downloaded {
             report: Some(SyncImportReport {
                 items: 1,
-                settings_changed: false
+                settings_changed: false,
+                ..
             })
         }
     ));

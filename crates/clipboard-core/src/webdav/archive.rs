@@ -18,6 +18,7 @@ const MAX_ENTRIES: usize = 16;
 const ITEMS: (&str, u64) = ("items.json", 256 * 1024 * 1024);
 const MEDIA: (&str, u64) = ("media_map.json", 32 * 1024 * 1024);
 const GROUPS: (&str, u64) = ("item_groups.json", 4 * 1024 * 1024);
+const EMPTY_GROUPS: (&str, u64) = ("empty_groups.json", 4 * 1024 * 1024);
 const SETTINGS: (&str, u64) = ("settings.json", 1024 * 1024);
 
 impl SyncArchive {
@@ -37,6 +38,7 @@ impl SyncArchive {
             media_map: read_entry(&mut zip, MEDIA)?,
             settings: read_entry(&mut zip, SETTINGS)?,
             item_groups: read_entry(&mut zip, GROUPS)?,
+            empty_groups: read_entry(&mut zip, EMPTY_GROUPS)?,
         };
         let mut ids = HashSet::with_capacity(archive.items.len());
         for item in &mut archive.items {
@@ -62,6 +64,9 @@ impl SyncArchive {
             if !self.item_groups.is_empty() {
                 write_entry(&mut zip, GROUPS, &WireGroups(self))?;
             }
+        }
+        if !self.empty_groups.is_empty() {
+            write_entry(&mut zip, EMPTY_GROUPS, &self.empty_groups)?;
         }
         if !self.media_map.is_empty() {
             write_entry(&mut zip, MEDIA, &self.media_map)?;

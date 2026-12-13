@@ -169,12 +169,22 @@ impl Worker {
                 )
             });
         let mut last_sync = None;
-        if matches!(&result, Ok(WebDavReport::Downloaded { report: Some(report) }) if report.items > 0)
-            && let Err(error) = self.send_groups().and_then(|_| self.snapshot())
+        if let Ok(WebDavReport::Downloaded {
+            report: Some(report),
+        }) = &result
         {
-            self.send_event(Event::BackgroundError(format!(
-                "WebDAV 下载已合并，但刷新历史失败：{error:#}"
-            )))?;
+            let refresh = if report.items > 0 {
+                self.send_groups().and_then(|_| self.snapshot())
+            } else if report.empty_groups_added > 0 {
+                self.send_groups()
+            } else {
+                Ok(())
+            };
+            if let Err(error) = refresh {
+                self.send_event(Event::BackgroundError(format!(
+                    "WebDAV 下载已合并，但刷新历史失败：{error:#}"
+                )))?;
+            }
         }
         if matches!(result, Ok(WebDavReport::LegacyCleaned { .. }))
             && let Err(error) =

@@ -177,8 +177,10 @@ pub(super) fn run(
     };
     prepare_items(&mut archive, stop, |item| media.prepare(item))?;
     ensure!(
-        !archive.items.is_empty() || !archive.settings.is_empty(),
-        "没有符合条件的记录或设置可上传"
+        !archive.items.is_empty()
+            || !archive.empty_groups.is_empty()
+            || !archive.settings.is_empty(),
+        "没有符合条件的记录、分组或设置可上传"
     );
     archive.media_map = media
         .assets

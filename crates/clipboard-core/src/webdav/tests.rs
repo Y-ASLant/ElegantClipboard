@@ -274,6 +274,7 @@ fn applies_kind_and_settings_selection_both_ways() -> Result<()> {
     let history = History::new(&db);
     let repo = ClipboardRepository::new(&db);
     let media_group = history.create_group("Media")?.id;
+    history.create_group("Empty")?;
     repo.insert(NewClipboardItem {
         content_type: ContentType::Image,
         content_hash: "image".into(),
@@ -315,8 +316,25 @@ fn applies_kind_and_settings_selection_both_ways() -> Result<()> {
             [text]
         );
         assert!(archive.item_groups.is_empty());
+        assert_eq!(archive.empty_groups, ["Empty"]);
         assert!(archive.settings.is_empty());
     }
+
+    let settings_only = SyncSelection {
+        text: false,
+        images: false,
+        files: false,
+        settings: true,
+        ..SyncSelection::default()
+    };
+    let outgoing = SyncArchive::snapshot(db.path(), &settings_only)?;
+    assert!(outgoing.empty_groups.is_empty());
+    let mut incoming = round_trip(&SyncArchive::snapshot(
+        db.path(),
+        &SyncSelection::default(),
+    )?)?;
+    incoming.apply_selection(&settings_only);
+    assert!(incoming.empty_groups.is_empty());
     Ok(())
 }
 
@@ -377,6 +395,7 @@ fn bad_row_rolls_back_preceding_rows_and_groups() -> Result<()> {
     invalid.content_hash = "different hash".into();
     invalid.formats = vec!["invalid\nformat".into()];
     archive.items.push(invalid);
+    archive.empty_groups.push("Empty".into());
     archive.item_groups.insert(42, "Temporary group".into());
     archive.item_groups.insert(43, "Temporary group".into());
     assert!(history.merge_webdav(archive).is_err());

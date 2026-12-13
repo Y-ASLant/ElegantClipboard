@@ -20,7 +20,16 @@ impl SyncArchive {
             Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let tx = connection.transaction()?;
         let mut archive = SyncArchive::default();
-        if selection.text || selection.images || selection.files {
+        if selection.includes_history() {
+            // A group containing only excluded records is not an empty group.
+            archive.empty_groups = tx
+                .prepare(
+                    "SELECT g.name FROM groups g
+                     WHERE NOT EXISTS (SELECT 1 FROM clipboard_items i WHERE i.group_id = g.id)
+                     ORDER BY g.sort_order, g.created_at, g.id",
+                )?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
             let mut select = tx.prepare(
                 "SELECT i.*, g.name AS sync_group_name
                  FROM clipboard_items i LEFT JOIN groups g ON i.group_id = g.id
@@ -64,14 +73,43 @@ impl History {
         let connection = self.db.write_connection();
         let mut connection = connection.lock();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let empty_groups_added = merge_empty_groups(&tx, &archive.empty_groups)?;
         let items = merge_items(&tx, &mut archive.items, &archive.item_groups)?;
         let settings_changed = merge_settings(&tx, &archive.settings)?;
         tx.commit()?;
         Ok(SyncImportReport {
             items,
+            empty_groups_added,
             settings_changed,
         })
     }
+}
+
+fn merge_empty_groups(tx: &Transaction<'_>, names: &[String]) -> Result<usize> {
+    if names.is_empty() {
+        return Ok(0);
+    }
+    let mut order: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(sort_order), -1) FROM groups",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut insert = tx.prepare(
+        "INSERT INTO groups (name, sort_order)
+         SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM groups WHERE name = ?1)",
+    )?;
+    let mut added = 0;
+    for name in names {
+        let name = History::checked_group_name(name)?;
+        let next = order
+            .checked_add(1)
+            .context("WebDAV 同步分组排序值超过允许范围")?;
+        if insert.execute(params![name, next])? != 0 {
+            order = next;
+            added += 1;
+        }
+    }
+    Ok(added)
 }
 
 fn merge_settings(tx: &Transaction<'_>, settings: &BTreeMap<String, String>) -> Result<bool> {
