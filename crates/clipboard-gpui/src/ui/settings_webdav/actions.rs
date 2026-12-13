@@ -2,6 +2,72 @@ use super::super::settings_common::settings_description;
 use super::super::settings_fields::{settings_actions, settings_primary_button};
 use super::*;
 
+const SAVE: SettingLabel = ("保存 WebDAV 设置", "Save WebDAV settings");
+const ACTIONS: [(WebDavAction, &str, SettingLabel); 5] = [
+    (
+        WebDavAction::Test,
+        "webdav-test",
+        ("测试连接", "Test connection"),
+    ),
+    (
+        WebDavAction::Upload,
+        "webdav-upload",
+        ("上传并覆盖", "Upload and replace"),
+    ),
+    (
+        WebDavAction::Download,
+        "webdav-download",
+        ("立即下载", "Download now"),
+    ),
+    (
+        WebDavAction::ImportLegacy,
+        "webdav-import-legacy",
+        ("导入旧版数据", "Import legacy data"),
+    ),
+    (
+        WebDavAction::CleanLegacy,
+        "webdav-clean-legacy",
+        ("清理旧版数据", "Delete legacy data"),
+    ),
+];
+
+fn action_button(
+    id: &'static str,
+    action: WebDavAction,
+    caption: &'static str,
+    language: LanguagePreference,
+    compact: bool,
+) -> Button {
+    let label = |zh, en| tr(language, zh, en);
+    let button = Button::new(id).outline().accessibility_label(caption);
+    let button = if compact {
+        match action {
+            WebDavAction::Test => button.icon(KitIcon::Activity).tooltip(caption),
+            WebDavAction::Upload => button.icon(KitIcon::CloudUpload),
+            WebDavAction::Download => button.icon(KitIcon::CloudDownload).tooltip(caption),
+            WebDavAction::ImportLegacy => button.label(label("导入旧版", "Import legacy")),
+            WebDavAction::CleanLegacy => button.label(label("清理旧版", "Delete legacy")),
+        }
+    } else {
+        button.label(caption)
+    };
+    match action {
+        WebDavAction::Test | WebDavAction::Download => button,
+        WebDavAction::Upload => button.tooltip(label(
+            "上传并覆盖服务器快照",
+            "Upload and replace the server snapshot",
+        )),
+        WebDavAction::ImportLegacy => button.tooltip(label(
+            "保存 HTTPS 连接后可导入旧版未加密数据，无需启用同步。",
+            "Save an HTTPS connection to import unencrypted legacy data. Sync can stay off.",
+        )),
+        WebDavAction::CleanLegacy => button.tooltip(label(
+            "删除服务器上的旧版未加密数据，请先备份或导入。",
+            "Delete unencrypted legacy data from the server. Back up or import it first.",
+        )),
+    }
+}
+
 impl SettingsWindowView {
     pub(in crate::ui) fn settings_webdav_action_items(
         &self,
@@ -15,8 +81,10 @@ impl SettingsWindowView {
         let label = move |zh, en| tr(language, zh, en);
         let dirty = self.webdav.dirty(&state.config, cx);
         let busy = state.busy();
-        let connection_disabled = dirty || !state.can_run(WebDavAction::Test);
-        let sync_disabled = dirty || !state.can_run(WebDavAction::Upload);
+        let buttons = ACTIONS.map(|(action, id, (zh, en))| {
+            (action, id, label(zh, en), dirty || !state.can_run(action))
+        });
+        let save_label = label(SAVE.0, SAVE.1);
         let status = if state.saving {
             Some(label("正在保存…", "Saving…"))
         } else if let Some(action) = state.operation() {
@@ -111,114 +179,39 @@ impl SettingsWindowView {
                             LanguagePreference::Chinese => 43.,
                             LanguagePreference::English => 60.,
                         };
-                        let action = |id, caption: &'static str, action| {
-                            let settings = settings.clone();
-                            Button::new(id)
-                                .outline()
-                                .with_size(size)
-                                .accessibility_label(caption)
-                                .disabled(match action {
-                                    WebDavAction::Upload | WebDavAction::Download => sync_disabled,
-                                    _ => connection_disabled,
-                                })
-                                .on_click(move |_, window, cx| {
-                                    let _ = settings.update(cx, |view, cx| {
-                                        view.request_webdav_action(action, window, cx);
-                                    });
-                                })
-                        };
-                        let sync = |id, caption, icon: KitIcon, kind| {
-                            action(id, caption, kind)
-                                .when(compact, |button| button.icon(icon).tooltip(caption))
-                                .when(!compact, |button| button.label(caption))
-                        };
                         let save = settings.clone();
                         h_flex()
                             .w_full()
                             .gap_2()
-                            .child(sync(
-                                "webdav-test",
-                                label("测试连接", "Test connection"),
-                                KitIcon::Activity,
-                                WebDavAction::Test,
-                            ))
-                            .child(sync(
-                                "webdav-upload",
-                                label("上传并覆盖", "Upload and replace"),
-                                KitIcon::CloudUpload,
-                                WebDavAction::Upload,
-                            ).tooltip(label(
-                                "上传并覆盖服务器快照",
-                                "Upload and replace the server snapshot",
-                            )))
-                            .child(sync(
-                                "webdav-download",
-                                label("立即下载", "Download now"),
-                                KitIcon::CloudDownload,
-                                WebDavAction::Download,
-                            ))
-                            .child(action(
-                                "webdav-import-legacy",
-                                label("导入旧版数据", "Import legacy data"),
-                                WebDavAction::ImportLegacy,
-                            )
-                            .label(if compact {
-                                label("导入旧版", "Import legacy")
-                            } else {
-                                label("导入旧版数据", "Import legacy data")
-                            })
-                            .tooltip(label(
-                                "保存 HTTPS 连接后可导入旧版未加密数据，无需启用同步。",
-                                "Save an HTTPS connection to import unencrypted legacy data. Sync can stay off.",
-                            )))
-                            .child(action(
-                                "webdav-clean-legacy",
-                                label("清理旧版数据", "Delete legacy data"),
-                                WebDavAction::CleanLegacy,
-                            )
-                            .label(if compact {
-                                label("清理旧版", "Delete legacy")
-                            } else {
-                                label("清理旧版数据", "Delete legacy data")
-                            })
-                            .tooltip(label(
-                                "删除服务器上的旧版未加密数据，请先备份或导入。",
-                                "Delete unencrypted legacy data from the server. Back up or import it first.",
-                            )))
+                            .children(buttons.map(|(action, id, caption, disabled)| {
+                                let settings = settings.clone();
+                                action_button(id, action, caption, language, compact)
+                                    .with_size(size)
+                                    .disabled(disabled)
+                                    .on_click(move |_, window, cx| {
+                                        let _ = settings.update(cx, |view, cx| {
+                                            view.request_webdav_action(action, window, cx);
+                                        });
+                                    })
+                            }))
                             .child(
                                 settings_primary_button("webdav-save", busy || !dirty, cx)
                                     .ml_auto()
                                     .with_size(size)
-                                    .accessibility_label(label("保存 WebDAV 设置", "Save WebDAV settings"))
-                                    .label(if compact {
-                                        label("保存", "Save")
-                                    } else {
-                                        label("保存 WebDAV 设置", "Save WebDAV settings")
-                                    })
+                                    .accessibility_label(save_label)
+                                    .label(if compact { label("保存", "Save") } else { save_label })
                                     .on_click(move |_, _, cx| {
                                         let _ = save.update(cx, |view, cx| view.save_webdav_form(cx));
                                     }),
                             )
                     }).h_8())
             })
-            .keywords([
-                "保存 WebDAV 设置",
-                "Save WebDAV settings",
-                "测试连接",
-                "Test connection",
-                "立即上传",
-                "Upload now",
-                "上传并覆盖",
-                "Upload and replace",
-                "立即下载",
-                "Download now",
-                "导入旧版数据",
-                "Import legacy data",
-                "清理旧版数据",
-                "Delete legacy data",
-                "未加密",
-                "Unencrypted",
-            ]),
+            .keywords(
+                ACTIONS.into_iter()
+                    .map(|(_, _, caption)| caption)
+                    .chain([SAVE, ("立即上传", "Upload now"), ("未加密", "Unencrypted")])
+                    .flat_map(|(zh, en)| [zh, en]),
+            ),
         ]
     }
 

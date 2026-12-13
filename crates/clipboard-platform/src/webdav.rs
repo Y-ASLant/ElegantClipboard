@@ -36,6 +36,13 @@ pub enum WebDavAction {
     CleanLegacy,
 }
 
+impl WebDavAction {
+    /// Only encrypted transfers require sync to be enabled and update its timestamp.
+    pub fn is_sync(self) -> bool {
+        matches!(self, Self::Upload | Self::Download)
+    }
+}
+
 #[derive(Debug)]
 pub enum WebDavReport {
     Connected,

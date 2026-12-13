@@ -11,7 +11,7 @@ use std::{
 };
 
 pub(in crate::service) struct WebDavWorker {
-    config: WebDavConfig,
+    config: Arc<WebDavConfig>,
     settings: SettingsRepository,
     credentials_available: bool,
     job: Option<RunningJob>,
@@ -45,7 +45,7 @@ impl WebDavWorker {
     ) -> Self {
         Self {
             next_upload: next_upload(&config, Instant::now()),
-            config,
+            config: Arc::new(config),
             settings,
             credentials_available,
             job: None,
@@ -58,7 +58,7 @@ impl WebDavWorker {
     }
 
     pub(super) fn reset(&mut self) {
-        self.config = WebDavConfig::default();
+        self.config = Arc::default();
         self.credentials_available = true;
         self.next_upload = None;
     }
@@ -85,7 +85,7 @@ impl Worker {
             self.webdav.require_credentials()?;
             config.save(&self.webdav.settings)?;
             self.webdav.next_upload = next_upload(&config, Instant::now());
-            self.webdav.config = (*config).clone();
+            self.webdav.config = Arc::new((*config).clone());
             Ok(config)
         })();
         self.send_event(Event::WebDavConfigured(
@@ -98,10 +98,7 @@ impl Worker {
             ensure!(!self.webdav.busy(), "WebDAV 正在同步");
             self.webdav.require_credentials()?;
             let config = &self.webdav.config;
-            ensure!(
-                !matches!(action, WebDavAction::Upload | WebDavAction::Download) || config.enabled,
-                "WebDAV 同步未开启"
-            );
+            ensure!(!action.is_sync() || config.enabled, "WebDAV 同步未开启");
             config.check_credentials(&self.webdav.settings)?;
             let root = std::path::absolute(&self.data_dir)?;
             let stage = || {
@@ -118,7 +115,7 @@ impl Worker {
                 WebDavAction::ImportLegacy => WebDavJob::ImportLegacy(stage()?),
                 WebDavAction::CleanLegacy => WebDavJob::CleanLegacy,
             };
-            let config = config.clone();
+            let config = Arc::clone(config);
             let stop = self.webdav.stop.clone();
             let handle = thread::Builder::new()
                 .name("webdav-sync".into())
@@ -180,14 +177,12 @@ impl Worker {
             )))?;
         }
         if matches!(result, Ok(WebDavReport::LegacyCleaned { .. }))
-            && let Err(error) = self
-                .webdav
-                .config
-                .clear_legacy_warning(&self.webdav.settings)
+            && let Err(error) =
+                Arc::make_mut(&mut self.webdav.config).clear_legacy_warning(&self.webdav.settings)
         {
             result = Err(error.context("旧版文件已清理，但未保存清理状态"));
         }
-        if matches!(job.action, WebDavAction::Upload | WebDavAction::Download) {
+        if job.action.is_sync() {
             self.webdav.next_upload = next_upload(&self.webdav.config, Instant::now());
             if result.is_ok() {
                 let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();

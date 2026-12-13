@@ -41,12 +41,7 @@ impl WebDavState {
     }
 
     pub(super) fn can_run(&self, action: WebDavAction) -> bool {
-        self.valid_server
-            && !self.busy()
-            && match action {
-                WebDavAction::Upload | WebDavAction::Download => self.config.enabled,
-                WebDavAction::Test | WebDavAction::ImportLegacy | WebDavAction::CleanLegacy => true,
-            }
+        self.valid_server && !self.busy() && (!action.is_sync() || self.config.enabled)
     }
 }
 
@@ -137,7 +132,7 @@ impl ClipboardView {
         if !automatic {
             self.webdav.manual = None;
         }
-        if matches!(action, WebDavAction::Upload | WebDavAction::Download) && last_sync.is_some() {
+        if action.is_sync() && last_sync.is_some() {
             self.webdav.last_sync = last_sync;
         }
         let report = match result {
