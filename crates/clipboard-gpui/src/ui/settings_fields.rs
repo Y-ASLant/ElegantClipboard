@@ -114,7 +114,8 @@ pub(super) fn multi_toggle<const N: usize>(
                 .enumerate()
                 .map(|(i, (icon, label, checked, disabled))| {
                     form_control(Toggle::new((id, i)), size)
-                        .icon(Icon::new(icon).small())
+                        .line_height(relative(1.))
+                        .icon(Icon::new(icon))
                         .label(label)
                         .gap_1p5()
                         .checked(checked)
