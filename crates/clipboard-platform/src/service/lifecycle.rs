@@ -363,8 +363,12 @@ impl Service {
         let files = match DragContent::load(&self.drag_history, ids, files_only || ids.len() == 1)?
         {
             DragContent::Files(files) => files,
-            DragContent::Text(text) => vec![DragFile::Text(text)],
-            DragContent::Single(_) => anyhow::bail!("Wayland 仅支持文件拖放"),
+            DragContent::Text {
+                kind: clipboard_core::database::ContentType::Text,
+                text: Some(text),
+                ..
+            } => vec![DragFile::Text(text)],
+            _ => anyhow::bail!("Wayland 仅支持文件拖放"),
         };
         Ok(crate::drag_types::WaylandFiles(
             DropFiles::materialize(&files)?,

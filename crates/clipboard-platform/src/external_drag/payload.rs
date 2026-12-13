@@ -1,8 +1,7 @@
-use crate::drag_content::{DragContent, DragFile, DropFiles, read_png, validate_image};
+use crate::drag_content::{DragContent, DragFile, DropFiles, read_png};
 use anyhow::{Context, Result, bail, ensure};
-use clipboard_core::{History, database::ClipboardItem};
+use clipboard_core::database::ContentType;
 use std::{
-    borrow::Cow,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     sync::{Arc, LazyLock},
@@ -71,46 +70,14 @@ impl PreparedExternalDrag {
 
 pub(crate) fn prepare_content(content: DragContent) -> Result<PreparedExternalDrag> {
     match content {
-        DragContent::Single(item) => prepare_item(Cow::Owned(*item)),
-        DragContent::Text(text) => prepare_text(Some(text), None, None, true),
+        DragContent::Text {
+            kind,
+            text,
+            html,
+            rtf,
+        } => prepare_text(text, html, rtf, kind == ContentType::Text),
+        DragContent::Image(path) => prepare_image(path),
         DragContent::Files(files) => prepare_files(files),
-    }
-}
-
-pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDrag> {
-    prepare_item(Cow::Borrowed(item))
-}
-
-fn prepare_item(item: Cow<'_, ClipboardItem>) -> Result<PreparedExternalDrag> {
-    match item.content_type.as_str() {
-        "files" => {
-            let paths = History::file_paths_for_copy(&item)?;
-            for path in &paths {
-                if !Path::new(path).is_absolute() || !Path::new(path).exists() {
-                    bail!("拖放源文件或文件夹已不存在：{path}");
-                }
-            }
-            prepare_files(paths.into_iter().map(DragFile::Original).collect())
-        }
-        "image" => prepare_image(item.image_path.as_deref().context("图片文件路径缺失")?),
-        "text" | "url" | "html" | "rtf" => {
-            let virtual_file = item.content_type == "text";
-            match item {
-                Cow::Owned(item) => prepare_text(
-                    item.text_content,
-                    item.html_content,
-                    item.rtf_content,
-                    virtual_file,
-                ),
-                Cow::Borrowed(item) => prepare_text(
-                    item.text_content.clone(),
-                    item.html_content.clone(),
-                    item.rtf_content.clone(),
-                    virtual_file,
-                ),
-            }
-        }
-        kind => bail!("记录类型 {kind} 不支持拖放"),
     }
 }
 
@@ -123,11 +90,8 @@ fn prepare_files(files: Vec<DragFile>) -> Result<PreparedExternalDrag> {
     })
 }
 
-fn prepare_image(path: &str) -> Result<PreparedExternalDrag> {
-    let path = Path::new(path);
-    validate_image(path)?;
-    let path = path.to_owned();
-    let png = GlobalFormat::deferred(move || read_png(&path));
+fn prepare_image(path: String) -> Result<PreparedExternalDrag> {
+    let png = GlobalFormat::deferred(move || read_png(Path::new(&path)));
     let file_source = Arc::clone(&png);
     let drop = GlobalFormat::drop_files(move || DropFiles::from_png(file_source.bytes()?));
     let bitmap_source = Arc::clone(&png);
@@ -143,12 +107,6 @@ fn prepare_image(path: &str) -> Result<PreparedExternalDrag> {
     })
 }
 
-pub fn prepare_plain_text(text: &str) -> Result<PreparedExternalDrag> {
-    let text = text.trim();
-    ensure!(!text.is_empty(), "没有可拖放的内容");
-    prepare_text(Some(text.to_owned()), None, None, false)
-}
-
 fn prepare_text(
     text: Option<String>,
     html: Option<String>,
@@ -157,7 +115,7 @@ fn prepare_text(
 ) -> Result<PreparedExternalDrag> {
     let mut formats = Vec::new();
     let mut file_contents = None;
-    if let Some(text) = text.filter(|text| !text.is_empty()) {
+    if let Some(text) = text {
         ensure!(!text.contains('\0'), "拖放文本包含无效的空字符");
         let text = Arc::new(text);
         let unicode = Arc::clone(&text);
@@ -174,14 +132,14 @@ fn prepare_text(
             file_contents = Some((registered_format("FileContents")?, text));
         }
     }
-    if let Some(html) = html.filter(|html| !html.is_empty()) {
+    if let Some(html) = html {
         ensure!(!html.contains('\0'), "HTML 拖放内容包含无效的空字符");
         formats.push((
             registered_format("HTML Format")?,
             GlobalFormat::deferred(move || Ok(html_format(&html))),
         ));
     }
-    if let Some(rtf) = rtf.filter(|rtf| !rtf.is_empty()) {
+    if let Some(rtf) = rtf {
         formats.push((
             registered_format("Rich Text Format")?,
             GlobalFormat::deferred(move || {
@@ -301,7 +259,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("source.png");
         image::RgbaImage::new(2, 2).save(&path)?;
-        let object = data_object(prepare_image(path.to_str().unwrap())?);
+        let object = data_object(prepare_image(path.to_string_lossy().into_owned())?);
         probe_formats(&object)?;
         std::fs::OpenOptions::new()
             .write(true)

@@ -1,6 +1,6 @@
 use crate::drag_content::{DragContent, DropFiles, read_image};
-use anyhow::{Context, Result, bail};
-use clipboard_core::{History, database::ClipboardItem};
+use anyhow::{Result, bail};
+use clipboard_core::database::ContentType;
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Debug)]
@@ -12,47 +12,27 @@ impl PreparedExternalDrag {
     }
 }
 
-pub(crate) fn prepare_content(content: DragContent) -> Result<PreparedExternalDrag> {
-    match content {
-        DragContent::Single(item) => prepare_external_drag(&item),
-        DragContent::Text(text) => plain_text(text.into_bytes()),
-        DragContent::Files(files) => {
-            let mut files = DropFiles::materialize(&files)?;
-            let items = files
-                .paths
-                .drain(..)
-                .map(|path| DragItem {
-                    path: Some(path),
-                    formats: Vec::new(),
-                })
-                .collect();
-            Ok(PreparedExternalDrag(Arc::new(items), Some(Arc::new(files))))
-        }
-    }
-}
-
 #[derive(Debug)]
 pub(super) struct DragItem {
     pub path: Option<String>,
     pub formats: Vec<(&'static str, Vec<u8>)>,
 }
 
-pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDrag> {
+pub(crate) fn prepare_content(content: DragContent) -> Result<PreparedExternalDrag> {
     let mut items = Vec::new();
-    match item.content_type.as_str() {
-        "files" => {
-            for path in History::file_paths_for_copy(item)? {
-                validate_path(&path)?;
-                items.push(DragItem {
-                    path: Some(path),
-                    formats: Vec::new(),
-                });
-            }
+    let mut files = None;
+    match content {
+        DragContent::Files(entries) => {
+            let mut drop = DropFiles::materialize(&entries)?;
+            items.extend(drop.paths.drain(..).map(|path| DragItem {
+                path: Some(path),
+                formats: Vec::new(),
+            }));
+            files = Some(Arc::new(drop));
         }
-        "image" => {
-            let path = item.image_path.as_deref().context("图片文件路径缺失")?;
-            validate_path(path)?;
-            let bytes = read_image(Path::new(path))?;
+        DragContent::Image(path) => {
+            validate_path(&path)?;
+            let bytes = read_image(Path::new(&path))?;
             let format = match image::guess_format(&bytes)? {
                 image::ImageFormat::Png => "public.png",
                 image::ImageFormat::Jpeg => "public.jpeg",
@@ -60,23 +40,30 @@ pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDra
                 _ => bail!("macOS 拖放图片需要 PNG、JPEG 或 TIFF 格式"),
             };
             items.push(DragItem {
-                path: Some(path.to_owned()),
+                path: Some(path),
                 formats: vec![(format, bytes)],
             });
         }
-        "text" | "url" | "html" | "rtf" => {
+        DragContent::Text {
+            kind,
+            text,
+            html,
+            rtf,
+        } => {
             let mut formats = Vec::new();
-            if let Some(text) = item.text_content.as_deref().filter(|text| !text.is_empty()) {
-                formats.push(("public.utf8-plain-text", text.as_bytes().to_vec()));
-                if item.content_type == "url" {
-                    formats.push(("public.url", text.as_bytes().to_vec()));
+            if let Some(text) = text {
+                let bytes = text.into_bytes();
+                if kind == ContentType::Url {
+                    formats.push(("public.utf8-plain-text", bytes.clone()));
+                    formats.push(("public.url", bytes));
+                } else {
+                    formats.push(("public.utf8-plain-text", bytes));
                 }
             }
-            if let Some(html) = item.html_content.as_deref().filter(|text| !text.is_empty()) {
-                formats.push(("public.html", html.as_bytes().to_vec()));
+            if let Some(html) = html {
+                formats.push(("public.html", html.into_bytes()));
             }
-            if let Some(rtf) = item
-                .rtf_content
+            if let Some(rtf) = rtf
                 .as_deref()
                 .and_then(clipboard_core::rich::decode_rtf_for_clipboard)
             {
@@ -89,29 +76,11 @@ pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDra
                 });
             }
         }
-        kind => bail!("记录类型 {kind} 不支持拖放"),
     }
     if items.is_empty() {
         bail!("记录没有可拖放的内容")
     }
-    Ok(PreparedExternalDrag(Arc::new(items), None))
-}
-
-pub fn prepare_plain_text(text: &str) -> Result<PreparedExternalDrag> {
-    plain_text(text.trim().as_bytes().to_vec())
-}
-
-fn plain_text(text: Vec<u8>) -> Result<PreparedExternalDrag> {
-    if text.is_empty() {
-        bail!("记录没有可拖放的内容");
-    }
-    Ok(PreparedExternalDrag(
-        Arc::new(vec![DragItem {
-            path: None,
-            formats: vec![("public.utf8-plain-text", text)],
-        }]),
-        None,
-    ))
+    Ok(PreparedExternalDrag(Arc::new(items), files))
 }
 
 fn validate_path(path: &str) -> Result<()> {

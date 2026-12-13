@@ -8,8 +8,8 @@ mod tests;
 
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
+pub use payload::PreparedExternalDrag;
 pub(crate) use payload::prepare_content;
-pub use payload::{PreparedExternalDrag, prepare_external_drag, prepare_plain_text};
 use std::{
     cell::Cell,
     sync::{
