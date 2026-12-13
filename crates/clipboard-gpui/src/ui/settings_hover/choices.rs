@@ -189,6 +189,13 @@ impl HoverChoices {
                 settings_common::form_control(Combobox::new(&combo), options.size())
                     .w_full()
                     .disabled(options.is_disabled())
+                    .empty(move |_, _| {
+                        list_surface::search_empty(tr(
+                            language,
+                            "没有匹配的类型",
+                            "No matching types",
+                        ))
+                    })
                     .search_placeholder(tr(language, "搜索内容类型", "Search content types"))
                     .render_trigger(move |trigger, _, cx| {
                         let muted = cx.theme().muted_foreground;

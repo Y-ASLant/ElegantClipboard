@@ -1,4 +1,21 @@
 use super::*;
+use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
+
+pub(super) fn list_empty(icon: impl Into<Icon>, message: &'static str) -> Empty {
+    Empty::new().header(
+        EmptyHeader::new()
+            .media(
+                EmptyMedia::new()
+                    .with_variant(EmptyMediaVariant::Icon)
+                    .child(icon.into()),
+            )
+            .title(EmptyTitle::new().child(message)),
+    )
+}
+
+pub(super) fn search_empty(message: &'static str) -> Empty {
+    list_empty(IconName::Search, message).p_2()
+}
 
 /// Retains only the list render boundary; all domain and interaction state stays
 /// on ClipboardView. Rendering happens after the parent's borrow has ended.
@@ -127,11 +144,7 @@ fn history_empty_state(
             "History did not load. You can retry.",
         )
     } else if !view.search.read(cx).value().is_empty() {
-        (
-            IconName::SearchX,
-            "没有匹配的记录，试试其他关键词",
-            "No matching items. Try another search.",
-        )
+        (IconName::Search, "没有匹配的记录", "No matching items")
     } else if view.history.favorite_only() {
         (
             IconName::Heart,

@@ -230,9 +230,9 @@ impl ClipboardView {
                     Some((
                         *row,
                         item.content_hash.clone(),
-                        self.translation.inline_for(item).is_none_or(|state| {
-                            state.height() != InlineTranslation::Loading.height()
-                        }),
+                        self.translation
+                            .inline_for(item)
+                            .is_none_or(|state| matches!(state, InlineTranslation::Ready(_))),
                     )),
                 )
             }
@@ -397,7 +397,8 @@ impl ClipboardView {
                             }
                             Err(error) => InlineTranslation::Failed(error),
                         };
-                        let resized = state.height() != entry.state.height();
+                        let font_size = self.fonts.value.card_font_size;
+                        let resized = state.height(font_size) != entry.state.height(font_size);
                         if resized && dragging {
                             entry.pending_layout = Some(state);
                         } else {

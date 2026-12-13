@@ -334,24 +334,20 @@ impl ClipboardView {
                 }
             }))
             .child(if empty {
-                super::todo_card::todo_empty(
-                    if self.todos.is_empty() {
+                if has_query {
+                    list_surface::search_empty(tr(language, "没有匹配的待办", "No matching TODOs"))
+                } else {
+                    let message = if self.todos.is_empty() {
                         tr(language, "还没有待办", "No TODOs yet.")
-                    } else if has_query {
-                        tr(
-                            language,
-                            "没有匹配的待办，试试其他关键词。",
-                            "No matching TODOs. Try another keyword.",
-                        )
                     } else {
                         tr(
                             language,
                             "已完成的待办已隐藏。",
                             "Completed TODOs are hidden.",
                         )
-                    },
-                    cx,
-                )
+                    };
+                    list_surface::list_empty(IconName::CircleCheck, message)
+                }
                 .into_any_element()
             } else {
                 div()

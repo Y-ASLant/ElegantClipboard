@@ -18,6 +18,7 @@ htmd = "0.7.0"
 indexmap = "2"
 directories.workspace = true
 raw-window-handle.workspace = true
+rust-i18n = "4.2.4"
 tracing.workspace = true
 tracing-subscriber.workspace = true
 image = { workspace = true, features = ["ico"] }

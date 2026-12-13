@@ -20,7 +20,7 @@ gpui_kit::assets::icon_assets!(
 );
 gpui_kit::assets::icon_assets!(
     EmptyStateIcons,
-    [Clipboard, ClipboardList, SearchX, Type, Image, Link]
+    [Clipboard, ClipboardList, Type, Image, Link]
 );
 // Settings tiles draw icons outside the default component bundle.
 gpui_kit::assets::icon_assets!(

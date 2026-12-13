@@ -241,8 +241,9 @@ impl Render for OnboardingPractice {
                     "Demo only: no saved history or system clipboard access. System copy/paste is disabled in this exercise.")))
             .child(Input::new(&self.search).cleanable(true).aria_label(tr(language, "搜索演示记录", "Search demo records")))
             .children(cards)
-            .when(empty, |body| body.child(div().text_size(px(visual::TEXT_SMALL))
-                .child(tr(language, "没有匹配的演示记录，请清空搜索重试。", "No demo matches. Clear the search to try again."))))
+            .when(empty, |body| body.child(list_surface::search_empty(
+                tr(language, "没有匹配的演示记录", "No matching demo items"),
+            ).flex_none()))
             .child(div().font_semibold().child(tr(language, "练习输入框 · 非系统回贴", "Practice field · Not system paste-back")))
             .child(Textarea::new(&self.input).h(px(76.)).aria_label(tr(language, "隔离的练习输入框", "Isolated practice field")))
             .child(settings_common::settings_description(paste_help, cx))

@@ -1,5 +1,5 @@
 use super::super::settings_common::settings_description;
-use super::super::settings_fields::settings_actions;
+use super::super::settings_fields::{settings_actions, settings_primary_button};
 use super::*;
 
 impl SettingsWindowView {
@@ -132,15 +132,13 @@ impl SettingsWindowView {
                             ).tooltip(label("覆盖服务器上的快照", "Replace the server snapshot")))
                             .child(action(
                                 "webdav-download",
-                                label("立即下载…", "Download now…"),
+                                label("立即下载", "Download now"),
                                 WebDavAction::Download,
                             ))
                             .child(
-                                Button::new("webdav-save")
-                                    .primary()
+                                settings_primary_button("webdav-save", busy || !dirty, cx)
                                     .with_size(options.size())
                                     .label(label("保存 WebDAV 设置", "Save WebDAV settings"))
-                                    .disabled(busy || !dirty)
                                     .on_click(move |_, _, cx| {
                                         let _ = save.update(cx, |view, cx| view.save_webdav_form(cx));
                                     }),

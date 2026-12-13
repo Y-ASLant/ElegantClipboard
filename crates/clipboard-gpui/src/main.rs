@@ -21,7 +21,11 @@ mod ui;
 mod visual;
 mod window_effect;
 
+rust_i18n::i18n!("locales");
+
 fn main() -> anyhow::Result<()> {
+    use gpui_kit::component;
+    rust_i18n::extend!(component);
     let mut options = options::Options::from_env()?;
     // 启动前只做目录迁移；导入在可见进度窗中执行。
     let data_dir = clipboard_platform::apply_startup_jobs(options.data_dir.as_deref())?;

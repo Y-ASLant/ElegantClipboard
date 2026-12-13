@@ -20,17 +20,6 @@ impl SettingsWindowView {
         SettingItem::new(tr(self.language, zh, en), field).keywords([tr(self.language, en, zh)])
     }
 
-    pub(super) fn setting_action<E: IntoElement>(
-        &self,
-        (zh, en): SettingLabel,
-        render: impl Fn(&RenderOptions, &mut Window, &mut App) -> E + 'static,
-    ) -> SettingItem {
-        SettingItem::render(move |options, window, cx| {
-            settings_actions().child(render(options, window, cx))
-        })
-        .keywords([zh, en])
-    }
-
     pub(super) fn owner_switch(
         &self,
         get: impl Fn(&ClipboardView) -> bool + 'static,
@@ -58,6 +47,18 @@ impl SettingsWindowView {
 /// a full-width `justify_end` row leaves a blank panel beside each button.
 pub(super) fn settings_actions() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
+}
+
+pub(super) fn settings_primary_button(id: &'static str, disabled: bool, cx: &App) -> Button {
+    Button::new(id)
+        .primary()
+        .disabled(disabled)
+        .when(disabled, |button| {
+            button
+                .bg(cx.theme().primary.opacity(0.1))
+                .border_color(transparent_black())
+                .text_color(cx.theme().accent_foreground.opacity(0.65))
+        })
 }
 
 // Use the space inside the group, not Kit's 480 px page breakpoint. The

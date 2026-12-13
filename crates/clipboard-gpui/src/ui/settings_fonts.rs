@@ -175,112 +175,45 @@ impl SettingsWindowView {
                 ("界面字体", "Interface font"),
                 ("界面字号", "Interface font size"),
                 ("设置与菜单文字", "Settings and menu text"),
-                &self.ui_font_select,
-                &self.ui_font_size.input,
-                &fonts.ui_font,
+                self.ui_font_select.clone(),
+                self.ui_font_size.input.clone(),
+                crate::fonts::resolve_ui_family(fonts),
                 fonts.ui_font_size,
             ),
             (
                 ("卡片字体", "Card font"),
                 ("卡片字号", "Card font size"),
                 ("历史卡片标题与正文", "History card title and body"),
-                &self.card_font_select,
-                &self.card_font_size.input,
-                &fonts.card_font,
+                self.card_font_select.clone(),
+                self.card_font_size.input.clone(),
+                crate::fonts::resolve_card_family(fonts),
                 fonts.card_font_size,
             ),
             (
                 ("预览字体", "Preview font"),
                 ("预览字号", "Preview font size"),
                 ("悬停预览与详情", "Hover preview and details"),
-                &self.preview_font_select,
-                &self.preview_font_size.input,
-                &fonts.preview_font,
+                self.preview_font_select.clone(),
+                self.preview_font_size.input.clone(),
+                crate::fonts::resolve_preview_family(fonts),
                 fonts.preview_font_size,
             ),
         ];
-        let mut items = Vec::with_capacity(roles.len() + 1);
-        for (
-            (font_zh, font_en),
-            (size_zh, size_en),
-            (sample_zh, sample_en),
-            select,
-            input,
-            family,
-            size,
-        ) in roles
-        {
-            let select = select.clone();
-            let input = input.clone();
-            let family = family.clone();
-            let font_label = tr(language, font_zh, font_en);
-            let size_label = tr(language, size_zh, size_en);
-            items.push(
-                SettingItem::render(move |options, _, _| {
-                    let family = family.clone();
-                    settings_form(options)
-                        .child(
-                            Field::new()
-                                .flex_1()
-                                .min_w_0()
-                                .label(font_label)
-                                .child(
-                                    form_control(Select::new(&select), options.size())
-                                        .w_full()
-                                        .min_w_0()
-                                        .disabled(options.is_disabled())
-                                        .accessibility_label(font_label)
-                                        .search_placeholder(tr(
-                                            language,
-                                            "搜索字体",
-                                            "Search fonts",
-                                        )),
-                                )
-                                .description_fn(move |_, _| {
-                                    div()
-                                        .font_family(family.clone())
-                                        .text_size(px(f32::from(size)))
-                                        .whitespace_normal()
-                                        .child(tr(language, sample_zh, sample_en))
-                                }),
-                        )
-                        .child(
-                            Field::new()
-                                .flex_none()
-                                .w(rems(11.))
-                                .label(format!("{size_label} · px"))
-                                .child(
-                                    form_control(NumberInput::new(&input), options.size())
-                                        .w_full()
-                                        .accessibility_label(size_label)
-                                        .disabled(options.is_disabled()),
-                                ),
-                        )
-                })
-                .keywords([
-                    font_zh,
-                    font_en,
-                    size_zh,
-                    size_en,
-                    sample_zh,
-                    sample_en,
-                    "px",
-                    "字体预览",
-                    "Font preview",
-                ])
-                .disabled(pending),
-            );
-        }
         let owner = self.owner.clone();
         let can_reset = !pending && *fonts != FontPreference::default();
-        items.push(self.setting_action(
-            ("恢复默认", "Reset to defaults"),
-            move |options, _, _| {
+        let terms = roles.each_ref().map(|role| [role.0, role.1, role.2]);
+        vec![
+            SettingItem::render(move |options, _, _| {
                 let owner = owner.clone();
-                Button::new("reset-fonts")
-                    .ml_auto()
+                // Kit's group title is text-only. Anchor the action to its line above
+                // the 1 rem surface padding and 0.5 rem title gap.
+                let reset = Button::new("reset-fonts")
+                    .absolute()
+                    .right(rems(-1.))
+                    .top(rems(-2.875))
+                    .h(rems(1.5))
                     .ghost()
-                    .with_size(options.size())
+                    .xsmall()
                     .icon(AssetIcon::RotateCcw)
                     .label(tr(language, "恢复默认", "Reset to defaults"))
                     .disabled(!can_reset || options.is_disabled())
@@ -288,9 +221,89 @@ impl SettingsWindowView {
                         let _ = owner.update(cx, |owner, cx| {
                             owner.save_fonts(FontPreference::default(), cx);
                         });
-                    })
-            },
-        ));
-        items
+                    });
+                v_flex()
+                    .relative()
+                    .w_full()
+                    .gap_4()
+                    .child(reset)
+                    .children(roles.iter().map(
+                        |&(
+                            (font_zh, font_en),
+                            (size_zh, size_en),
+                            (sample_zh, sample_en),
+                            ref select,
+                            ref input,
+                            ref family,
+                            size,
+                        )| {
+                            let family = family.clone();
+                            let font_label = tr(language, font_zh, font_en);
+                            let size_label = tr(language, size_zh, size_en);
+                            settings_form(options)
+                                .child(
+                                    Field::new()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .label(font_label)
+                                        .child(
+                                            form_control(Select::new(select), options.size())
+                                                .w_full()
+                                                .min_w_0()
+                                                .disabled(options.is_disabled())
+                                                .accessibility_label(font_label)
+                                                .empty(move |_, _| {
+                                                    list_surface::search_empty(tr(
+                                                        language,
+                                                        "没有匹配的字体",
+                                                        "No matching fonts",
+                                                    ))
+                                                })
+                                                .search_placeholder(tr(
+                                                    language,
+                                                    "搜索字体",
+                                                    "Search fonts",
+                                                )),
+                                        )
+                                        .description_fn(move |_, _| {
+                                            div()
+                                                .font_family(family.clone())
+                                                .text_size(px(f32::from(size)))
+                                                .whitespace_normal()
+                                                .child(tr(language, sample_zh, sample_en))
+                                        }),
+                                )
+                                .child(
+                                    Field::new()
+                                        .flex_none()
+                                        .w(rems(11.))
+                                        .label(format!("{size_label} · px"))
+                                        .child(
+                                            form_control(NumberInput::new(input), options.size())
+                                                .w_full()
+                                                .accessibility_label(size_label)
+                                                .disabled(options.is_disabled()),
+                                        ),
+                                )
+                        },
+                    ))
+            })
+            .keywords(
+                terms
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|(zh, en)| [zh, en])
+                    .chain([
+                        "px",
+                        "字体预览",
+                        "Font preview",
+                        "恢复默认",
+                        "Reset to defaults",
+                        "重置字体",
+                        "Reset fonts",
+                    ]),
+            )
+            .disabled(pending),
+        ]
     }
 }

@@ -25,6 +25,7 @@ dependencies = [
  "png",
  "raw-window-handle",
  "resvg",
+ "rust-i18n",
  "tempfile",
  "tracing",
  "tracing-subscriber",

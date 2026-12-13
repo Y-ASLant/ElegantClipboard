@@ -1,5 +1,7 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{settings_actions, settings_field, settings_form};
+use super::settings_fields::{
+    settings_actions, settings_field, settings_form, settings_primary_button,
+};
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
 use gpui_kit::component::{input::NumberInput, setting::SettingItem};
@@ -83,7 +85,7 @@ impl SettingsWindowView {
         let save = ("保存保留策略", "Save retention policy");
         let terms = fields.each_ref().map(|(title, _)| *title);
         vec![
-            SettingItem::render(move |options, _, _| {
+            SettingItem::render(move |options, _, cx| {
                 let form =
                     settings_form(options).children(fields.iter().map(|&((zh, en), ref input)| {
                         let label = tr(language, zh, en);
@@ -105,11 +107,9 @@ impl SettingsWindowView {
                     })
                     .child(
                         settings_actions().child(
-                            Button::new("save-retention")
-                                .primary()
+                            settings_primary_button("save-retention", save_disabled, cx)
                                 .with_size(options.size())
                                 .label(tr(language, save.0, save.1))
-                                .disabled(save_disabled)
                                 .on_click(move |_, window, cx| {
                                     let _ = settings.update(cx, |view, cx| {
                                         view.request_retention_save(window, cx)

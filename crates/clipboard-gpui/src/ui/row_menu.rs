@@ -21,7 +21,7 @@ pub(super) fn history_menu_item(
         HistoryMenuAction::Copy | HistoryMenuAction::CopyPath => IconName::Copy,
         HistoryMenuAction::CopyAsFile | HistoryMenuAction::SaveAs(_) => IconName::File,
         HistoryMenuAction::Reveal => IconName::ExternalLink,
-        HistoryMenuAction::Translate => IconName::FileText,
+        HistoryMenuAction::Translate => IconName::Languages,
         HistoryMenuAction::ToggleFavorite => IconName::Heart,
         HistoryMenuAction::TogglePin { .. } => IconName::Pin,
         HistoryMenuAction::MoveToGroup => IconName::Folder,

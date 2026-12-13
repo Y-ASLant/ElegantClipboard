@@ -1,0 +1,6 @@
+_version: 2
+component:
+  Settings:
+    no_results_description:
+      zh-CN: ""
+      en: ""

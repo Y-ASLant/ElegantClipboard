@@ -1,6 +1,7 @@
 use super::super::settings_common::{form_control, owner_state, settings_description};
 use super::super::settings_fields::{
     add_setting_keywords, segments, settings_actions, settings_field, settings_form,
+    settings_primary_button,
 };
 use super::super::translation_events::{TranslationUi, translation_error};
 use super::super::*;
@@ -74,6 +75,13 @@ impl SettingsWindowView {
                                 .min_w_0()
                                 .disabled(options.is_disabled())
                                 .accessibility_label(provider_label_text)
+                                .empty(move |_, _| {
+                                    list_surface::search_empty(tr(
+                                        language,
+                                        "没有匹配的服务",
+                                        "No matching providers",
+                                    ))
+                                })
                                 .search_placeholder(tr(language, "搜索服务", "Search providers")),
                         ),
                     )
@@ -157,6 +165,13 @@ impl SettingsWindowView {
                                 .min_w_0()
                                 .disabled(options.is_disabled())
                                 .accessibility_label(label)
+                                .empty(move |_, _| {
+                                    list_surface::search_empty(tr(
+                                        language,
+                                        "没有匹配的语言",
+                                        "No matching languages",
+                                    ))
+                                })
                                 .search_placeholder(tr(language, "搜索语言", "Search languages")),
                         )
                     }))
@@ -387,15 +402,16 @@ impl SettingsWindowView {
                                 }),
                         )
                         .child(
-                            Button::new("translation-save")
-                                .primary()
-                                .with_size(options.size())
-                                .label(save_label)
-                                .disabled(busy || shortcuts_pending || !dirty || listening)
-                                .on_click(move |_, _, cx| {
-                                    let _ =
-                                        save.update(cx, |view, cx| view.save_translation_form(cx));
-                                }),
+                            settings_primary_button(
+                                "translation-save",
+                                busy || shortcuts_pending || !dirty || listening,
+                                cx,
+                            )
+                            .with_size(options.size())
+                            .label(save_label)
+                            .on_click(move |_, _, cx| {
+                                let _ = save.update(cx, |view, cx| view.save_translation_form(cx));
+                            }),
                         ),
                 )
         })

@@ -137,14 +137,9 @@ impl ListDelegate for RunningApps {
         let message = if self.query.is_empty() {
             tr(language, "未找到运行中的应用", "No running apps found")
         } else {
-            tr(language, "无匹配应用", "No matching apps")
+            tr(language, "没有匹配的应用", "No matching apps")
         };
-        h_flex()
-            .size_full()
-            .justify_center()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(message)
+        list_surface::search_empty(message).size_full()
     }
 
     fn render_item(
@@ -342,15 +337,17 @@ pub(super) fn open(picker: &Picker, window: &mut Window, cx: &mut App) {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        Button::new("app-picker-add")
-                            .primary()
-                            .label(if count == 0 {
-                                SharedString::from(add_label)
-                            } else {
-                                format!("{add_label} ({count})").into()
-                            })
-                            .disabled(pending || count == 0 || error.is_some())
-                            .on_click(move |_, window, cx| add_selected(&add, window, cx)),
+                        settings_fields::settings_primary_button(
+                            "app-picker-add",
+                            pending || count == 0 || error.is_some(),
+                            cx,
+                        )
+                        .label(if count == 0 {
+                            SharedString::from(add_label)
+                        } else {
+                            format!("{add_label} ({count})").into()
+                        })
+                        .on_click(move |_, window, cx| add_selected(&add, window, cx)),
                     ),
             )
     });

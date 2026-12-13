@@ -186,7 +186,15 @@ impl ClipboardView {
                 cx,
             )
         };
-        let surface = card.surface(drag_visual::CardSurface::History { background, border }, cx);
+        let inline_translation = self.translation.inline_for(item);
+        let surface = card.surface(
+            drag_visual::CardSurface::History {
+                background,
+                border,
+                translated: inline_translation.is_some(),
+            },
+            cx,
+        );
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
         let drag_enabled = !self.reorder_pending && !self.history.loading && !self.batch_mode;
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
@@ -194,13 +202,13 @@ impl ClipboardView {
         let card_padding = visual::card_padding(self.display.value.card_density);
         let last = index + 1 == self.history.items.len();
         let row_height = self.row_sizes[index].height;
-        let inline_translation = self.translation.inline_for(item);
-        let translation_open = inline_translation.is_some();
-        let trailing = px(visual::last_row_extra(self.display.value.card_density));
-        let source_height = if let Some(state) = inline_translation {
-            row_height - state.height() - if last { trailing } else { px(0.) }
-        } else {
-            row_height
+        let bottom = px(if last { PAGE_PADDING } else { card_spacing });
+        let (source_height, source_bottom) = match inline_translation {
+            Some(state) => (
+                row_height - state.height(self.fonts.value.card_font_size) - bottom,
+                px(0.),
+            ),
+            None => (row_height, bottom),
         };
         let entity = cx.entity();
         let card_flash = self
@@ -237,11 +245,7 @@ impl ClipboardView {
             .h(source_height)
             .px(px(PAGE_PADDING))
             .pt(px(card_spacing))
-            .pb(px(if last && !translation_open {
-                PAGE_PADDING
-            } else {
-                card_spacing
-            }))
+            .pb(source_bottom)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.close_history_menu(cx);
@@ -316,11 +320,7 @@ impl ClipboardView {
                         .absolute()
                         .left(px(3.))
                         .top(px(card_spacing))
-                        .bottom(px(if last && !translation_open {
-                            PAGE_PADDING
-                        } else {
-                            card_spacing
-                        }))
+                        .bottom(source_bottom)
                         .w(px(4.))
                         .rounded_full()
                         .bg(locate_color),
@@ -362,7 +362,8 @@ impl ClipboardView {
             .when(live_drag_source, |row| row.opacity(0.))
             .child(source)
             .when_some(inline_translation, |row, state| {
-                row.child(self.inline_translation_panel(id, last, state, cx))
+                row.pb(bottom)
+                    .child(self.inline_translation_panel(id, state, border, cx))
             });
         let positioned = if let Some(offset) = self
             .reorder_offsets

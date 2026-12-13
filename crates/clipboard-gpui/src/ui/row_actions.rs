@@ -85,7 +85,7 @@ impl ClipboardView {
     /// 卡片操作栏的公共按钮构造：ghost 小图标按钮，
     /// tooltip 与无障碍标签共用同一文案，点击时拦截冒泡。
     #[allow(clippy::too_many_arguments)]
-    fn action_button(
+    pub(super) fn action_button(
         &self,
         name: &'static str,
         id: i64,
@@ -237,7 +237,7 @@ impl ClipboardView {
                 bar.child(self.action_button(
                     "translate",
                     id,
-                    IconName::FileText,
+                    gpui_kit::assets::IconName::Languages,
                     if translation_open {
                         tr(self.language, "收起译文", "Hide translation")
                     } else {

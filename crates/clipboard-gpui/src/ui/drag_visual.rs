@@ -22,7 +22,7 @@ impl PinMarker {
                 let em = cx.theme().font_size;
                 Self::Swallowtail {
                     inset: (em * 0.875).max(crate::card_radius::card_radius(cx)),
-                    size: size(em * 0.6875, em * 1.25),
+                    size: size(em * 0.8, em * 1.45),
                 }
             }
             PinMarkerStyle::FoldedCorner => Self::FoldedCorner {
@@ -239,7 +239,11 @@ pub(super) struct HistoryCardSnapshot {
 }
 
 pub(super) enum CardSurface {
-    History { background: Hsla, border: Hsla },
+    History {
+        background: Hsla,
+        border: Hsla,
+        translated: bool,
+    },
     Drag(Option<&'static str>),
     Sample,
 }
@@ -440,8 +444,17 @@ impl HistoryCardSnapshot {
 
     pub(super) fn surface(&self, surface: CardSurface, cx: &App) -> Div {
         let preview = matches!(surface, CardSurface::Drag(_));
+        let translated = matches!(
+            surface,
+            CardSurface::History {
+                translated: true,
+                ..
+            }
+        );
         let (background, border, drop_hint) = match surface {
-            CardSurface::History { background, border } => (background, border, None),
+            CardSurface::History {
+                background, border, ..
+            } => (background, border, None),
             CardSurface::Drag(hint) => (
                 cx.theme().popover,
                 if self.selected {
@@ -483,6 +496,7 @@ impl HistoryCardSnapshot {
             .group("")
             .p(px(padding))
             .rounded(crate::card_radius::card_radius(cx))
+            .when(translated, |card| card.rounded_b(px(0.)))
             .overflow_hidden()
             .border(px(visual::BORDER_WIDTH))
             .border_color(border)

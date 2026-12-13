@@ -2,6 +2,20 @@ use super::*;
 use crate::state::HistoryItems;
 use std::ops::Range;
 
+pub(super) fn card_text_lines(
+    text: &str,
+    max_lines: u8,
+    font_size: f32,
+    thumbnail_width: f32,
+) -> u8 {
+    let mut width = visual::TEXT_COLUMNS_PER_LINE as f32 * visual::TEXT_BODY / 2.;
+    if thumbnail_width > 0. {
+        width -= thumbnail_width + visual::SPACE_3;
+    }
+    let columns = (width / (font_size / 2.)).ceil() as usize;
+    visual::capped_preview_lines(text, max_lines, columns)
+}
+
 fn history_row_height(
     item: &DbClipboardItem,
     display: DisplayPreference,
@@ -20,15 +34,11 @@ fn history_row_height(
         1
     } else {
         // The thumbnail shares the title row; the note marker lives in the footer.
-        let mut width = visual::TEXT_COLUMNS_PER_LINE as f32 * visual::TEXT_BODY / 2.;
-        if thumbnail_width > 0. {
-            width -= thumbnail_width + visual::SPACE_3;
-        }
-        let columns = (width / (font_size / 2.)).ceil() as usize;
-        visual::capped_preview_lines(
+        card_text_lines(
             note.or(item.preview.as_deref()).unwrap_or_default(),
             display.card_max_lines,
-            columns,
+            font_size,
+            thumbnail_width,
         )
     };
     let mut text_height = f32::from(title_lines) * font_size * visual::COPY_LINE_HEIGHT;
@@ -86,7 +96,8 @@ impl ClipboardView {
             .and_then(|item| item.as_ref())
             .and_then(|item| self.translation.inline_for(item))
         {
-            bottom -= state.height();
+            bottom -= state.height(self.fonts.value.card_font_size)
+                + px(visual::card_spacing(self.display.value.card_density));
         }
         Some(top..bottom)
     }
@@ -99,9 +110,9 @@ impl ClipboardView {
             self.fonts.value.card_font_size,
             &self.row_search,
             |item| {
-                self.translation
-                    .inline_for(item)
-                    .map_or(px(0.), |state| state.height())
+                self.translation.inline_for(item).map_or(px(0.), |state| {
+                    state.height(self.fonts.value.card_font_size)
+                })
             },
         );
         self.drag_motion = DragMotionState::default();

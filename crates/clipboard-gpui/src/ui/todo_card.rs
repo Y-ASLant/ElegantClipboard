@@ -169,41 +169,6 @@ impl MemoSource {
     }
 }
 
-pub(super) fn todo_empty(message: &str, cx: &App) -> Div {
-    div()
-        .flex_1()
-        .min_h_0()
-        .px(px(visual::SPACE_6))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(visual::SPACE_3))
-        .child(
-            div()
-                .size(px(48.))
-                .rounded(cx.theme().radius_lg)
-                .bg(cx.theme().muted)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::CircleCheck)
-                        .size(px(visual::SPACE_6))
-                        .text_color(cx.theme().muted_foreground),
-                ),
-        )
-        .child(
-            div()
-                .max_w(px(320.))
-                .text_size(px(visual::TEXT_BODY))
-                .text_center()
-                .line_height(relative(1.5))
-                .text_color(cx.theme().muted_foreground)
-                .child(message.to_owned()),
-        )
-}
-
 impl ClipboardView {
     pub(super) fn close_memo_preview(&mut self, cx: &mut Context<Self>) -> bool {
         if self.memo_preview.take().is_none() {

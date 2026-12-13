@@ -136,37 +136,8 @@ impl ClipboardView {
             .when(self.history.items.is_empty(), |container| {
                 let (empty_icon, empty_message) = empty;
                 container.child(
-                    div()
+                    list_surface::list_empty(empty_icon, empty_message)
                         .size_full()
-                        .px(px(visual::SPACE_6))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(visual::SPACE_3))
-                        .child(
-                            div()
-                                .size(px(48.))
-                                .rounded(cx.theme().radius_lg)
-                                .bg(cx.theme().muted)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(empty_icon)
-                                        .size(px(visual::SPACE_6))
-                                        .text_color(cx.theme().muted_foreground),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(320.))
-                                .text_size(px(visual::TEXT_BODY))
-                                .text_center()
-                                .line_height(relative(1.5))
-                                .text_color(cx.theme().muted_foreground)
-                                .child(empty_message),
-                        )
                         .when(self.history_reply_missed, |empty| {
                             empty.child(
                                 Button::new("history-retry")
