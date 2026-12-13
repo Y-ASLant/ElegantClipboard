@@ -410,12 +410,6 @@ impl ClipboardView {
                     this.select_todo(id, cx);
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.prepare_memo_drag(id, cx);
-                }),
-            )
             .when_some(document, |row, document| {
                 row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.toggle_memo_preview(id, &document, window, cx);

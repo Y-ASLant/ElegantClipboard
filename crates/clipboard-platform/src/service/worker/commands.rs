@@ -93,13 +93,16 @@ impl Worker {
                 self.send_event(Event::SavedAs { id, result })?;
                 return Ok(());
             }
-            Command::PrepareExternalDrag { id, token } => {
-                let result = self
-                    .history
-                    .item(id)
-                    .and_then(|item| crate::external_drag::prepare_external_drag(&item))
-                    .map_err(|error| error.to_string());
-                return self.send_event(Event::ExternalDragPrepared { id, token, result });
+            Command::PrepareExternalDrag {
+                ids,
+                files_only,
+                token,
+            } => {
+                let result =
+                    crate::drag_content::DragContent::load(&self.history, &ids, files_only)
+                        .and_then(crate::external_drag::prepare_content)
+                        .map_err(|error| format!("{error:#}"));
+                return self.send_event(Event::ExternalDragPrepared { token, result });
             }
             Command::Copy { id, mode, purpose } => return self.handle_copy(id, mode, purpose),
             Command::RestoreStashedClipboard {
@@ -295,6 +298,13 @@ impl Worker {
                     enabled,
                     Preferences::set_auto_reset_state,
                     Event::AutoResetStateSaved,
+                );
+            }
+            Command::SetDragAutoHide(enabled) => {
+                return self.save_setting(
+                    enabled,
+                    Preferences::set_drag_auto_hide,
+                    Event::DragAutoHideSaved,
                 );
             }
             Command::SetSearchAutoFocus(enabled) => {

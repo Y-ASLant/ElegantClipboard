@@ -1,4 +1,4 @@
-use super::PreparedExternalDrag;
+use super::{PreparedExternalDrag, payload::GlobalFormat};
 use std::{
     mem::ManuallyDrop,
     sync::atomic::{AtomicUsize, Ordering},
@@ -33,7 +33,7 @@ pub(super) fn data_object(payload: PreparedExternalDrag) -> IDataObject {
 }
 
 enum DragData<'a> {
-    Global(&'a [u8]),
+    Global(&'a GlobalFormat),
     Stream(&'a [u8]),
 }
 
@@ -72,7 +72,7 @@ impl DragDataObject {
 impl IDataObject_Impl for DragDataObject_Impl {
     fn GetData(&self, format: *const FORMATETC) -> Result<STGMEDIUM> {
         let bytes = match self.lookup(format)? {
-            DragData::Global(bytes) => bytes,
+            DragData::Global(format) => format.bytes()?,
             DragData::Stream(bytes) => {
                 // 每次请求独立的读取位置，接收方通过 ReleaseStgMedium 释放流。
                 let stream = unsafe { SHCreateMemStream(Some(bytes)) }.ok_or(E_OUTOFMEMORY)?;

@@ -4,6 +4,7 @@ use super::{
     external_drag::{self, ExternalDragOptions, ExternalDragOutcome},
     x11::X11,
 };
+use crate::drag_auto_hide::AutoHide;
 use anyhow::{Result, bail};
 use std::time::{Duration, Instant};
 use x11rb::{
@@ -168,6 +169,8 @@ pub(super) fn run(
     let mut accepted = false;
     let mut pending = false;
     let mut release = ReleaseLatch::default();
+    let mut auto_hide = AutoHide::default();
+    let mut hidden: Option<external_drag::HiddenSource> = None;
     let mut dropped = None;
     let mut timestamp = 0;
     let mut last_position = None;
@@ -195,6 +198,9 @@ pub(super) fn run(
                                 if current.is_some_and(|target| target.version < 5)
                                     || (data[1] & 1 != 0 && data[2] == atoms.copy)
                                 {
+                                    if let Some(panel) = &hidden {
+                                        panel.dropped();
+                                    }
                                     ExternalDragOutcome::Dropped
                                 } else {
                                     ExternalDragOutcome::Cancelled
@@ -245,6 +251,15 @@ pub(super) fn run(
                 } else {
                     ExternalDragOutcome::ReleasedInSource
                 });
+            }
+            // Re-entry above ends XDND. Only time the still-held outside part;
+            // waiting for XdndStatus or XdndFinished must not start hiding.
+            if options.auto_hide
+                && !was_released
+                && hidden.is_none()
+                && auto_hide.observe(true, pointer.left_button_down, Instant::now()) == Some(true)
+            {
+                hidden = Some(external_drag::HiddenSource::hide(options.source_window)?);
             }
             if let Some(preview) = options.preview_window {
                 x.connection

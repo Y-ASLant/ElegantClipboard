@@ -1,5 +1,5 @@
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetDoubleClickTime, VK_SHIFT,
+    GetAsyncKeyState, GetDoubleClickTime, VK_CONTROL, VK_SHIFT,
 };
 use std::time::Duration;
 
@@ -9,6 +9,10 @@ pub(crate) fn double_click_interval() -> Duration {
 
 pub(crate) fn shift_pressed() -> bool {
     unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+pub(crate) fn control_pressed() -> bool {
+    unsafe { GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0 }
 }
 
 /// Read accessibility preferences without changing any system setting.

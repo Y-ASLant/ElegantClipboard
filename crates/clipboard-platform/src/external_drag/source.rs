@@ -28,6 +28,7 @@ pub(super) struct DragSource {
     // Window-handle bits. `HWND` is `*mut c_void` in windows 0.101 and is not
     // `Send`, but `#[implement]` requires `Send + Sync`.
     pub foreground: isize,
+    pub cancelled: Arc<AtomicBool>,
     pub rect: RECT,
     pub has_left: AtomicBool,
     pub returned: Arc<Mutex<Option<ExternalDragOutcome>>>,
@@ -37,9 +38,12 @@ pub(super) struct DragSource {
 }
 
 impl DragSource {
-    fn update_preview(&self, pointer: DragPointerState) -> bool {
-        // Keep native preview updates from unwinding through the COM ABI.
+    fn update_visuals(&self, pointer: DragPointerState) -> bool {
+        // Keep native window updates from unwinding through the COM ABI.
         let result = catch_unwind(AssertUnwindSafe(|| {
+            if self.options.auto_hide {
+                super::auto_hide::observe(pointer);
+            }
             if let Some(hwnd) = self.options.preview_window {
                 let position = (
                     pointer.x.saturating_sub(self.options.preview_offset.0),
@@ -61,7 +65,7 @@ impl DragSource {
     }
 
     pub(super) fn continue_at(&self, escape: bool, pointer: DragPointerState) -> HRESULT {
-        if escape || self.failed.load(Ordering::Relaxed) {
+        if escape || self.cancelled.load(Ordering::Relaxed) || self.failed.load(Ordering::Relaxed) {
             return DRAGDROP_S_CANCEL;
         }
         let inside = contains(self.rect, pointer);
@@ -88,6 +92,7 @@ impl DragSource {
 impl IDropSource_Impl for DragSource_Impl {
     fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
         if escape.as_bool()
+            || super::drag_escape_pressed()
             || self.failed.load(Ordering::Relaxed)
             || foreground_changed(HWND(self.foreground as *mut _))
         {
@@ -98,14 +103,14 @@ impl IDropSource_Impl for DragSource_Impl {
             return DRAGDROP_S_CANCEL;
         };
         pointer.left_button_down = keys.0 & MK_LBUTTON.0 != 0;
-        if !self.update_preview(pointer) {
+        if !self.update_visuals(pointer) {
             return DRAGDROP_S_CANCEL;
         }
         self.continue_at(false, pointer)
     }
     fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
         if let Ok(pointer) = poll_drag_pointer() {
-            self.update_preview(pointer);
+            self.update_visuals(pointer);
         }
         DRAGDROP_S_USEDEFAULTCURSORS
     }

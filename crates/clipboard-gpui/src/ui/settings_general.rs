@@ -31,6 +31,18 @@ impl SettingsWindowView {
                 },
             },
             BehaviorSwitch {
+                label: ("拖出时自动隐藏窗口", "Auto-hide window on drag out"),
+                search_terms: None,
+                read: |state| {
+                    (
+                        state.drag_auto_hide.value,
+                        state.drag_auto_hide.pending || crate::capabilities::wayland_session(),
+                    )
+                },
+                command: Command::SetDragAutoHide,
+                on_sent: |owner| owner.drag_auto_hide.pending = true,
+            },
+            BehaviorSwitch {
                 label: ("粘贴后关闭窗口", "Close after paste"),
                 search_terms: None,
                 read: |state| {

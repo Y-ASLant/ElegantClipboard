@@ -4,7 +4,7 @@ mod config;
 mod providers;
 mod selection;
 
-pub use config::TranslationConfig;
+pub use config::{LlmConfig, TranslationConfig};
 pub(crate) use selection::read_selection;
 pub use selection::selection_supported;
 
@@ -17,17 +17,28 @@ pub enum TranslationProvider {
     GoogleApi,
     Baidu,
     DeepLx,
-    OpenAi,
+    Llm(LlmProtocol),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LlmProtocol {
+    ChatCompletions,
+    Responses,
+    Anthropic,
+    Gemini,
 }
 
 impl TranslationProvider {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Microsoft,
         Self::GoogleFree,
         Self::GoogleApi,
         Self::Baidu,
         Self::DeepLx,
-        Self::OpenAi,
+        Self::Llm(LlmProtocol::ChatCompletions),
+        Self::Llm(LlmProtocol::Responses),
+        Self::Llm(LlmProtocol::Anthropic),
+        Self::Llm(LlmProtocol::Gemini),
     ];
 
     fn key(self) -> &'static str {
@@ -37,7 +48,10 @@ impl TranslationProvider {
             Self::GoogleApi => "google_api",
             Self::Baidu => "baidu",
             Self::DeepLx => "deeplx",
-            Self::OpenAi => "openai",
+            Self::Llm(LlmProtocol::ChatCompletions) => "openai",
+            Self::Llm(LlmProtocol::Responses) => "openai_responses",
+            Self::Llm(LlmProtocol::Anthropic) => "anthropic",
+            Self::Llm(LlmProtocol::Gemini) => "gemini",
         }
     }
 }
@@ -122,6 +136,7 @@ pub enum TranslationError {
     MissingCredentials,
     MissingEndpoint,
     InvalidEndpoint,
+    InvalidModel,
     InvalidProxy,
     InvalidLanguages,
     Network,
@@ -149,6 +164,7 @@ impl fmt::Display for TranslationError {
             Self::InvalidEndpoint => {
                 "Use a valid HTTP(S) translation endpoint without URL credentials or a fragment"
             }
+            Self::InvalidModel => "Check the Gemini model ID and the model in the endpoint",
             Self::InvalidProxy => "Check the translation proxy settings",
             Self::InvalidLanguages => "Choose a target language different from the source language",
             Self::Network => "Could not reach the translation provider",

@@ -1,8 +1,8 @@
-//! 24-bit BI_RGB `CF_DIB`, encoded before a paste or drag consumer asks for it.
+//! 24-bit BI_RGB `CF_DIB`: prepared before paste, rendered on request for OLE drops.
 //!
 //! QQ reads `CF_DIB` on its UI thread. A 32-bit BI_RGB bitmap stores alpha in
 //! the high byte, which that path treats as a corrupt bitmap and freezes on.
-//! A deferred bitmap blocks the same thread until decoding finishes.
+//! File-first drag targets need no bitmap conversion.
 use anyhow::{Context, Result, bail};
 use clipboard_core::{MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
 use image::ImageDecoder;

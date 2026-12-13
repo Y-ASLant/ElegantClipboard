@@ -99,7 +99,17 @@ impl SettingsWindowView {
                             )),
                     )
             })
-            .keywords(["翻译服务", "Translation provider", "代理模式", "Proxy mode"])
+            .keywords([
+                "翻译服务",
+                "Translation provider",
+                "代理模式",
+                "Proxy mode",
+                "OpenAI Chat Completions",
+                "OpenAI Responses",
+                "Anthropic Messages",
+                "Claude",
+                "Gemini generateContent",
+            ])
             .disabled(saving),
         ];
         let provider_fields: &[Field] = match form.provider {
@@ -107,19 +117,14 @@ impl SettingsWindowView {
             TranslationProvider::GoogleApi => &[Field::GoogleApiKey],
             TranslationProvider::Baidu => &[Field::BaiduAppId, Field::BaiduSecretKey],
             TranslationProvider::DeepLx => &[Field::DeepLxEndpoint],
-            TranslationProvider::OpenAi => &[
-                Field::OpenAiEndpoint,
-                Field::OpenAiModel,
-                Field::OpenAiApiKey,
-            ],
+            TranslationProvider::Llm(protocol) => &Field::llm(protocol),
         };
         // Provider changes can reuse a row index. Retain the input per credential
         // so a field can never inherit another credential's setter or text.
-        items.extend(
-            provider_fields
-                .iter()
-                .map(|&field| self.translation_text_item(field, saving)),
-        );
+        items.extend(provider_fields.iter().map(|&field| match field {
+            Field::Model(protocol) => self.translation_model_item(protocol, saving, cx),
+            _ => self.translation_text_item(field, saving),
+        }));
         if form.proxy == ProxyMode::Custom {
             items.push(self.translation_text_item(Field::ProxyUrl, saving));
         }

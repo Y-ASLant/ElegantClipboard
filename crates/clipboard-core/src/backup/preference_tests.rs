@@ -8,7 +8,6 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let history = History::open(dir.path().join("source.db"))?;
     let preferences = Preferences::new(&history.db);
-    assert!(preferences.snapshot()?.panel_keyboard_capture);
     let mut expected = PreferenceSnapshot {
         theme: ThemePreference::Dark,
         theme_color: ThemeColor::VibrantOrange,
@@ -25,11 +24,12 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
         language: LanguagePreference::English,
         global_shortcuts_enabled: false,
         hotkey: HotkeyPreference::Shortcut("Ctrl+Shift+F8".into()),
-        panel_keyboard_capture: false,
+        panel_keyboard_capture: !preferences.panel_keyboard_capture()?,
         paused: true,
         window_size: Some(WindowSizePreference::new(900, 700).unwrap()),
         persist_window_size: true,
         auto_reset_state: true,
+        drag_auto_hide: true,
         search_auto_focus: true,
         search_auto_clear: false,
         paste_close_window: false,
@@ -125,6 +125,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     preferences.set_window_size(expected.window_size.unwrap())?;
     preferences.set_persist_window_size(expected.persist_window_size)?;
     preferences.set_auto_reset_state(expected.auto_reset_state)?;
+    preferences.set_drag_auto_hide(expected.drag_auto_hide)?;
     preferences.set_search_auto_focus(expected.search_auto_focus)?;
     preferences.set_search_auto_clear(expected.search_auto_clear)?;
     preferences.set_paste_close_window(expected.paste_close_window)?;

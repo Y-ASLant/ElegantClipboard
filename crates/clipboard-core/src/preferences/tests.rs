@@ -196,6 +196,8 @@ fn window_behavior_defaults_and_persists_without_restoring_disabled_size() -> Re
     let db = Database::new(path)?;
     let preferences = Preferences::new(&db);
     assert!(!preferences.persist_window_size()?);
+    SettingsRepository::new(&db).set(DRAG_AUTO_HIDE_KEY, "invalid")?;
+    assert!(!preferences.drag_auto_hide()?);
     assert!(preferences.auto_reset_state()?);
     assert!(preferences.search_auto_focus()?);
     assert!(!preferences.search_auto_clear()?);

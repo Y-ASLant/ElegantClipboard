@@ -77,30 +77,49 @@ impl CardDrag {
     }
 }
 
-pub(super) struct DragPreparation {
-    id: i64,
-    token: u64,
-    result: Option<Result<PreparedExternalDrag, String>>,
+enum DragPreparation {
+    Internal,
+    Requested,
+    Prepared(Result<PreparedExternalDrag, String>),
 }
 
 pub(super) struct CardDragSession {
     token: u64,
     drag: CardDrag,
     native_active: bool,
+    preparation: DragPreparation,
 }
 
 impl ClipboardView {
     #[cfg(target_os = "linux")]
-    pub(super) fn wayland_drag_payload(&self, drag: &HistoryDrag) -> Option<ExternalDragPayload> {
-        let prepared = self
-            .drag_preparation
-            .as_ref()
-            .filter(|prepared| prepared.id == drag.id)?;
-        let payload = prepared.result.as_ref()?.as_ref().ok()?;
-        let paths = payload.file_paths()?;
-        Some(ExternalDragPayload::Files(FileDragPaths::new(
-            paths.iter().map(|path| (path.clone(), path.is_dir())),
-        )))
+    pub(super) fn wayland_drag_payload(
+        &mut self,
+        drag: &HistoryDrag,
+        cx: &mut Context<Self>,
+    ) -> Option<ExternalDragPayload> {
+        // GPUI invokes this once, synchronously, on leaving a Wayland window.
+        if !self.valid_drag(drag) {
+            return None;
+        }
+        let files = self.drag_ids(drag).and_then(|ids| {
+            self.service
+                .wayland_drag_files(&ids, drag.files_only.get())
+                .map_err(|error| format!("{error:#}"))
+        });
+        match files {
+            Ok(files) => {
+                let files = drag.wayland_files.get_or_init(|| Rc::new(files));
+                Some(ExternalDragPayload::Files(FileDragPaths::new(
+                    files.entries(),
+                )))
+            }
+            Err(error) => {
+                self.set_feedback_message(error);
+                self.is_error = true;
+                cx.notify();
+                None
+            }
+        }
     }
     pub(super) fn card_drag_active(&self, cx: &App) -> bool {
         self.external_drag.is_some() || cx.has_active_drag()
@@ -140,27 +159,48 @@ impl ClipboardView {
             .is_some_and(|session| session.native_active)
     }
 
-    fn reset_drag_preparation(&mut self, id: i64) -> u64 {
-        self.drag_token = self.drag_token.wrapping_add(1);
-        let token = self.drag_token;
-        self.drag_preparation = Some(DragPreparation {
-            id,
-            token,
-            result: None,
-        });
-        token
+    fn drag_ids(&self, drag: &HistoryDrag) -> Result<Vec<i64>, String> {
+        if drag.batch_count == 0 {
+            return Ok(vec![drag.id]);
+        }
+        let ids = self.selected_in_list_order();
+        if ids.len() != drag.batch_count || !ids.contains(&drag.id) {
+            return Err(tr(
+                self.language,
+                "所选记录已变化，请重新拖动",
+                "Selection changed; drag again.",
+            )
+            .into());
+        }
+        Ok(ids)
     }
 
-    pub(super) fn prepare_memo_drag(&mut self, id: i64, cx: &mut Context<Self>) -> u64 {
-        let token = self.reset_drag_preparation(id);
-        cx.notify();
-        token
-    }
-
-    pub(super) fn prepare_card_drag(&mut self, id: i64, cx: &mut Context<Self>) -> u64 {
-        let token = self.reset_drag_preparation(id);
-        self.send(Command::PrepareExternalDrag { id, token }, cx);
-        token
+    fn external_payload(
+        &mut self,
+        drag: &HistoryDrag,
+    ) -> Result<Option<PreparedExternalDrag>, String> {
+        let Some(session) = &self.external_drag else {
+            return Ok(None);
+        };
+        match &session.preparation {
+            DragPreparation::Internal => {
+                let token = session.token;
+                let ids = self.drag_ids(drag)?;
+                self.service
+                    .send(Command::PrepareExternalDrag {
+                        ids,
+                        files_only: drag.files_only.get(),
+                        token,
+                    })
+                    .map_err(|error| error.to_string())?;
+                if let Some(session) = &mut self.external_drag {
+                    session.preparation = DragPreparation::Requested;
+                }
+                Ok(None)
+            }
+            DragPreparation::Requested => Ok(None),
+            DragPreparation::Prepared(result) => result.clone().map(Some),
+        }
     }
 
     pub(super) fn begin_card_drag(
@@ -175,7 +215,7 @@ impl ClipboardView {
             return false;
         };
         #[cfg(windows)]
-        let input = native::DragInput::start(source);
+        let input = native::DragInput::start(source, self.key_interceptor.as_ref());
         let dimensions = drag.size();
         if dimensions.width <= px(0.) || dimensions.height <= px(0.) {
             return false;
@@ -186,22 +226,21 @@ impl ClipboardView {
             (f32::from(cursor_offset.y) * scale).round() as i32,
         );
         let display_id = window.display(cx).map(|display| display.id());
-        let id = drag.id();
-        let token = match self
-            .drag_preparation
-            .as_ref()
-            .filter(|prepared| prepared.id == id)
-        {
-            Some(prepared) => prepared.token,
-            None => match &drag {
-                CardDrag::History(_) => self.prepare_card_drag(id, cx),
-                CardDrag::Todo(_) => self.prepare_memo_drag(id, cx),
-            },
-        };
+        let auto_hide = self.drag_auto_hide.value
+            && self._tray.is_some()
+            && self.note_original.is_none()
+            && self.confirmation.is_none()
+            && !self.paste_state.pending()
+            && !self.paste_state.merging()
+            && !self.batch_pending
+            && !self.group_delete_pending;
+        self.drag_token = self.drag_token.wrapping_add(1);
+        let token = self.drag_token;
         self.external_drag = Some(CardDragSession {
             token,
             drag: drag.clone(),
             native_active: false,
+            preparation: DragPreparation::Internal,
         });
         self.drag_release_pending = false;
         let main = window.window_handle();
@@ -313,15 +352,12 @@ impl ClipboardView {
                         }
                         return None;
                     }
-                    let payload = if outside && drag.history().is_some() {
-                        this.drag_preparation.as_ref().filter(|prepared| prepared.token == token)
-                            .and_then(|prepared| prepared.result.clone())
+                    let payload = if outside && let Some(history) = drag.history() {
+                        match this.external_payload(history) {
+                            Ok(payload) => payload,
+                            Err(error) => { this.fail_card_drag(error, cx); return None; }
+                        }
                     } else { None };
-                    let payload = match payload {
-                        Some(Ok(payload)) => Some(payload),
-                        Some(Err(error)) => { this.fail_card_drag(error, cx); return None; }
-                        None => None,
-                    };
                     this.external_drag.as_mut()?.native_active = payload.is_some();
                     Some(payload)
                 });
@@ -342,6 +378,7 @@ impl ClipboardView {
                         source_window: source,
                         preview_window: Some(preview_hwnd),
                         preview_offset: offset,
+                        auto_hide,
                     };
                     #[cfg(target_os = "linux")]
                     let result = cx.background_executor().spawn(async move {
@@ -371,9 +408,19 @@ impl ClipboardView {
                                 }
                                 false
                             }
-                            Ok(outcome @ (ExternalDragOutcome::Cancelled | ExternalDragOutcome::Dropped)) => {
-                                if outcome == ExternalDragOutcome::Cancelled { window.release_pointer(); }
+                            Ok(ExternalDragOutcome::Cancelled) => {
+                                window.release_pointer();
                                 this.finish_external_drag(cx);
+                                false
+                            }
+                            Ok(ExternalDragOutcome::Dropped) => {
+                                if let DragPreparation::Prepared(Ok(data)) = &session.preparation {
+                                    this.service.retain_dropped_files(data);
+                                }
+                                this.finish_external_drag(cx);
+                                if auto_hide {
+                                    this.hide_window(window, cx);
+                                }
                                 false
                             }
                             Err(error) => { this.fail_card_drag(format!("{error:#}"), cx); false }
@@ -421,6 +468,9 @@ impl ClipboardView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if drag.history().is_some_and(|drag| drag.batch_count > 0) {
+            return;
+        }
         let over_favorites = drag
             .history()
             .is_some_and(|drag| self.history_favorite_drop_at(drag, pointer));
@@ -460,18 +510,18 @@ impl ClipboardView {
 
     pub(super) fn apply_external_drag_prepared(
         &mut self,
-        id: i64,
         token: u64,
         result: Result<PreparedExternalDrag, String>,
-        _cx: &mut Context<Self>,
-    ) {
-        if let Some(prepared) = self
-            .drag_preparation
+    ) -> bool {
+        let Some(session) = self
+            .external_drag
             .as_mut()
-            .filter(|prepared| prepared.id == id && prepared.token == token)
-        {
-            prepared.result = Some(result);
-        }
+            .filter(|session| session.token == token)
+        else {
+            return false;
+        };
+        session.preparation = DragPreparation::Prepared(result);
+        true
     }
 
     fn fail_card_drag(&mut self, error: String, cx: &mut Context<Self>) {
@@ -491,7 +541,6 @@ impl ClipboardView {
         self.history_drag_uses_gpui = false;
         self.favorite_drop.hovered.set(false);
         if self.external_drag.take().is_some() {
-            self.drag_preparation = None;
             self.drag_release_pending = true;
             if let Some(popup) = self.drag_preview_window {
                 let _ = popup.update(cx, |preview, _, cx| {

@@ -107,6 +107,88 @@ fn drafts_persist_but_invalid_enable_never_overwrites_saved_settings() -> anyhow
 }
 
 #[test]
+fn switching_llm_protocols_preserves_legacy_chat_and_isolates_credentials() -> anyhow::Result<()> {
+    use LlmProtocol::{Anthropic, ChatCompletions, Gemini, Responses};
+    use TranslationProvider::Llm;
+
+    let dir = tempfile::tempdir()?;
+    let db = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&db);
+    repo.set_batch(&[
+        ("translate_provider", "openai"),
+        ("translate_openai_endpoint", "http://localhost:7000/v1"),
+        ("translate_openai_api_key", "chat-key"),
+        ("translate_openai_model", "my-chat"),
+        ("translate_proxy_mode", "none"),
+    ])?;
+    let mut config = TranslationConfig::load(&repo)?;
+    assert_eq!(config.provider, Llm(ChatCompletions));
+    assert_eq!(config.openai.api_key, "chat-key");
+    assert_eq!(config.openai.endpoint, "http://localhost:7000/v1");
+    assert_eq!(config.openai.model, "my-chat");
+    config.enabled = true;
+    for protocol in [Responses, Anthropic, Gemini] {
+        config.provider = Llm(protocol);
+        assert_eq!(
+            config.save(&repo).unwrap_err().downcast_ref(),
+            Some(&TranslationError::MissingCredentials)
+        );
+        assert_eq!(
+            TranslationConfig::load(&repo)?.provider,
+            Llm(ChatCompletions)
+        );
+    }
+    let creds = |name: &str| LlmConfig {
+        endpoint: format!("https://{name}.example.com/api"),
+        api_key: format!("{name}-key"),
+        model: format!("{name}-model"),
+    };
+    config.openai_responses = creds("responses");
+    config.anthropic = creds("anthropic");
+    config.gemini = creds("gemini");
+    for protocol in [Responses, Anthropic, Gemini, ChatCompletions] {
+        config.provider = Llm(protocol);
+        config.save(&repo)?;
+        assert!(TranslationConfig::load(&repo)? == config);
+    }
+    Ok(())
+}
+
+#[test]
+fn gemini_model_cannot_rewrite_paths_or_silently_disagree_with_endpoint() {
+    let mut config = TranslationConfig {
+        provider: TranslationProvider::Llm(LlmProtocol::Gemini),
+        proxy: ProxyMode::None,
+        gemini: LlmConfig {
+            api_key: "fixture".into(),
+            ..LlmConfig::default()
+        },
+        ..TranslationConfig::default()
+    };
+    for model in [
+        "../other",
+        "model?key=x",
+        "model#fragment",
+        "models/",
+        "vendor/../other",
+        "vendor//other",
+        "vendor/%2e%2e/other",
+    ] {
+        config.gemini.model = model.into();
+        assert_eq!(
+            providers::validate(&config),
+            Err(TranslationError::InvalidModel)
+        );
+    }
+    config.gemini.endpoint = "https://example.com/models/one:generateContent".into();
+    config.gemini.model = "two".into();
+    assert_eq!(
+        providers::validate(&config),
+        Err(TranslationError::InvalidModel)
+    );
+}
+
+#[test]
 fn malformed_endpoint_errors_never_report_url_credentials() {
     let config = TranslationConfig {
         provider: TranslationProvider::DeepLx,

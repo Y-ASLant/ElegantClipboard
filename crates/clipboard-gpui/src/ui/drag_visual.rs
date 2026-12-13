@@ -525,6 +525,23 @@ pub(super) fn drag_card(dimensions: gpui_kit::Size<Pixels>, density: CardDensity
 }
 
 impl HistoryDrag {
+    pub(super) fn set_export_hint(&mut self, files_only: bool) {
+        let language = self.card.language;
+        let count = self.batch_count;
+        self.card.summary = match (count, files_only) {
+            (0, false) => return,
+            (0, true) => tr(language, "以文件拖出", "Drag as file").into(),
+            (_, true) => format!(
+                "{count} {}",
+                tr(language, "条 · 以文件拖出", "selected · as files")
+            ),
+            (_, false) => format!(
+                "{count} {}",
+                tr(language, "条 · 拖出选中项", "selected · drag out")
+            ),
+        };
+    }
+
     pub(super) fn size(&self) -> gpui_kit::Size<Pixels> {
         self.size.get()
     }

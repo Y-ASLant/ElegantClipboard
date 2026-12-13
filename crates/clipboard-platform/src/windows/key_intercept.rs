@@ -9,7 +9,11 @@ use async_channel::Sender;
 use routing::{KeyRoute, modifiers, panel_input, route_key};
 use std::{
     cell::RefCell,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
 };
 use windows::Win32::{
@@ -17,7 +21,7 @@ use windows::Win32::{
     System::{SystemInformation::GetTickCount, Threading::GetCurrentThreadId},
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        Input::KeyboardAndMouse::VIRTUAL_KEY,
+        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE},
         WindowsAndMessaging::{
             CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow,
             GetMessageW, GetWindowThreadProcessId, HC_ACTION, IsIconic, IsWindowVisible,
@@ -72,9 +76,24 @@ struct Session {
     focus: Focus,
     keyboard_scope: PanelKeyboardScope,
     global_hotkeys: Vec<HotkeyBinding>,
+    drag_escape: Option<(isize, Weak<AtomicBool>)>,
 }
 
 impl Session {
+    fn cancel_drag(&self, foreground: isize) -> bool {
+        let Some((origin, flag)) = &self.drag_escape else {
+            return false;
+        };
+        if *origin != foreground {
+            return false;
+        }
+        let Some(cancelled) = flag.upgrade() else {
+            return false;
+        };
+        cancelled.store(true, Ordering::Relaxed);
+        true
+    }
+
     fn observe(&mut self, target: Target, panel: isize, own_pid: u32) -> bool {
         let ours = target.1 == own_pid;
         self.focus = match self.focus {
@@ -113,6 +132,7 @@ enum KeyPress {
     #[default]
     Released,
     PassedThrough,
+    DragEscape,
     Captured(u64),
 }
 
@@ -130,6 +150,7 @@ impl KeyPress {
                 swallowed
             }
             Self::PassedThrough => false,
+            Self::DragEscape => true,
             Self::Captured(owner) => {
                 if owner == session {
                     capture(true);
@@ -140,7 +161,7 @@ impl KeyPress {
     }
 
     fn release(&mut self) -> bool {
-        matches!(std::mem::take(self), Self::Captured(_))
+        matches!(std::mem::take(self), Self::Captured(_) | Self::DragEscape)
     }
 }
 
@@ -164,11 +185,20 @@ impl HookTarget {
             .session
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let vk = VIRTUAL_KEY(info.vkCode as u16);
+        // DoDragDrop runs a nested loop. Queuing Escape for GPUI can deliver it
+        // after the drop; a passive source may never receive a key message.
+        if vk == VK_ESCAPE
+            && matches!(key, KeyPress::Released)
+            && session.cancel_drag(unsafe { GetForegroundWindow() }.0 as isize)
+        {
+            *key = KeyPress::DragEscape;
+            return true;
+        }
         key.press(session.id, |is_held| {
             let Some(thread) = session.forwarding_thread(self.hwnd) else {
                 return false;
             };
-            let vk = VIRTUAL_KEY(info.vkCode as u16);
             let modifiers = modifiers();
             let route = route_key(
                 session.keyboard_scope,
@@ -345,6 +375,13 @@ impl KeyInterceptor {
         }
     }
 
+    pub(crate) fn track_drag_escape(&self, foreground: isize, cancelled: &Arc<AtomicBool>) {
+        self.session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drag_escape = Some((foreground, Arc::downgrade(cancelled)));
+    }
+
     pub fn begin_session(
         &self,
         origin: Option<Target>,
@@ -438,6 +475,22 @@ mod tests {
 
     const ORIGIN: (isize, u32) = (10, 2);
     const PANEL: (isize, u32) = (20, 3);
+
+    #[test]
+    fn escape_only_cancels_the_live_drag_in_its_original_foreground() {
+        use super::{Arc, AtomicBool, Ordering};
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = Session {
+            drag_escape: Some((ORIGIN.0, Arc::downgrade(&cancel))),
+            ..Default::default()
+        };
+        assert!(!session.cancel_drag(PANEL.0));
+        assert!(!cancel.load(Ordering::Relaxed));
+        assert!(session.cancel_drag(ORIGIN.0));
+        assert!(cancel.load(Ordering::Relaxed));
+        drop(cancel);
+        assert!(!session.cancel_drag(ORIGIN.0));
+    }
 
     #[test]
     fn a_key_passed_to_the_original_app_stays_there_when_search_gains_focus() {

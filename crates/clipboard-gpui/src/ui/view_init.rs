@@ -202,6 +202,7 @@ impl ClipboardView {
             service.initial_preferences.persist_window_size,
         );
         let auto_reset_state = service.initial_preferences.auto_reset_state;
+        let drag_auto_hide = service.initial_preferences.drag_auto_hide;
         let search_auto_focus = service.initial_preferences.search_auto_focus;
         let search_auto_clear = service.initial_preferences.search_auto_clear;
         let panel_keyboard_capture = service.initial_preferences.panel_keyboard_capture;
@@ -480,6 +481,7 @@ impl ClipboardView {
             persist_window_size_pending: false,
             suppress_window_size_persist: false,
             auto_reset_state: PendingPref::new(auto_reset_state),
+            drag_auto_hide: PendingPref::new(drag_auto_hide),
             search_auto_focus: PendingPref::new(search_auto_focus),
             search_auto_clear: PendingPref::new(search_auto_clear),
             panel_keyboard_capture: PendingPref::new(panel_keyboard_capture),
@@ -521,7 +523,6 @@ impl ClipboardView {
             card_drag_direction: 0,
             external_drag: None,
             drag_preview_window: None,
-            drag_preparation: None,
             drag_snapshots: Default::default(),
             drag_deleted_ids: HashSet::new(),
             drag_viewport: Rc::new(Cell::new(None)),

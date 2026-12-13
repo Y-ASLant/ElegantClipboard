@@ -92,9 +92,8 @@ impl ClipboardView {
                 result,
             } => self.apply_text_edited(id, generation, result, window, cx),
             Event::SavedAs { id, result } => self.apply_saved_as(id, result),
-            Event::ExternalDragPrepared { id, token, result } => {
-                self.apply_external_drag_prepared(id, token, result, cx);
-                true
+            Event::ExternalDragPrepared { token, result } => {
+                self.apply_external_drag_prepared(token, result)
             }
             Event::Reordered {
                 from,
@@ -159,6 +158,17 @@ impl ClipboardView {
                     result,
                     |this| &mut this.auto_reset_state,
                     ("保存隐藏设置失败", "Failed to save hide setting"),
+                );
+                true
+            }
+            Event::DragAutoHideSaved(result) => {
+                self.acknowledge_save(
+                    result,
+                    |this| &mut this.drag_auto_hide,
+                    (
+                        "保存拖出时自动隐藏设置失败",
+                        "Failed to save drag auto-hide setting",
+                    ),
                 );
                 true
             }

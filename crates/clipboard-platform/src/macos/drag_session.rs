@@ -1,5 +1,6 @@
 //! AppKit owns pasteboard transfer and drag tracking; no general pasteboard writes.
 use super::{cocoa, drag_payload::PreparedExternalDrag, external_drag::*};
+use crate::drag_auto_hide::AutoHide;
 use anyhow::{Context, Result, bail};
 use objc2::{
     class, msg_send,
@@ -7,13 +8,104 @@ use objc2::{
     runtime::{AnyClass, AnyObject, AnyProtocol, ClassBuilder, Sel},
     sel,
 };
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
-use std::{cell::Cell, sync::LazyLock};
+use objc2_foundation::{NSData, NSPoint, NSRect, NSRunLoop, NSSize, NSString, NSTimer};
+use std::{
+    cell::{Cell, RefCell},
+    panic::catch_unwind,
+    sync::LazyLock,
+    time::Instant,
+};
 
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static RESULT: Cell<Option<(NSPoint, usize)>> = const { Cell::new(None) };
     static ESCAPED: Cell<bool> = const { Cell::new(false) };
+    static PANEL: RefCell<Option<SourcePanel>> = const { RefCell::new(None) };
+}
+
+struct SourcePanel {
+    window: Retained<AnyObject>,
+    alpha: f64,
+    timer: Retained<NSTimer>,
+    visibility: Cell<AutoHide>,
+}
+
+impl SourcePanel {
+    fn start(window: Retained<AnyObject>, source: &AnyObject, mode: &NSString) {
+        // AppKit can take over tracking inside beginDraggingSession itself.
+        // A tracking-mode timer still fires there with a stationary pointer.
+        let timer = unsafe {
+            NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+                0.02,
+                source,
+                sel!(trackSourcePanel:),
+                None,
+                true,
+            )
+        };
+        let alpha = unsafe { msg_send![&window, alphaValue] };
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, mode) };
+        PANEL.set(Some(Self {
+            window,
+            alpha,
+            timer,
+            visibility: Cell::default(),
+        }));
+        observe_source();
+    }
+
+    fn finish(self, dropped: bool) {
+        self.timer.invalidate();
+        if matches!(self.visibility.get(), AutoHide::Hidden) {
+            unsafe {
+                if dropped {
+                    let _: () = msg_send![&self.window, orderOut: std::ptr::null::<AnyObject>()];
+                }
+                let _: () = msg_send![&self.window, setAlphaValue: self.alpha];
+            }
+        }
+    }
+}
+
+fn observe_source() {
+    let _ = catch_unwind(|| {
+        PANEL.with_borrow(|panel| {
+            let Some(panel) = panel else { return };
+            if RESULT.get().is_some() || ESCAPED.get() {
+                return;
+            }
+            let point: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+            let buttons: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+            let frame: NSRect = unsafe { msg_send![&panel.window, frame] };
+            let mut state = panel.visibility.get();
+            let change = state.observe(
+                outside_frame(frame, point),
+                buttons & 1 != 0,
+                Instant::now(),
+            );
+            panel.visibility.set(state);
+            if let Some(hidden) = change {
+                // Changing alpha preserves order, key status and source geometry.
+                let alpha = if hidden { 0.0 } else { panel.alpha };
+                unsafe {
+                    let _: () = msg_send![&panel.window, setAlphaValue: alpha];
+                }
+            }
+        });
+    });
+}
+
+extern "C-unwind" fn track_source(_this: &AnyObject, _cmd: Sel, _timer: *mut AnyObject) {
+    observe_source();
+}
+
+extern "C-unwind" fn moved(
+    _this: &AnyObject,
+    _cmd: Sel,
+    _session: *mut AnyObject,
+    _point: NSPoint,
+) {
+    observe_source();
 }
 
 extern "C-unwind" fn operation(
@@ -53,6 +145,14 @@ fn source_class() -> &'static AnyClass {
                 operation as extern "C-unwind" fn(_, _, _, _) -> _,
             );
             class.add_method(
+                sel!(trackSourcePanel:),
+                track_source as extern "C-unwind" fn(_, _, _),
+            );
+            class.add_method(
+                sel!(draggingSession:movedToPoint:),
+                moved as extern "C-unwind" fn(_, _, _, _),
+            );
+            class.add_method(
                 sel!(draggingSession:endedAtPoint:operation:),
                 ended as extern "C-unwind" fn(_, _, _, _, _),
             );
@@ -65,6 +165,9 @@ fn source_class() -> &'static AnyClass {
 struct ActiveDrag;
 impl Drop for ActiveDrag {
     fn drop(&mut self) {
+        if let Some(panel) = PANEL.take() {
+            panel.finish(RESULT.get().is_some_and(|(_, operation)| operation != 0));
+        }
         ACTIVE.set(false);
         RESULT.set(None);
         ESCAPED.set(false);
@@ -159,12 +262,15 @@ pub fn run_external_drag(
     if let Some(preview) = options.preview_window {
         hide_drag_preview(preview)?;
     }
+    let mode = NSString::from_str("NSEventTrackingRunLoopMode");
+    if options.auto_hide {
+        SourcePanel::start(window, &source, &mode);
+    }
     let session: Option<Retained<AnyObject>> = unsafe {
         msg_send![&view, beginDraggingSessionWithItems: &*items, event: &*event, source: &*source]
     };
     let _session = session.context("macOS 拖放会话启动失败")?;
     // The caller deliberately releases all GPUI borrows before this nested AppKit loop.
-    let mode = NSString::from_str("NSEventTrackingRunLoopMode");
     while RESULT.get().is_none() {
         objc2::rc::autoreleasepool(|_| {
             let deadline: Retained<AnyObject> =

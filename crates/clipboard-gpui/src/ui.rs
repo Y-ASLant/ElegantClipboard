@@ -234,6 +234,11 @@ struct StartupMode {
 #[derive(Clone)]
 struct HistoryDrag {
     id: i64,
+    /// Zero for the normal reorder/favorite gesture; otherwise export selected rows only.
+    batch_count: usize,
+    files_only: Cell<bool>,
+    #[cfg(target_os = "linux")]
+    wayland_files: std::cell::OnceCell<Rc<clipboard_platform::drag_types::WaylandFiles>>,
     pinned: bool,
     favorite_only: bool,
     group_id: Option<i64>,
@@ -473,6 +478,7 @@ struct ClipboardView {
     /// Skip saving size after an automatic work-area fit on show.
     suppress_window_size_persist: bool,
     auto_reset_state: PendingPref<bool>,
+    drag_auto_hide: PendingPref<bool>,
     search_auto_focus: PendingPref<bool>,
     search_auto_clear: PendingPref<bool>,
     panel_keyboard_capture: PendingPref<bool>,
@@ -515,7 +521,6 @@ struct ClipboardView {
     card_drag_direction: i8,
     external_drag: Option<external_drag::CardDragSession>,
     drag_preview_window: Option<WindowHandle<external_drag::DragPreview>>,
-    drag_preparation: Option<external_drag::DragPreparation>,
     drag_snapshots: history_events::DeferredSnapshots,
     drag_deleted_ids: HashSet<i64>,
     drag_viewport: Rc<Cell<Option<Bounds<Pixels>>>>,

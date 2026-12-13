@@ -17,7 +17,7 @@ impl ClipboardView {
             .overflow_hidden()
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<HistoryDrag>, _, cx| {
-                    if this.external_drag.is_some() {
+                    if this.external_drag.is_some() || event.drag(cx).batch_count > 0 {
                         return;
                     }
                     let y = event.event.position.y;

@@ -31,6 +31,9 @@ use std::{
 
 pub struct Service {
     commands: Arc<CommandQueue>,
+    drag_files: mpsc::Sender<crate::drag_content::DropFileLease>,
+    #[cfg(target_os = "linux")]
+    drag_history: History,
     stop: Arc<AtomicBool>,
     shutdown: Option<WatcherShutdown>,
     watcher: Option<JoinHandle<()>>,
@@ -119,8 +122,12 @@ impl Service {
         );
         let monitor_types = initial_preferences.monitor_types;
         let app_filter = initial_preferences.app_filter.clone();
+        let (drag_files, dropped_files) = mpsc::channel();
         let mut service = Self {
             commands: commands.clone(),
+            drag_files,
+            #[cfg(target_os = "linux")]
+            drag_history: History::new(&db),
             stop: stop.clone(),
             shutdown: None,
             watcher: None,
@@ -179,11 +186,21 @@ impl Service {
                 }
                 let mut retention_checked = std::time::Instant::now();
                 let mut todo_clock = super::todo_clock::TodoClock::new();
+                // The worker wakes at least every 250 ms. Dropping it also removes
+                // unexpired exports on early quit/restart, unlike a detached timer.
+                let mut drag_leases = std::collections::VecDeque::new();
                 if let Err(error) = worker.send_groups().and_then(|_| worker.snapshot()) {
                     let _ = worker.events.send_blocking(Event::Error(error.to_string()));
                 }
                 loop {
                     if !stop.load(Ordering::Acquire) {
+                        drag_leases.extend(dropped_files.try_iter());
+                        while drag_leases
+                            .front()
+                            .is_some_and(|(until, _)| *until <= std::time::Instant::now())
+                        {
+                            drag_leases.pop_front();
+                        }
                         if let Err(error) = todo_clock.tick(&worker) {
                             worker_feedback.error(format!("检查待办提醒失败：{error}"));
                         }
@@ -327,6 +344,32 @@ impl Service {
             }
         }
         Ok((service, outgoing))
+    }
+
+    pub fn retain_dropped_files(&self, payload: &crate::external_drag::PreparedExternalDrag) {
+        if let Some(files) = payload.dropped_files() {
+            files.retain(&self.drag_files);
+        }
+    }
+
+    /// Wayland requires paths synchronously on the edge-crossing pointer event.
+    #[cfg(target_os = "linux")]
+    pub fn wayland_drag_files(
+        &self,
+        ids: &[i64],
+        files_only: bool,
+    ) -> Result<crate::drag_types::WaylandFiles> {
+        use crate::drag_content::{DragContent, DragFile, DropFiles};
+        let files = match DragContent::load(&self.drag_history, ids, files_only || ids.len() == 1)?
+        {
+            DragContent::Files(files) => files,
+            DragContent::Text(text) => vec![DragFile::Text(text)],
+            DragContent::Single(_) => anyhow::bail!("Wayland 仅支持文件拖放"),
+        };
+        Ok(crate::drag_types::WaylandFiles(
+            DropFiles::materialize(&files)?,
+            self.drag_files.clone(),
+        ))
     }
 
     pub fn send(&self, command: Command) -> Result<()> {

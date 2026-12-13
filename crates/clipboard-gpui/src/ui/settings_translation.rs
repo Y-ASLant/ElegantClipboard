@@ -3,37 +3,52 @@ use super::settings_fields::{PROXY_URL_EXAMPLE, SettingLabel};
 use super::*;
 use clipboard_platform::http_proxy::ProxyMode;
 use clipboard_platform::translation::{
-    TranslationConfig, TranslationLanguage, TranslationProvider,
+    LlmConfig, LlmProtocol, TranslationConfig, TranslationLanguage, TranslationProvider,
 };
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 
 mod content;
+mod models;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
     DeepLxEndpoint,
     GoogleApiKey,
     BaiduAppId,
     BaiduSecretKey,
-    OpenAiEndpoint,
-    OpenAiApiKey,
-    OpenAiModel,
+    Endpoint(LlmProtocol),
+    ApiKey(LlmProtocol),
+    Model(LlmProtocol),
     ProxyUrl,
 }
 
 impl Field {
-    const ALL: [Self; 8] = [
-        Self::DeepLxEndpoint,
-        Self::GoogleApiKey,
-        Self::BaiduAppId,
-        Self::BaiduSecretKey,
-        Self::OpenAiEndpoint,
-        Self::OpenAiApiKey,
-        Self::OpenAiModel,
-        Self::ProxyUrl,
-    ];
+    fn llm(protocol: LlmProtocol) -> [Self; 3] {
+        [
+            Self::Endpoint(protocol),
+            Self::ApiKey(protocol),
+            Self::Model(protocol),
+        ]
+    }
+
+    fn all() -> impl Iterator<Item = Self> {
+        let common = [
+            Self::DeepLxEndpoint,
+            Self::GoogleApiKey,
+            Self::BaiduAppId,
+            Self::BaiduSecretKey,
+            Self::ProxyUrl,
+        ];
+        let models = TranslationProvider::ALL
+            .into_iter()
+            .filter_map(|provider| match provider {
+                TranslationProvider::Llm(protocol) => Some(Self::llm(protocol)),
+                _ => None,
+            });
+        common.into_iter().chain(models.flatten())
+    }
 
     fn saved(self, config: &TranslationConfig) -> &str {
         match self {
@@ -41,9 +56,9 @@ impl Field {
             Self::GoogleApiKey => &config.google_api_key,
             Self::BaiduAppId => &config.baidu_app_id,
             Self::BaiduSecretKey => &config.baidu_secret_key,
-            Self::OpenAiEndpoint => &config.openai_endpoint,
-            Self::OpenAiApiKey => &config.openai_api_key,
-            Self::OpenAiModel => &config.openai_model,
+            Self::Endpoint(protocol) => &config.llm(protocol).endpoint,
+            Self::ApiKey(protocol) => &config.llm(protocol).api_key,
+            Self::Model(protocol) => &config.llm(protocol).model,
             Self::ProxyUrl => &config.proxy_url,
         }
     }
@@ -54,9 +69,9 @@ impl Field {
             Self::GoogleApiKey => ("Google API 密钥", "Google API key"),
             Self::BaiduAppId => ("百度应用 ID", "Baidu App ID"),
             Self::BaiduSecretKey => ("百度密钥", "Baidu secret key"),
-            Self::OpenAiEndpoint => ("OpenAI 接口地址", "OpenAI endpoint"),
-            Self::OpenAiApiKey => ("OpenAI API 密钥", "OpenAI API key"),
-            Self::OpenAiModel => ("OpenAI 模型", "OpenAI model"),
+            Self::Endpoint(_) => ("接口地址", "API endpoint"),
+            Self::ApiKey(_) => ("API 密钥", "API key"),
+            Self::Model(_) => ("模型", "Model"),
             Self::ProxyUrl => ("代理 URL", "Proxy URL"),
         }
     }
@@ -67,9 +82,11 @@ impl Field {
             Self::GoogleApiKey => "AIza…",
             Self::BaiduAppId => "20240101…",
             Self::BaiduSecretKey => "Secret Key",
-            Self::OpenAiEndpoint => "https://api.openai.com/v1",
-            Self::OpenAiApiKey => "sk-…",
-            Self::OpenAiModel => "gpt-4o-mini",
+            Self::Endpoint(protocol) => protocol.default_endpoint(),
+            Self::ApiKey(LlmProtocol::Anthropic) => "sk-ant-…",
+            Self::ApiKey(LlmProtocol::Gemini) => "AIza…",
+            Self::ApiKey(_) => "sk-…",
+            Self::Model(protocol) => protocol.default_model(),
             Self::ProxyUrl => PROXY_URL_EXAMPLE,
         }
     }
@@ -80,7 +97,7 @@ impl Field {
             Self::GoogleApiKey
                 | Self::BaiduAppId
                 | Self::BaiduSecretKey
-                | Self::OpenAiApiKey
+                | Self::ApiKey(_)
                 | Self::ProxyUrl
         )
     }
@@ -95,7 +112,12 @@ fn provider_label(provider: TranslationProvider, language: LanguagePreference) -
         TranslationProvider::GoogleApi => tr(language, "谷歌翻译（API）", "Google Translate (API)"),
         TranslationProvider::Baidu => tr(language, "百度翻译", "Baidu Translate"),
         TranslationProvider::DeepLx => "DeepLX",
-        TranslationProvider::OpenAi => tr(language, "OpenAI 兼容", "OpenAI-compatible"),
+        TranslationProvider::Llm(protocol) => match protocol {
+            LlmProtocol::ChatCompletions => "OpenAI Chat Completions",
+            LlmProtocol::Responses => "OpenAI Responses",
+            LlmProtocol::Anthropic => "Anthropic Messages",
+            LlmProtocol::Gemini => "Gemini generateContent",
+        },
     }
 }
 
@@ -199,8 +221,8 @@ pub(super) struct TranslationForm {
     pub(super) provider_select: Entity<ChoiceSelect>,
     pub(super) source_select: Entity<ChoiceSelect>,
     pub(super) target_select: Entity<ChoiceSelect>,
-    inputs: [Entity<InputState>; Field::ALL.len()],
-    _input_changes: [Subscription; Field::ALL.len()],
+    inputs: HashMap<Field, (Entity<InputState>, Subscription)>,
+    catalog: Option<models::Catalog>,
     _select_changes: [Subscription; 3],
 }
 
@@ -212,21 +234,22 @@ impl TranslationForm {
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
     ) -> Self {
-        let inputs = Field::ALL.map(|field| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(field.masked())
-                    .placeholder(field.placeholder())
-                    .default_value(field.saved(config).to_owned())
+        let inputs = Field::all()
+            .map(|field| {
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(field.masked())
+                        .placeholder(field.placeholder())
+                        .default_value(field.saved(config).to_owned())
+                });
+                let change = cx.subscribe_in(&input, window, |_, _, event, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                });
+                (field, (input, change))
             })
-        });
-        let input_changes = std::array::from_fn(|i| {
-            cx.subscribe_in(&inputs[i], window, |_, _, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-        });
+            .collect();
         let provider_select = Self::bind_select(
             provider_items(language),
             provider_key(config.provider),
@@ -285,7 +308,7 @@ impl TranslationForm {
             source_select,
             target_select,
             inputs,
-            _input_changes: input_changes,
+            catalog: None,
             _select_changes: select_changes,
         }
     }
@@ -396,9 +419,8 @@ impl TranslationForm {
         self.selection_shortcut
             .clone_from(&config.selection_shortcut);
         self.sync_selects(LanguagePreference::Chinese, false, window, cx);
-        for field in Field::ALL {
+        for (&field, (input, _)) in &self.inputs {
             let value = field.saved(config);
-            let input = self.input(field);
             if &*input.read(cx).value() != value {
                 input.update(cx, |input, cx| {
                     input.set_value(value.to_owned(), window, cx)
@@ -408,11 +430,7 @@ impl TranslationForm {
     }
 
     fn input(&self, field: Field) -> &Entity<InputState> {
-        &self.inputs[field as usize]
-    }
-
-    fn value(&self, field: Field, cx: &App) -> SharedString {
-        self.input(field).read(cx).value()
+        &self.inputs[&field].0
     }
 
     fn dirty(&self, config: &TranslationConfig, cx: &App) -> bool {
@@ -424,13 +442,18 @@ impl TranslationForm {
             || self.target != config.target_language
             || self.proxy != config.proxy
             || self.selection_shortcut.trim() != config.selection_shortcut.trim()
-            || Field::ALL
-                .into_iter()
-                .any(|field| self.value(field, cx).trim() != field.saved(config).trim())
+            || self.inputs.iter().any(|(&field, (input, _))| {
+                input.read(cx).value().trim() != field.saved(config).trim()
+            })
     }
 
     fn config(&self, cx: &App) -> TranslationConfig {
-        let text = |field| self.value(field, cx).trim().to_owned();
+        let text = |field| self.input(field).read(cx).value().trim().to_owned();
+        let llm = |protocol| LlmConfig {
+            endpoint: text(Field::Endpoint(protocol)),
+            api_key: text(Field::ApiKey(protocol)),
+            model: text(Field::Model(protocol)),
+        };
         TranslationConfig {
             enabled: self.enabled,
             record_translation: self.record_translation,
@@ -442,9 +465,10 @@ impl TranslationForm {
             google_api_key: text(Field::GoogleApiKey),
             baidu_app_id: text(Field::BaiduAppId),
             baidu_secret_key: text(Field::BaiduSecretKey),
-            openai_endpoint: text(Field::OpenAiEndpoint),
-            openai_api_key: text(Field::OpenAiApiKey),
-            openai_model: text(Field::OpenAiModel),
+            openai: llm(LlmProtocol::ChatCompletions),
+            openai_responses: llm(LlmProtocol::Responses),
+            anthropic: llm(LlmProtocol::Anthropic),
+            gemini: llm(LlmProtocol::Gemini),
             proxy: self.proxy,
             proxy_url: text(Field::ProxyUrl),
             selection_shortcut: self.selection_shortcut.trim().to_owned(),

@@ -474,6 +474,10 @@ pub(super) fn translation_error(language: LanguagePreference, error: Translation
         TranslationError::InvalidEndpoint => {
             ("翻译服务地址无效", "Invalid translation service URL")
         }
+        TranslationError::InvalidModel => (
+            "请检查 Gemini 模型 ID 是否有效，并与接口地址中的模型一致",
+            "Check the Gemini model ID and the model in the endpoint",
+        ),
         TranslationError::InvalidProxy => ("翻译代理地址无效", "Invalid translation proxy address"),
         TranslationError::InvalidLanguages => (
             "请指定有效且不同的源语言和目标语言",

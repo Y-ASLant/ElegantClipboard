@@ -1,9 +1,35 @@
+use crate::drag_content::{DragContent, DropFiles, read_image};
 use anyhow::{Context, Result, bail};
-use clipboard_core::{History, MAX_IMAGE_BYTES, database::ClipboardItem};
+use clipboard_core::{History, database::ClipboardItem};
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Debug)]
-pub struct PreparedExternalDrag(pub(super) Arc<Vec<DragItem>>);
+pub struct PreparedExternalDrag(pub(super) Arc<Vec<DragItem>>, Option<Arc<DropFiles>>);
+
+impl PreparedExternalDrag {
+    pub(crate) fn dropped_files(&self) -> Option<&DropFiles> {
+        self.1.as_deref()
+    }
+}
+
+pub(crate) fn prepare_content(content: DragContent) -> Result<PreparedExternalDrag> {
+    match content {
+        DragContent::Single(item) => prepare_external_drag(&item),
+        DragContent::Text(text) => plain_text(text.into_bytes()),
+        DragContent::Files(files) => {
+            let mut files = DropFiles::materialize(&files)?;
+            let items = files
+                .paths
+                .drain(..)
+                .map(|path| DragItem {
+                    path: Some(path),
+                    formats: Vec::new(),
+                })
+                .collect();
+            Ok(PreparedExternalDrag(Arc::new(items), Some(Arc::new(files))))
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct DragItem {
@@ -26,17 +52,7 @@ pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDra
         "image" => {
             let path = item.image_path.as_deref().context("图片文件路径缺失")?;
             validate_path(path)?;
-            let file = std::fs::File::open(path)?;
-            if !file.metadata()?.is_file() || file.metadata()?.len() > MAX_IMAGE_BYTES as u64 {
-                bail!("拖放图片无效或超过 50 MiB");
-            }
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            file.take(MAX_IMAGE_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() > MAX_IMAGE_BYTES {
-                bail!("拖放图片超过 50 MiB")
-            }
+            let bytes = read_image(Path::new(path))?;
             let format = match image::guess_format(&bytes)? {
                 image::ImageFormat::Png => "public.png",
                 image::ImageFormat::Jpeg => "public.jpeg",
@@ -78,18 +94,24 @@ pub fn prepare_external_drag(item: &ClipboardItem) -> Result<PreparedExternalDra
     if items.is_empty() {
         bail!("记录没有可拖放的内容")
     }
-    Ok(PreparedExternalDrag(Arc::new(items)))
+    Ok(PreparedExternalDrag(Arc::new(items), None))
 }
 
 pub fn prepare_plain_text(text: &str) -> Result<PreparedExternalDrag> {
-    let text = text.trim();
+    plain_text(text.trim().as_bytes().to_vec())
+}
+
+fn plain_text(text: Vec<u8>) -> Result<PreparedExternalDrag> {
     if text.is_empty() {
         bail!("记录没有可拖放的内容");
     }
-    Ok(PreparedExternalDrag(Arc::new(vec![DragItem {
-        path: None,
-        formats: vec![("public.utf8-plain-text", text.as_bytes().to_vec())],
-    }])))
+    Ok(PreparedExternalDrag(
+        Arc::new(vec![DragItem {
+            path: None,
+            formats: vec![("public.utf8-plain-text", text)],
+        }]),
+        None,
+    ))
 }
 
 fn validate_path(path: &str) -> Result<()> {

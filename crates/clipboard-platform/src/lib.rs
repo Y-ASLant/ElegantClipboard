@@ -3,6 +3,8 @@ pub mod autostart;
 #[cfg(windows)]
 #[path = "windows/cf_dib.rs"]
 mod cf_dib;
+mod drag_auto_hide;
+mod drag_content;
 pub mod drag_types;
 #[cfg(windows)]
 #[path = "windows/elevation.rs"]

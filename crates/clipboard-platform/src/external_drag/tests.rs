@@ -1,4 +1,4 @@
-use super::{payload::retain_dropped_image, *};
+use super::*;
 use anyhow::Result;
 use clipboard_core::{History, database::ClipboardItem};
 use parking_lot::Mutex;
@@ -24,6 +24,18 @@ use windows::{
 
 struct Medium(STGMEDIUM);
 impl Medium {
+    fn paths(&self) -> Result<Vec<String>> {
+        let drop = HDROP(unsafe { self.0.u.hGlobal }.0);
+        let count = unsafe { DragQueryFileW(drop, u32::MAX, None) };
+        (0..count)
+            .map(|index| {
+                let mut name = vec![0; unsafe { DragQueryFileW(drop, index, None) } as usize + 1];
+                let len = unsafe { DragQueryFileW(drop, index, Some(&mut name)) } as usize;
+                Ok(String::from_utf16(&name[..len])?)
+            })
+            .collect()
+    }
+
     fn bytes(&self) -> Vec<u8> {
         unsafe {
             let handle = self.0.u.hGlobal;
@@ -252,23 +264,19 @@ fn image_drop_offers_a_retained_png_copy_before_bitmap_bytes() -> Result<()> {
     assert_eq!(formats, [CF_HDROP.0, CF_DIB.0, png_id]);
     let object = data_object::data_object(prepared.clone());
     let medium = get(&object, CF_HDROP.0);
-    let hdrop = HDROP(unsafe { medium.0.u.hGlobal }.0);
-    assert_eq!(unsafe { DragQueryFileW(hdrop, u32::MAX, None) }, 1);
-    let length = unsafe { DragQueryFileW(hdrop, 0, None) } as usize;
-    let mut name = vec![0; length + 1];
-    unsafe {
-        DragQueryFileW(hdrop, 0, Some(&mut name));
-    }
-    let offered = String::from_utf16(&name[..length])?;
+    let [offered] = medium
+        .paths()?
+        .try_into()
+        .unwrap_or_else(|paths: Vec<String>| panic!("expected one dropped image, got {paths:?}"));
     assert_ne!(offered, path.to_string_lossy());
     assert!(offered.contains("elegant-clipboard-drag-"));
     assert!(offered.ends_with(".png"));
     assert_eq!(std::fs::read(&offered)?, stored);
     let png = get(&object, png_id).bytes();
     assert_eq!(png, stored);
-    retain_dropped_image(&prepared);
+    let (leases, owner) = std::sync::mpsc::channel();
+    prepared.dropped_files().unwrap().retain(&leases);
     drop(prepared);
-    assert_eq!(std::fs::read(&offered)?, stored);
     let decoded = image::codecs::bmp::BmpDecoder::new_without_file_header(std::io::Cursor::new(
         get(&object, CF_DIB.0).bytes(),
     ))?;
@@ -280,6 +288,10 @@ fn image_drop_offers_a_retained_png_copy_before_bitmap_bytes() -> Result<()> {
     let second = get(&object, png_id);
     assert_ne!(unsafe { first.0.u.hGlobal }, unsafe { second.0.u.hGlobal });
     assert_eq!(first.bytes(), second.bytes());
+    drop(object);
+    assert_eq!(std::fs::read(&offered)?, stored);
+    drop(owner);
+    assert!(!std::path::Path::new(&offered).exists());
     assert!(prepare_external_drag(&item).is_err());
     Ok(())
 }
@@ -288,6 +300,7 @@ fn image_drop_offers_a_retained_png_copy_before_bitmap_bytes() -> Result<()> {
 fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
     let source = source::DragSource {
         foreground: 0,
+        cancelled: Arc::new(AtomicBool::new(false)),
         rect: RECT {
             left: 0,
             top: 0,
@@ -302,6 +315,7 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
             source_window: 0,
             preview_window: None,
             preview_offset: (0, 0),
+            auto_hide: false,
         },
     };
     let inside = DragPointerState {
@@ -324,6 +338,18 @@ fn escape_release_and_source_reentry_have_distinct_drag_transitions() {
     );
     assert_eq!(*source.returned.lock(), None);
     assert_eq!(source.continue_at(true, inside), DRAGDROP_S_CANCEL);
+    source.cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(
+        source.continue_at(
+            false,
+            DragPointerState {
+                left_button_down: false,
+                ..outside
+            }
+        ),
+        DRAGDROP_S_CANCEL
+    );
+    source.cancelled.store(false, Ordering::Relaxed);
     assert_eq!(*source.returned.lock(), None);
     assert_eq!(
         source.continue_at(
@@ -380,18 +406,18 @@ fn worker_preparation_loads_full_rich_data_and_correlates_missing_item_failure()
     }
     for (requested, token) in [(id, 41), (i64::MAX, 42)] {
         service.send(crate::Command::PrepareExternalDrag {
-            id: requested,
+            ids: vec![requested],
+            files_only: false,
             token,
         })?;
         let crate::Event::ExternalDragPrepared {
-            id: actual,
             token: actual_token,
             result,
         } = events.recv_blocking()?
         else {
             panic!("preparation must send a correlated completion event");
         };
-        assert_eq!((actual, actual_token), (requested, token));
+        assert_eq!(actual_token, token);
         if requested == id {
             let object = data_object::data_object(result.map_err(anyhow::Error::msg)?);
             let expected: Vec<u8> = full_text
@@ -435,15 +461,90 @@ fn file_drop_encodes_multiple_paths_and_rejects_partial_missing_batches() -> Res
     let item = history.item(id)?;
     let object = data_object::data_object(prepare_external_drag(&item)?);
     let medium = get(&object, CF_HDROP.0);
-    let hdrop = HDROP(unsafe { medium.0.u.hGlobal }.0);
-    assert_eq!(unsafe { DragQueryFileW(hdrop, u32::MAX, None) }, 2);
-    for (index, expected) in names.iter().enumerate() {
-        let mut name = vec![0; unsafe { DragQueryFileW(hdrop, index as u32, None) } as usize + 1];
-        let length = unsafe { DragQueryFileW(hdrop, index as u32, Some(&mut name)) } as usize;
-        assert_eq!(&String::from_utf16(&name[..length])?, expected);
-    }
+    assert_eq!(medium.paths()?, names);
     std::fs::remove_file(&paths[0])?;
     assert!(prepare_external_drag(&item).is_err());
+    Ok(())
+}
+
+#[test]
+fn batch_text_keeps_order_and_whitespace_unless_exporting_individual_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let history = History::open(dir.path().join("clipboard.db"))?;
+    let first = history.capture("  开头")?.unwrap();
+    let last = history.capture_rich(Some("<b>end</b>"), None, Some("end  "), dir.path())?;
+    let prepare = |files_only| {
+        crate::drag_content::DragContent::load(&history, &[last, first], files_only)
+            .and_then(prepare_content)
+            .map(data_object::data_object)
+    };
+    let text = prepare(false)?;
+    assert!(
+        get(&text, CF_UNICODETEXT.0)
+            .bytes()
+            .starts_with(&crate::instance::to_wide_bytes("end  \n  开头"))
+    );
+    let files = prepare(true)?;
+    assert_eq!(
+        unsafe { files.QueryGetData(&data_object::format_etc(CF_UNICODETEXT.0)) },
+        DV_E_FORMATETC
+    );
+    let paths = get(&files, CF_HDROP.0).paths()?;
+    assert_eq!(get(&files, CF_HDROP.0).paths()?, paths);
+    assert_eq!(
+        paths
+            .iter()
+            .map(std::fs::read_to_string)
+            .collect::<std::io::Result<Vec<_>>>()?,
+        ["end  ", "  开头"]
+    );
+    drop(files);
+    assert!(
+        paths
+            .iter()
+            .all(|path| !std::path::Path::new(path).exists())
+    );
+    Ok(())
+}
+
+#[test]
+fn mixed_drop_exports_distinct_images_and_never_owns_original_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let history = History::open(dir.path().join("clipboard.db"))?;
+    let source = dir.path().join("source.txt");
+    std::fs::write(&source, "original")?;
+    let file = history.capture_files(&[source.to_string_lossy().into_owned()], dir.path())?;
+    let mut images = Vec::new();
+    for color in [35, 125] {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(2, 1, image::Rgba([color, 10, 20, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)?;
+        images.push(history.capture_image(png.get_ref(), 2, 1, dir.path())?);
+    }
+    let text = history.capture("中文")?.unwrap();
+    let ids = [images[0], file, text, images[1]];
+    let prepare =
+        || crate::drag_content::DragContent::load(&history, &ids, false).and_then(prepare_content);
+    let object = data_object::data_object(prepare()?);
+    let paths = get(&object, CF_HDROP.0).paths()?;
+    assert_eq!(paths.len(), 4);
+    assert_eq!(std::path::Path::new(&paths[1]), source);
+    assert_eq!(std::fs::read_to_string(&paths[2])?, "中文");
+    for (index, id) in [0, 3].into_iter().zip(images) {
+        let stored = history.item(id)?.image_path.unwrap();
+        assert_ne!(paths[index], stored);
+        assert_eq!(std::fs::read(&paths[index])?, std::fs::read(stored)?);
+    }
+    drop(object);
+    assert_eq!(std::fs::read_to_string(&source)?, "original");
+    assert!(
+        paths
+            .iter()
+            .filter(|p| std::path::Path::new(p) != source)
+            .all(|p| !std::path::Path::new(p).exists())
+    );
+    std::fs::remove_file(source)?;
+    assert!(prepare().is_err());
     Ok(())
 }
 

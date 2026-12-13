@@ -140,16 +140,19 @@ impl ClipboardView {
         cx.notify();
     }
 
+    pub(super) fn selected_in_list_order(&self) -> Vec<i64> {
+        self.history
+            .items
+            .known_ids()
+            .filter(|id| self.selected_ids.contains(id))
+            .collect()
+    }
+
     pub(super) fn merge_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.batch_pending || self.selected_ids.len() < 2 || self.paste_state.pending() {
             return;
         }
-        let ids: Vec<_> = self
-            .history
-            .items
-            .known_ids()
-            .filter(|id| self.selected_ids.contains(id))
-            .collect();
+        let ids = self.selected_in_list_order();
         if ids.len() < 2 {
             return;
         }

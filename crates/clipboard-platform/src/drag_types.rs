@@ -15,6 +15,8 @@ pub struct ExternalDragOptions {
     pub preview_window: Option<isize>,
     /// Cursor minus preview origin, in physical screen pixels.
     pub preview_offset: (i32, i32),
+    /// Temporarily clear the source panel while the pointer stays outside it.
+    pub auto_hide: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,4 +26,30 @@ pub enum ExternalDragOutcome {
     ReturnedToSource,
     /// OLE cancelled its self-drop; the UI should commit its internal drop.
     ReleasedInSource,
+}
+
+/// GPUI keeps the source drag alive until Wayland finishes reading its URI list.
+#[cfg(target_os = "linux")]
+pub struct WaylandFiles(
+    pub(crate) crate::drag_content::DropFiles,
+    pub(crate) std::sync::mpsc::Sender<crate::drag_content::DropFileLease>,
+);
+
+#[cfg(target_os = "linux")]
+impl WaylandFiles {
+    pub fn entries(&self) -> impl Iterator<Item = (std::path::PathBuf, bool)> + '_ {
+        self.0.paths.iter().map(|path| {
+            let path = std::path::PathBuf::from(path);
+            let directory = path.is_dir();
+            (path, directory)
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for WaylandFiles {
+    fn drop(&mut self) {
+        // Wayland's end notification does not distinguish drop from cancellation.
+        self.0.retain(&self.1);
+    }
 }

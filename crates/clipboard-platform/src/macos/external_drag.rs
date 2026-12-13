@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 use objc2::{class, msg_send};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
+pub(crate) use super::drag_payload::prepare_content;
 pub use super::drag_payload::{PreparedExternalDrag, prepare_external_drag, prepare_plain_text};
 pub use super::drag_session::run_external_drag;
 
@@ -61,11 +62,17 @@ pub fn drag_pointer_in_client(
 pub fn pointer_outside_source(handle: isize, pointer: DragPointerState) -> Result<bool> {
     let window = cocoa::window(handle)?;
     let frame: NSRect = unsafe { msg_send![&window, frame] };
-    let point = cocoa::cocoa_point(pointer.x, pointer.y);
-    Ok(point.x < frame.origin.x
+    Ok(outside_frame(
+        frame,
+        cocoa::cocoa_point(pointer.x, pointer.y),
+    ))
+}
+
+pub(super) fn outside_frame(frame: NSRect, point: NSPoint) -> bool {
+    point.x < frame.origin.x
         || point.x >= frame.origin.x + frame.size.width
         || point.y < frame.origin.y
-        || point.y >= frame.origin.y + frame.size.height)
+        || point.y >= frame.origin.y + frame.size.height
 }
 
 /// `kCGDraggingWindowLevel`: above the history panel's `NSPopUpWindowLevel` (101).

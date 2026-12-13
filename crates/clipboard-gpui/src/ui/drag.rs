@@ -60,6 +60,11 @@ impl ClipboardView {
         !self.todos_open
             && !self.reorder_pending
             && !self.history.loading
+            && !self.batch_pending
+            && self.batch_mode == (drag.batch_count > 0)
+            && (!self.batch_mode
+                || (drag.batch_count == self.selected_ids.len()
+                    && self.selected_ids.contains(&drag.id)))
             && drag.generation == self.history.generation
             && drag.favorite_only == self.history.favorite_only()
             && drag.group_id == self.history.group_id()
@@ -74,8 +79,9 @@ impl ClipboardView {
     }
 
     pub(super) fn favorite_history_drag_active(&self, cx: &App) -> bool {
-        self.active_history_drag().is_some()
-            || (self.history_drag_uses_gpui && cx.has_active_drag())
+        !self.batch_mode
+            && (self.active_history_drag().is_some()
+                || (self.history_drag_uses_gpui && cx.has_active_drag()))
     }
 
     pub(super) fn history_favorite_drop_at(
@@ -131,7 +137,7 @@ impl ClipboardView {
         viewport_top: Pixels,
         pointer_y: Pixels,
     ) -> Option<DropTarget> {
-        if !self.valid_drag(drag) {
+        if drag.batch_count > 0 || !self.valid_drag(drag) {
             return None;
         }
         let source = drag.card.card_index;
@@ -187,7 +193,7 @@ impl ClipboardView {
     }
 
     pub(super) fn drop_history_card(&mut self, drag: &HistoryDrag, cx: &mut Context<Self>) {
-        if self.native_drag_active() {
+        if self.native_drag_active() || drag.batch_count > 0 {
             return;
         }
         self.favorite_drop.hovered.set(false);
@@ -249,7 +255,8 @@ impl ClipboardView {
                         this.list_surface.update(cx, |_, cx| cx.notify());
                         return false;
                     }
-                    if this.native_drag_active() || this.card_drag_direction == 0 {
+                    if this.batch_mode || this.native_drag_active() || this.card_drag_direction == 0
+                    {
                         ticks = 0;
                         scroll_target = None;
                         return true;

@@ -150,6 +150,25 @@ fn paste_shortcuts_save_atomically_and_reject_window_hotkey_conflicts() -> Resul
 }
 
 #[test]
+fn drag_auto_hide_is_opt_in_and_can_be_disabled_after_restart() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let start = || Service::start(Some(directory.path().to_owned()), false);
+    for enabled in [true, false] {
+        let (service, events) = start()?;
+        assert_ne!(service.initial_preferences.drag_auto_hide, enabled);
+        next_snapshot(&events, 0);
+        service.send(Command::SetDragAutoHide(enabled))?;
+        assert!(matches!(
+            next_event(&events),
+            Event::DragAutoHideSaved(Ok(saved)) if saved == enabled
+        ));
+    }
+    let (reopened, _) = start()?;
+    assert!(!reopened.initial_preferences.drag_auto_hide);
+    Ok(())
+}
+
+#[test]
 fn pause_acknowledgement_is_ordered_and_does_not_change_history() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;

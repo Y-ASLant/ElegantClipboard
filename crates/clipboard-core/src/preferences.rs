@@ -30,6 +30,7 @@ const CAPTURE_PAUSED_KEY: &str = "gpui_capture_paused";
 const WINDOW_SIZE_KEY: &str = "gpui_window_size";
 const PERSIST_WINDOW_SIZE_KEY: &str = "gpui_persist_window_size";
 const AUTO_RESET_STATE_KEY: &str = "gpui_auto_reset_state";
+const DRAG_AUTO_HIDE_KEY: &str = "gpui_drag_auto_hide";
 const SEARCH_AUTO_FOCUS_KEY: &str = "gpui_search_auto_focus";
 const SEARCH_AUTO_CLEAR_KEY: &str = "gpui_search_auto_clear";
 const PASTE_CLOSE_WINDOW_KEY: &str = "gpui_paste_close_window";
@@ -252,6 +253,14 @@ impl Preferences {
         self.set_bool_pref(AUTO_RESET_STATE_KEY, enabled)
     }
 
+    pub fn drag_auto_hide(&self) -> Result<bool> {
+        self.bool_pref(DRAG_AUTO_HIDE_KEY, false)
+    }
+
+    pub fn set_drag_auto_hide(&self, enabled: bool) -> Result<()> {
+        self.set_bool_pref(DRAG_AUTO_HIDE_KEY, enabled)
+    }
+
     pub fn search_auto_focus(&self) -> Result<bool> {
         self.bool_pref(SEARCH_AUTO_FOCUS_KEY, false)
     }
@@ -269,7 +278,7 @@ impl Preferences {
     }
 
     pub fn panel_keyboard_capture(&self) -> Result<bool> {
-        self.bool_pref(PANEL_KEYBOARD_CAPTURE_KEY, true)
+        self.bool_pref(PANEL_KEYBOARD_CAPTURE_KEY, false)
     }
 
     pub fn set_panel_keyboard_capture(&self, enabled: bool) -> Result<()> {

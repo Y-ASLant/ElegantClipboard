@@ -357,7 +357,7 @@ fn settings_title_bar(language: LanguagePreference, cx: &App) -> TitleBar {
 }
 
 impl Render for SettingsWindowView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.language;
         let shell = window_shell(cx).child(settings_title_bar(language, cx));
         if self.owner.upgrade().is_none() {
@@ -375,6 +375,7 @@ impl Render for SettingsWindowView {
                 .whitespace_normal(),
             ));
         }
+        self.sync_translation_models(window, cx);
         let navigation = self.navigation.clone();
         let settings = SECTIONS
             .into_iter()

@@ -106,7 +106,8 @@ pub enum Command {
         generation: u64,
     },
     PrepareExternalDrag {
-        id: i64,
+        ids: Vec<i64>,
+        files_only: bool,
         token: u64,
     },
     Copy {
@@ -209,6 +210,7 @@ pub enum Command {
     SetWindowSize(WindowSizePreference),
     SetPersistWindowSize(bool),
     SetAutoResetState(bool),
+    SetDragAutoHide(bool),
     SetSearchAutoFocus(bool),
     SetSearchAutoClear(bool),
     SetPasteCloseWindow(bool),
@@ -452,7 +454,6 @@ impl Command {
 
 pub enum Event {
     ExternalDragPrepared {
-        id: i64,
         token: u64,
         result: Result<crate::external_drag::PreparedExternalDrag, String>,
     },
@@ -538,6 +539,7 @@ pub enum Event {
     WindowSizeSaved(Result<WindowSizePreference, String>),
     PersistWindowSizeSaved(Result<bool, String>),
     AutoResetStateSaved(Result<bool, String>),
+    DragAutoHideSaved(Result<bool, String>),
     SearchAutoFocusSaved(Result<bool, String>),
     SearchAutoClearSaved(Result<bool, String>),
     PasteCloseWindowSaved(Result<bool, String>),

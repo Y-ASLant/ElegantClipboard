@@ -196,7 +196,10 @@ impl ClipboardView {
             cx,
         );
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
-        let drag_enabled = !self.reorder_pending && !self.history.loading && !self.batch_mode;
+        let drag_enabled = !self.reorder_pending
+            && !self.history.loading
+            && !self.batch_pending
+            && (!self.batch_mode || marked);
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
         let card_spacing = visual::card_spacing(self.display.value.card_density);
         let card_padding = visual::card_padding(self.display.value.card_density);
@@ -259,6 +262,14 @@ impl ClipboardView {
                 let payload_owner = entity.clone();
                 let drag = HistoryDrag {
                     id,
+                    batch_count: if self.batch_mode {
+                        self.selected_ids.len()
+                    } else {
+                        0
+                    },
+                    files_only: Cell::new(false),
+                    #[cfg(target_os = "linux")]
+                    wayland_files: Default::default(),
                     pinned: card.is_pinned,
                     favorite_only: self.history.favorite_only(),
                     group_id: self.history.group_id(),
@@ -270,14 +281,15 @@ impl ClipboardView {
                 };
                 let row = row
                     .cursor_grab()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.prepare_card_drag(id, cx);
-                        }),
-                    )
                     .on_drag(drag, move |drag, offset, window, cx| {
+                        // A nonactivating panel does not own Windows' keyboard queue.
+                        #[cfg(windows)]
+                        let files_only = input::control_pressed();
+                        #[cfg(not(windows))]
+                        let files_only = window.modifiers().control;
+                        drag.files_only.set(files_only);
                         let mut preview = drag.clone();
+                        preview.set_export_hint(files_only);
                         entity.update(cx, |this, cx| {
                             this.close_hover_preview("card_drag_started", cx);
                             this.history.selected = Some(drag.id);
@@ -285,7 +297,7 @@ impl ClipboardView {
                             this.drag_motion.hovered = None;
                             this.start_card_drag_scroll(cx);
                             preview.native_preview = this.begin_card_drag(
-                                external_drag::CardDrag::History(Rc::new(drag.clone())),
+                                external_drag::CardDrag::History(Rc::new(preview.clone())),
                                 offset,
                                 window,
                                 cx,
@@ -300,7 +312,7 @@ impl ClipboardView {
                     if native_window::window_id(window).is_some() {
                         return None;
                     }
-                    payload_owner.read(cx).wayland_drag_payload(drag)
+                    payload_owner.update(cx, |owner, cx| owner.wayland_drag_payload(drag, cx))
                 });
                 row
             })

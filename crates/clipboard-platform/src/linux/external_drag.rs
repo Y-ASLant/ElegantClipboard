@@ -1,10 +1,11 @@
+pub(crate) use super::drag_payload::prepare_content;
 pub use super::drag_payload::{PreparedExternalDrag, prepare_external_drag, prepare_plain_text};
 use super::x11::X11;
 use anyhow::{Result, bail};
 use x11rb::{
     connection::Connection,
     protocol::{
-        shape::{ConnectionExt as _, SK, SO},
+        shape::{ConnectionExt as _, GetRectanglesReply, SK, SO},
         xproto::*,
     },
     wrapper::ConnectionExt as _,
@@ -68,6 +69,80 @@ pub(super) fn outside(x: &X11, window: isize, pointer: DragPointerState) -> Resu
         || position.dst_y < 0
         || position.dst_x as u16 >= geometry.width
         || position.dst_y as u16 >= geometry.height)
+}
+
+/// An empty bounding shape leaves the panel mapped, so re-entry can use its
+/// original geometry and restoring the panel cannot take focus or lose a grab.
+pub(super) struct HiddenSource {
+    display: X11,
+    window: Window,
+    previous: Option<GetRectanglesReply>,
+}
+
+impl HiddenSource {
+    pub(super) fn hide(window: isize) -> Result<Self> {
+        // Keep restoration independent of the private XDND connection's lifetime.
+        let display = X11::connect()?;
+        let window = window as Window;
+        let connection = &display.connection;
+        let previous = if connection
+            .shape_query_extents(window)?
+            .reply()?
+            .bounding_shaped
+        {
+            Some(
+                connection
+                    .shape_get_rectangles(window, SK::BOUNDING)?
+                    .reply()?,
+            )
+        } else {
+            None
+        };
+        connection
+            .shape_rectangles(
+                SO::SET,
+                SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                &[],
+            )?
+            .check()?;
+        Ok(Self {
+            display,
+            window,
+            previous,
+        })
+    }
+
+    pub(super) fn dropped(&self) {
+        // Keep the panel hidden across the handoff to normal GPUI teardown.
+        if let Ok(cookie) = self.display.connection.unmap_window(self.window) {
+            let _ = cookie.check();
+        }
+    }
+}
+
+impl Drop for HiddenSource {
+    fn drop(&mut self) {
+        let connection = &self.display.connection;
+        let restore = match &self.previous {
+            Some(shape) => connection.shape_rectangles(
+                SO::SET,
+                SK::BOUNDING,
+                shape.ordering,
+                self.window,
+                0,
+                0,
+                &shape.rectangles,
+            ),
+            None => connection.shape_mask(SO::SET, SK::BOUNDING, self.window, 0, 0, x11rb::NONE),
+        };
+        if let Ok(cookie) = restore {
+            let _ = cookie.check();
+        }
+    }
 }
 
 pub fn configure_drag_preview(window: isize) -> Result<()> {

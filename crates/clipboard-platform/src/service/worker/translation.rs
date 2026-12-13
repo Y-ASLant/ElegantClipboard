@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(in crate::service) struct TranslationWorker {
-    config: TranslationConfig,
+    config: Arc<TranslationConfig>,
     settings: SettingsRepository,
     running: Option<Running>,
     stop: Arc<AtomicBool>,
@@ -43,7 +43,7 @@ impl TranslationWorker {
         stop: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            config,
+            config: Arc::new(config),
             settings,
             running: None,
             stop,
@@ -51,7 +51,7 @@ impl TranslationWorker {
     }
 
     pub(super) fn reset(&mut self) {
-        self.config = TranslationConfig::default();
+        self.config = Arc::default();
     }
 }
 
@@ -62,7 +62,7 @@ impl Worker {
                 let result = (|| {
                     ensure!(self.translation.running.is_none(), TranslationError::Busy);
                     config.save(&self.translation.settings)?;
-                    self.translation.config = (*config).clone();
+                    self.translation.config = Arc::new((*config).clone());
                     Ok(config)
                 })();
                 self.send_event(Event::Translation(TranslationEvent::Configured(
