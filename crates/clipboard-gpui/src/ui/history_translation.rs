@@ -4,18 +4,6 @@ use clipboard_platform::TranslationSource;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{spinner::Spinner, tooltip::Tooltip};
 
-impl InlineTranslation {
-    pub(super) fn height(&self, font_size: u8) -> Pixels {
-        let Self::Ready(text) = self else {
-            return px(44.);
-        };
-        let size = f32::from(font_size);
-        let lines = super::history_geometry::card_text_lines(text, 3, size, 0.);
-        let header = visual::SPACE_6 + 2. * visual::SPACE_1 + visual::BORDER_WIDTH;
-        px(header + f32::from(lines) * size * visual::COPY_LINE_HEIGHT)
-    }
-}
-
 impl ClipboardView {
     pub(super) fn inline_translation_panel(
         &self,
@@ -88,6 +76,7 @@ impl ClipboardView {
                                 this.start_translation(TranslationSource::History(id), cx)
                             },
                         )
+                        .w(gpui_kit::Length::Auto)
                         .label(retry),
                     )
             }
@@ -122,7 +111,7 @@ impl ClipboardView {
         v_flex()
             .id(("history-translation", id as usize))
             .occlude()
-            .h(state.height(self.fonts.value.card_font_size))
+            .h(self.history_layout.row(id).inline_height)
             .mx(px(PAGE_PADDING))
             .px(px(visual::card_padding(self.display.value.card_density)))
             .py(px(visual::SPACE_1))

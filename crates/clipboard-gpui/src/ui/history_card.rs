@@ -21,11 +21,7 @@ impl ClipboardView {
         let id = item.id;
         let is_image = item.content_type == "image";
         let is_files = item.content_type == "files";
-        let file_paths = if is_files {
-            clipboard_core::parse_file_paths_for_display(item.file_paths.as_deref())
-        } else {
-            Vec::new()
-        };
+        let measured = self.history_layout.row(id);
         let file_info = self.file_card_info.get(&id);
         let thumbnail_path = if is_image {
             item.image_path.as_ref().map(PathBuf::from)
@@ -55,7 +51,7 @@ impl ClipboardView {
         let summary = self.row_summary(
             item,
             kind,
-            file_paths.len(),
+            measured.file_count,
             file_warning,
             image_too_large,
             file_info.and_then(|info| info.total_size),
@@ -65,50 +61,30 @@ impl ClipboardView {
         let marked = self.selected_ids.contains(&id);
         let note = card_note::note_title(item);
         let search = self.row_search.as_ref();
-        let title = if let Some(note) = note {
-            drag_visual::CardText::searched(note.to_owned(), search, cx)
-        } else if is_image {
-            drag_visual::CardText::plain("")
-        } else {
-            let saved_preview = item.preview.as_deref().unwrap_or(kind);
-            let file_names = if file_paths.len() > 1 {
-                let paths = &file_paths;
-                let mut names = paths
-                    .iter()
-                    .take(3)
-                    .map(|path| {
-                        Path::new(path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.clone())
-                    })
-                    .collect::<Vec<_>>()
-                    .join(if self.language == LanguagePreference::Chinese {
-                        "、"
-                    } else {
-                        ", "
-                    });
-                if paths.len() > 3 {
-                    names.push('…');
-                }
-                Some(names)
-            } else {
-                None
-            };
-            let preview_text = file_names.unwrap_or_else(|| saved_preview.to_owned());
-            drag_visual::CardText::searched(preview_text, search, cx)
-        };
         let card = drag_visual::HistoryCardSnapshot {
             is_image,
             is_files,
             is_pinned: item.pinned_in(self.history.favorite_only()),
             card_index: index,
-            source_app_name: item.source_app_name.clone(),
-            source_app_icon: item.source_app_icon.clone().map(SharedString::from),
+            source_app_name: item
+                .source_app_name
+                .as_deref()
+                .filter(|_| self.display.value.show_source_app)
+                .map(|stored| {
+                    source_app_visible_name(stored, false)
+                        .trim()
+                        .to_owned()
+                        .into()
+                }),
+            source_app_icon: item
+                .source_app_icon
+                .as_deref()
+                .filter(|_| self.display.value.show_source_app)
+                .map(|path| path.to_owned().into()),
             display: self.display.value,
             language: self.language,
-            summary,
-            title,
+            summary: summary.into(),
+            title: drag_visual::CardText::searched(measured.title.clone(), search, cx),
             is_note: note.is_some(),
             source_match: card_note::matching_source(item, search)
                 .map(|source| drag_visual::CardText::searched(source.to_owned(), search, cx)),
@@ -187,11 +163,28 @@ impl ClipboardView {
             )
         };
         let inline_translation = self.translation.inline_for(item);
+        let (action_width, bar) = self.render_row_action_bar(item, action_opacity > 0., window, cx);
+        let actions = bar.map(|bar| {
+            bar.id(("history-row-actions", id as usize))
+                .block_mouse_except_scroll()
+                .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
+                    action_hover.update(cx, |hovered, _| hovered.actions = *is_hovered);
+                    if *is_hovered {
+                        this.close_hover_preview("row_actions_hovered", cx);
+                    }
+                    cx.notify();
+                }))
+                .opacity(action_opacity)
+                .into_any_element()
+        });
         let surface = card.surface(
             drag_visual::CardSurface::History {
                 background,
                 border,
                 translated: inline_translation.is_some(),
+                window,
+                action_width,
+                actions,
                 source_filter: (!self.batch_mode && self.display.value.show_source_app)
                     .then(|| cx.weak_entity()),
             },
@@ -204,15 +197,11 @@ impl ClipboardView {
             && (!self.batch_mode || marked);
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
         let card_spacing = visual::card_spacing(self.display.value.card_density);
-        let card_padding = visual::card_padding(self.display.value.card_density);
         let last = index + 1 == self.history.items.len();
         let row_height = self.row_sizes[index].height;
         let bottom = px(if last { PAGE_PADDING } else { card_spacing });
         let (source_height, source_bottom) = match inline_translation {
-            Some(state) => (
-                row_height - state.height(self.fonts.value.card_font_size) - bottom,
-                px(0.),
-            ),
+            Some(_) => (row_height - measured.inline_height - bottom, px(0.)),
             None => (row_height, bottom),
         };
         let entity = cx.entity();
@@ -340,33 +329,13 @@ impl ClipboardView {
                         .bg(locate_color),
                 )
             })
-            .child(
-                surface
-                    .when(!self.batch_mode, |card| {
-                        card.child(
-                            self.render_row_action_bar(id, item, card_padding, cx)
-                                .id(("history-row-actions", id as usize))
-                                .block_mouse_except_scroll()
-                                .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
-                                    action_hover
-                                        .update(cx, |hovered, _| hovered.actions = *is_hovered);
-                                    if *is_hovered {
-                                        this.close_hover_preview("row_actions_hovered", cx);
-                                    }
-                                    cx.notify();
-                                }))
-                                .opacity(action_opacity)
-                                .when(action_opacity == 0., |bar| bar.invisible()),
-                        )
-                    })
-                    .when_some(card_flash, |card, flash| {
-                        card.child(copy_flash::overlay(
-                            flash.token,
-                            flash.kind,
-                            cx.theme().primary,
-                        ))
-                    }),
-            );
+            .child(surface.when_some(card_flash, |card, flash| {
+                card.child(copy_flash::overlay(
+                    flash.token,
+                    flash.kind,
+                    cx.theme().primary,
+                ))
+            }));
         let source = self.history_row_menu(row, item, cx);
         let row = div()
             .flex()

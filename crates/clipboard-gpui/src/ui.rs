@@ -431,6 +431,7 @@ struct ClipboardView {
     // A new query can be pending while the previous snapshot is still drawable.
     history_search: SharedString,
     row_search: SharedString,
+    history_layout: history_geometry::HistoryLayout,
     row_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     row_offsets: Vec<Pixels>,
     monitoring: bool,

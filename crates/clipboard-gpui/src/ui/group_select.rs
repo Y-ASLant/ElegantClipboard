@@ -121,6 +121,35 @@ pub(super) fn group_options(
     options
 }
 
+const MENU_PADDING: f32 = visual::SPACE_1;
+const OPTION_PADDING: f32 = 6.;
+const OPTION_GAP: f32 = 6.;
+
+fn group_menu_width(
+    options: &[GroupOption],
+    selected: GroupChoice,
+    viewport: Pixels,
+    rem: Pixels,
+    measure: impl Fn(SharedString) -> Pixels,
+) -> Pixels {
+    let limit = viewport - px(PAGE_PADDING * 2.);
+    let padding = px((MENU_PADDING + OPTION_PADDING) * 2.);
+    // Kit's xsmall icons are 0.75rem. Only actions and the current group have one.
+    let icon = rem * 0.75 + px(OPTION_GAP);
+    let mut width = px(0.);
+    for option in options {
+        let mut row = padding + measure(option.title.clone());
+        if option.icon.is_some() || option.choice == selected {
+            row += icon;
+        }
+        width = width.max(row.ceil());
+        if width >= limit {
+            return limit;
+        }
+    }
+    width
+}
+
 impl ClipboardView {
     pub(super) fn render_group_select(
         &self,
@@ -201,6 +230,20 @@ impl ClipboardView {
                     .group_id()
                     .map_or(GroupChoice::Default, GroupChoice::Existing);
                 let options = group_options(&view.groups, view.language, view.history.group_id());
+                let menu_width = group_menu_width(
+                    &options,
+                    selected,
+                    window.viewport_size().width,
+                    window.rem_size(),
+                    |title| {
+                        visual::toolbar_text_width(
+                            title,
+                            visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size()),
+                            window,
+                            cx,
+                        )
+                    },
+                );
                 let choices: Vec<GroupChoice> =
                     options.iter().map(|option| option.choice).collect();
                 let key_owner = owner.downgrade();
@@ -241,7 +284,7 @@ impl ClipboardView {
                             .w_full()
                             .h(px(visual::CONTROL_HEIGHT_COMPACT))
                             .justify_start()
-                            .px(px(6.))
+                            .px(px(OPTION_PADDING))
                             .track_focus(&focus_handles[index])
                             .accessibility_label(option.title.clone())
                             .tooltip(option.title.clone())
@@ -249,36 +292,28 @@ impl ClipboardView {
                             .text_color(cx.theme().foreground)
                             .when(choice == selected, |button| button.bg(cx.theme().accent))
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
+                                h_flex()
                                     .w_full()
+                                    .min_w_0()
+                                    .gap(px(OPTION_GAP))
+                                    .when_some(option.icon, |row, icon| {
+                                        row.child(
+                                            Icon::new(icon)
+                                                .xsmall()
+                                                .flex_none()
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .flex()
                                             .flex_1()
                                             .min_w_0()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .when_some(option.icon, |row, icon| {
-                                                row.child(
-                                                    Icon::new(icon)
-                                                        .xsmall()
-                                                        .text_color(cx.theme().muted_foreground),
-                                                )
-                                            })
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(visual::FILTER_LABEL_SIZE)
-                                                    .child(option.title.clone()),
-                                            ),
+                                            .truncate()
+                                            .text_size(visual::FILTER_LABEL_SIZE)
+                                            .child(option.title),
                                     )
                                     .when(choice == selected, |row| {
-                                        row.child(Icon::new(IconName::Check).xsmall())
+                                        row.child(Icon::new(IconName::Check).xsmall().flex_none())
                                     }),
                             )
                             .on_click(cx.listener(move |popover, _, window, cx| {
@@ -333,11 +368,35 @@ impl ClipboardView {
                 v_flex()
                     .occlude()
                     .popover_style(cx)
-                    .p(px(4.))
-                    .w(width)
+                    .p(px(MENU_PADDING))
+                    .w(menu_width)
                     .child(list)
                     .into_any_element()
             });
         (width, trigger)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        GroupChoice, GroupOption, LanguagePreference, group_menu_width, group_options, px,
+    };
+
+    #[test]
+    fn menu_fits_actions_and_selected_check_without_widening_past_the_page() {
+        let options = group_options(&[], LanguagePreference::English, None);
+        let width = |options: &[GroupOption], selected, label_width| {
+            group_menu_width(options, selected, px(320.), px(18.), |_| px(label_width))
+        };
+        let other = GroupChoice::Existing(1);
+        let plain = width(&options[..1], other, 80.);
+        let with_check = width(&options[..1], GroupChoice::Default, 80.);
+        assert!(with_check > plain);
+        assert_eq!(width(&options, other, 80.), with_check);
+        assert_eq!(
+            width(&options, other, 500.),
+            px(320. - 2. * super::PAGE_PADDING)
+        );
     }
 }

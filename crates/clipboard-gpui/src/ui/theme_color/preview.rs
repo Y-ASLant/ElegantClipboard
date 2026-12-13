@@ -26,11 +26,11 @@ pub(super) fn card(
         card_index: 0,
         source_app_name: display
             .show_source_app
-            .then(|| tr(language, "备忘录", "Notes").to_owned()),
+            .then(|| tr(language, "备忘录", "Notes").into()),
         source_app_icon: None,
         display,
         language,
-        summary: summary(text, display, language),
+        summary: summary(text, display, language).into(),
         title: CardText::plain(text),
         is_note: false,
         source_match: None,

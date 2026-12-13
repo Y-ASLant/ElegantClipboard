@@ -281,10 +281,10 @@ impl ClipboardView {
 
     pub(super) fn render_source_filter(
         &self,
-        suffix_width: Pixels,
+        max_width: Pixels,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> (Pixels, Div) {
         let language = self.language;
         let label = tr(language, "按来源应用筛选", "Filter by source app");
         let clear = tr(language, "清除来源筛选", "Clear source filter");
@@ -307,10 +307,8 @@ impl ClipboardView {
             let name = SharedString::from(name.to_owned());
             let icon_size = rems(1.);
             let chrome = icon_size.to_pixels(window.rem_size()) + clear_width + px(10.);
-            // Leave room for the paste target and count. Never squeeze the editor
-            // just to show the first letter of a long application name.
-            let label_budget =
-                (suffix_width - chrome - rems(8.).to_pixels(window.rem_size())).min(px(88.));
+            // Keep the app icon and its separate clear target even without a label.
+            let label_budget = (max_width - chrome - px(visual::SPACE_1)).min(px(88.));
             let show_label = label_budget >= rems(2.).to_pixels(window.rem_size());
             let width = if show_label {
                 let text_width = visual::toolbar_text_width(
@@ -319,7 +317,7 @@ impl ClipboardView {
                     window,
                     cx,
                 );
-                chrome + px(visual::SPACE_1) + text_width.min(label_budget)
+                chrome + px(visual::SPACE_1) + text_width.ceil().min(label_budget)
             } else {
                 chrome
             };
@@ -400,7 +398,7 @@ impl ClipboardView {
                         )))
                 })
             });
-        h_flex()
+        let filter = h_flex()
             .flex_none()
             .w(width)
             .h(height)
@@ -425,6 +423,7 @@ impl ClipboardView {
                                 this.select_source_app(None, window, cx)
                             })),
                     )
-            })
+            });
+        (width, filter)
     }
 }

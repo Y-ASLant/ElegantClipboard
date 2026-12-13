@@ -1,3 +1,4 @@
+mod metadata;
 mod motion;
 
 use super::*;
@@ -178,6 +179,8 @@ pub(super) fn pin_marker_clearance(style: PinMarkerStyle, cx: &App) -> Pixels {
     PinMarker::new(style, cx).clearance(cx)
 }
 
+pub(super) const SEARCH_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+
 #[derive(Clone)]
 pub(super) struct CardText {
     text: SharedString,
@@ -202,7 +205,7 @@ impl CardText {
                     HighlightStyle {
                         color: Some(cx.theme().blue),
                         background_color: Some(cx.theme().primary.opacity(0.18)),
-                        font_weight: Some(FontWeight::SEMIBOLD),
+                        font_weight: Some(SEARCH_WEIGHT),
                         ..Default::default()
                     },
                 )
@@ -222,11 +225,11 @@ pub(super) struct HistoryCardSnapshot {
     pub(super) is_files: bool,
     pub(super) is_pinned: bool,
     pub(super) card_index: usize,
-    pub(super) source_app_name: Option<String>,
+    pub(super) source_app_name: Option<SharedString>,
     pub(super) source_app_icon: Option<SharedString>,
     pub(super) display: DisplayPreference,
     pub(super) language: LanguagePreference,
-    pub(super) summary: String,
+    pub(super) summary: SharedString,
     pub(super) title: CardText,
     pub(super) is_note: bool,
     pub(super) source_match: Option<CardText>,
@@ -238,11 +241,14 @@ pub(super) struct HistoryCardSnapshot {
     pub(super) selected: bool,
 }
 
-pub(super) enum CardSurface {
+pub(super) enum CardSurface<'a> {
     History {
         background: Hsla,
         border: Hsla,
         translated: bool,
+        window: &'a Window,
+        action_width: Pixels,
+        actions: Option<AnyElement>,
         source_filter: Option<WeakEntity<ClipboardView>>,
     },
     Drag(Option<&'static str>),
@@ -250,120 +256,6 @@ pub(super) enum CardSurface {
 }
 
 impl HistoryCardSnapshot {
-    fn metadata_row(
-        &self,
-        drop_hint: Option<&'static str>,
-        source_filter: Option<WeakEntity<ClipboardView>>,
-        cx: &App,
-    ) -> Div {
-        let source_icon = self
-            .source_app_icon
-            .as_deref()
-            .filter(|path| !path.is_empty());
-        let (show_source_name, show_source_icon) =
-            source_app_parts(self.display.source_app_display, source_icon.is_some());
-        let summary = drop_hint.map_or_else(|| self.summary.clone().into(), SharedString::from);
-        div()
-            .h(px(visual::METADATA_ROW_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(visual::SPACE_2))
-            .text_size(px(visual::TEXT_SMALL))
-            .text_color(if self.file_warning {
-                cx.theme().danger
-            } else {
-                cx.theme().muted_foreground.opacity(0.85)
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .when(drop_hint.is_some(), |summary| {
-                        summary.text_color(cx.theme().accent_foreground)
-                    })
-                    .child(summary),
-            )
-            .when(self.display.show_source_app, |footer| {
-                let name = self
-                    .source_app_name
-                    .as_deref()
-                    .map(|stored| {
-                        SharedString::from(source_app_visible_name(stored, false).trim().to_owned())
-                    })
-                    .unwrap_or_default();
-                let badge = h_flex()
-                    .text_size(px(visual::TEXT_SMALL))
-                    .text_color(cx.theme().muted_foreground.opacity(0.85))
-                    .gap(px(visual::SPACE_1))
-                    .max_w(px(200.))
-                    .overflow_hidden()
-                    .when_some(
-                        show_source_icon.then_some(source_icon).flatten(),
-                        |badge, path| {
-                            badge.child(
-                                img(PathBuf::from(path))
-                                    .size(px(visual::ICON_SIZE))
-                                    .flex_none()
-                                    .object_fit(ObjectFit::Contain)
-                                    .with_fallback(|| div().into_any_element()),
-                            )
-                        },
-                    )
-                    .when(show_source_name, |badge| {
-                        badge.child(div().min_w_0().truncate().child(name.clone()))
-                    });
-                if let Some(owner) = source_filter.filter(|_| !name.is_empty()) {
-                    let hint = tr(self.language, "仅看此应用", "Filter by this app");
-                    let icon = self.source_app_icon.clone();
-                    footer.child(
-                        Button::new(("filter-source", self.card_index))
-                            .ghost()
-                            .xsmall()
-                            .p_0()
-                            .h(px(visual::METADATA_ROW_HEIGHT))
-                            .tooltip(format!("{hint} · {name}"))
-                            .child(badge)
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                let _ = owner.update(cx, |view, cx| {
-                                    view.select_source_app(
-                                        Some(crate::state::SourceAppFilter {
-                                            name: name.to_string(),
-                                            icon: icon.as_deref().map(str::to_owned),
-                                        }),
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    )
-                } else {
-                    footer.child(badge)
-                }
-            })
-            .when(self.display.show_card_number, |footer| {
-                footer.child(
-                    div()
-                        .flex_none()
-                        .min_w(px(visual::SPACE_6))
-                        .h(px(visual::SPACE_4))
-                        .px(px(visual::SPACE_1))
-                        .rounded_full()
-                        .bg(cx.theme().primary.opacity(0.12))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(cx.theme().primary)
-                        .child((self.card_index + 1).to_string()),
-                )
-            })
-    }
-
     fn media_visual(&self, preview: bool, cx: &App) -> Div {
         let is_image = self.is_image;
         let show_file_icon = self.is_files && self.thumbnail_path.is_none();
@@ -469,7 +361,7 @@ impl HistoryCardSnapshot {
         )
     }
 
-    pub(super) fn surface(&self, surface: CardSurface, cx: &App) -> Div {
+    pub(super) fn surface(&self, surface: CardSurface<'_>, cx: &App) -> Div {
         let preview = matches!(surface, CardSurface::Drag(_));
         let translated = matches!(
             surface,
@@ -478,34 +370,24 @@ impl HistoryCardSnapshot {
                 ..
             }
         );
-        let (background, border, drop_hint, source_filter) = match surface {
+        let (background, border) = match &surface {
             CardSurface::History {
-                background,
-                border,
-                source_filter,
-                ..
-            } => (background, border, None, source_filter),
-            CardSurface::Drag(hint) => (
+                background, border, ..
+            } => (*background, *border),
+            CardSurface::Drag(_) => (
                 cx.theme().popover,
                 if self.selected {
                     cx.theme().list_active_border
                 } else {
                     crate::design_system::container_border(cx)
                 },
-                hint,
-                None,
             ),
-            CardSurface::Sample if self.selected => (
-                cx.theme().list_active,
-                cx.theme().list_active_border,
-                None,
-                None,
-            ),
+            CardSurface::Sample if self.selected => {
+                (cx.theme().list_active, cx.theme().list_active_border)
+            }
             CardSurface::Sample => (
                 cx.theme().colors.list,
                 crate::design_system::container_border(cx),
-                None,
-                None,
             ),
         };
         let media_layout = self.is_image || self.is_files;
@@ -543,7 +425,7 @@ impl HistoryCardSnapshot {
             .child(body.when_some(pin.as_ref(), |body, pin| {
                 body.pr((pin.clearance(cx) - px(padding)).max(px(0.)))
             }))
-            .child(self.metadata_row(drop_hint, source_filter, cx))
+            .child(self.metadata_row(surface, cx))
             .when_some(pin, |card, pin| pin.decorate(card, self.language, cx))
     }
 }
@@ -565,7 +447,7 @@ impl HistoryDrag {
         let count = self.batch_count;
         self.card.summary = match (count, files_only) {
             (0, false) => return,
-            (0, true) => tr(language, "以文件拖出", "Drag as file").into(),
+            (0, true) => tr(language, "以文件拖出", "Drag as file").to_owned(),
             (_, true) => format!(
                 "{count} {}",
                 tr(language, "条 · 以文件拖出", "selected · as files")
@@ -574,7 +456,8 @@ impl HistoryDrag {
                 "{count} {}",
                 tr(language, "条 · 拖出选中项", "selected · drag out")
             ),
-        };
+        }
+        .into();
     }
 
     pub(super) fn size(&self) -> gpui_kit::Size<Pixels> {

@@ -54,56 +54,9 @@ pub const FILE_THUMBNAIL_WIDTH: f32 = 48.;
 pub const FILE_THUMBNAIL_HEIGHT: f32 = 36.;
 /// Height of the 7-day history bar chart on the Data settings page.
 pub const DAILY_CHART_HEIGHT: f32 = 152.;
-/// Narrow columns across a text card. 14px UI text fits about 44 ASCII
-/// characters, or 22 full-width characters, before it wraps.
-pub const TEXT_COLUMNS_PER_LINE: usize = 44;
 
-/// Preview lines are a cap. Narrow characters must not be counted as full-width,
-/// or a two-line key reserves a blank third line.
-pub fn capped_preview_lines(text: &str, max_lines: u8, columns_per_line: usize) -> u8 {
-    let max_lines = usize::from(max_lines.max(1));
-    let per_line = columns_per_line.max(1);
-    let mut lines = 1;
-    let mut columns = 0;
-    for ch in text.chars() {
-        if lines >= max_lines {
-            break;
-        }
-        if ch == '\n' {
-            lines += 1;
-            columns = 0;
-        } else {
-            let width = column_width(ch);
-            if columns != 0 && columns + width > per_line {
-                lines += 1;
-                columns = 0;
-            }
-            columns += width;
-        }
-    }
-    lines as u8
-}
-
-fn column_width(ch: char) -> usize {
-    match ch {
-        '\n' | '\r' => 0,
-        ch if is_full_width(ch) => 2,
-        _ => 1,
-    }
-}
-
-fn is_full_width(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{1100}'..='\u{115F}'
-            | '\u{2E80}'..='\u{A4CF}'
-            | '\u{AC00}'..='\u{D7A3}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{FE10}'..='\u{FE6F}'
-            | '\u{FF01}'..='\u{FF60}'
-            | '\u{FFE0}'..='\u{FFE6}'
-            | '\u{1F300}'..='\u{1FAFF}'
-    )
+pub fn history_body_width(viewport: Pixels, density: CardDensity) -> Pixels {
+    (viewport - px(2. * (PAGE_PADDING + BORDER_WIDTH + card_padding(density)))).max(px(1.))
 }
 
 pub fn row_height_for_body(density: CardDensity, body_height: f32) -> f32 {
@@ -488,26 +441,13 @@ mod color_transition_tests {
 
 #[cfg(test)]
 mod card_height_tests {
-    use super::{
-        CardDensity, FILE_THUMBNAIL_HEIGHT, TEXT_COLUMNS_PER_LINE, capped_preview_lines,
-        row_height, row_height_for_body,
-    };
+    use super::{CardDensity, FILE_THUMBNAIL_HEIGHT, row_height, row_height_for_body};
 
     #[test]
     fn unused_preview_lines_do_not_stretch_the_card() {
         let density = CardDensity::Standard;
         assert!(row_height(density, 1) < row_height(density, 2));
         assert!(row_height(density, 2) < row_height(density, 3));
-        assert_eq!(capped_preview_lines("只有一行", 3, 24), 1);
-        assert_eq!(capped_preview_lines("第一行\n第二行", 3, 24), 2);
-        assert_eq!(capped_preview_lines("一\n二\n三\n四", 3, 24), 3);
-        let narrow = "n".repeat(62);
-        assert_eq!(capped_preview_lines(&narrow, 3, TEXT_COLUMNS_PER_LINE), 2);
-        assert_eq!(
-            capped_preview_lines(&"字".repeat(23), 3, TEXT_COLUMNS_PER_LINE),
-            2
-        );
-        assert_eq!(capped_preview_lines("abcdefgh\nx", 3, 5), 3);
         assert!(row_height_for_body(density, FILE_THUMBNAIL_HEIGHT) < row_height(density, 3));
     }
 }

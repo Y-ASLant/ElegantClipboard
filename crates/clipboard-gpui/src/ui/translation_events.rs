@@ -397,8 +397,9 @@ impl ClipboardView {
                             }
                             Err(error) => InlineTranslation::Failed(error),
                         };
-                        let font_size = self.fonts.value.card_font_size;
-                        let resized = state.height(font_size) != entry.state.height(font_size);
+                        // A response replaces Loading. Only a translation adds a text body;
+                        // the failure/retry header fits the same space as the spinner.
+                        let resized = matches!(state, InlineTranslation::Ready(_));
                         if resized && dragging {
                             entry.pending_layout = Some(state);
                         } else {

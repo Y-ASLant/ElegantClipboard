@@ -1,87 +1,211 @@
+use super::presentation::content_type_label;
 use super::*;
-use crate::state::HistoryItems;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
-pub(super) fn card_text_lines(
-    text: &str,
-    max_lines: u8,
-    font_size: f32,
-    thumbnail_width: f32,
-) -> u8 {
-    let mut width = visual::TEXT_COLUMNS_PER_LINE as f32 * visual::TEXT_BODY / 2.;
-    if thumbnail_width > 0. {
-        width -= thumbnail_width + visual::SPACE_3;
-    }
-    let columns = (width / (font_size / 2.)).ceil() as usize;
-    visual::capped_preview_lines(text, max_lines, columns)
-}
-
-fn history_row_height(
-    item: &DbClipboardItem,
-    display: DisplayPreference,
-    font_size: u8,
-    search: &str,
-) -> f32 {
-    let density = display.card_density;
-    let note = card_note::note_title(item);
-    let (thumbnail_width, thumbnail_height) = match item.content_type.as_str() {
-        "image" => visual::thumbnail_size(density),
-        "files" => (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT),
-        _ => (0., 0.),
-    };
-    let font_size = f32::from(font_size);
-    let title_lines = if note.is_none() && item.content_type == "image" {
-        1
+/// The virtual list and the card must lay out the very same title. In particular,
+/// a multi-file row displays names, not the count stored in `preview`.
+fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, str>, usize) {
+    let paths = if item.content_type == "files" {
+        clipboard_core::parse_file_paths_for_display(item.file_paths.as_deref())
     } else {
-        // The thumbnail shares the title row; the note marker lives in the footer.
-        card_text_lines(
-            note.or(item.preview.as_deref()).unwrap_or_default(),
-            display.card_max_lines,
-            font_size,
-            thumbnail_width,
+        Vec::new()
+    };
+    let count = paths.len();
+    let title = if let Some(note) = card_note::note_title(item) {
+        Cow::Borrowed(note)
+    } else if item.content_type == "image" {
+        Cow::Borrowed("")
+    } else if count > 1 {
+        let mut names = String::new();
+        for (i, path) in paths.iter().take(3).enumerate() {
+            if i > 0 {
+                names.push_str(tr(language, "、", ", "));
+            }
+            names.push_str(
+                Path::new(path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(path),
+            );
+        }
+        if count > 3 {
+            names.push('…');
+        }
+        Cow::Owned(names)
+    } else {
+        Cow::Borrowed(
+            item.preview
+                .as_deref()
+                .unwrap_or_else(|| content_type_label(language, &item.content_type)),
         )
     };
-    let mut text_height = f32::from(title_lines) * font_size * visual::COPY_LINE_HEIGHT;
-    if !search.is_empty() && card_note::matching_source(item, search).is_some() {
-        text_height += visual::PREVIEW_LINE_HEIGHT;
-    }
-    visual::row_height_for_body(density, thumbnail_height.max(text_height))
+    (title, count)
 }
 
-fn history_row_layout(
-    items: &HistoryItems,
-    display: DisplayPreference,
-    font_size: u8,
-    search: &str,
-    inline_height: impl Fn(&DbClipboardItem) -> Pixels,
-) -> (Rc<Vec<gpui_kit::Size<Pixels>>>, Vec<Pixels>) {
-    let mut sizes = Vec::with_capacity(items.len());
-    let mut offsets = Vec::with_capacity(items.len() + 1);
-    let mut top = px(0.);
-    offsets.push(top);
-    let trailing = px(visual::last_row_extra(display.card_density));
-    // Rows beyond the loaded pages are at least one preview line tall: the
-    // estimate self-corrects as pages arrive, and the error amortizes across
-    // the position independent of scroll direction.
-    let gap = px(visual::row_height_for_body(
-        display.card_density,
-        f32::from(font_size) * visual::COPY_LINE_HEIGHT,
-    ));
-    for (index, item) in items.iter().enumerate() {
-        let mut height = item.as_ref().map_or(gap, |item| {
-            px(history_row_height(item, display, font_size, search)) + inline_height(item)
-        });
-        if index + 1 == items.len() {
-            height += trailing;
+#[derive(PartialEq)]
+struct Metrics {
+    width: Pixels,
+    pin_inset: Pixels,
+    density: CardDensity,
+    max_lines: u8,
+    family: SharedString,
+    font_size: Pixels,
+    language: LanguagePreference,
+}
+
+impl Metrics {
+    fn new(
+        window: &Window,
+        display: DisplayPreference,
+        language: LanguagePreference,
+        cx: &App,
+    ) -> Self {
+        let font = &crate::design_system::active_fonts(cx).card;
+        let density = display.card_density;
+        Self {
+            width: visual::history_body_width(window.viewport_size().width, density),
+            pin_inset: (drag_visual::pin_marker_clearance(display.pin_marker_style, cx)
+                - px(visual::card_padding(density)))
+            .max(px(0.)),
+            density,
+            max_lines: display.card_max_lines,
+            family: font.family.clone(),
+            font_size: font.size,
+            language,
         }
-        sizes.push(size(px(0.), height));
-        top += height;
-        offsets.push(top);
     }
-    (Rc::new(sizes), offsets)
+
+    fn title_width(&self, pinned: bool, thumbnail_width: f32) -> Pixels {
+        let mut width = self.width;
+        if pinned {
+            width -= self.pin_inset;
+        }
+        if thumbnail_width > 0. {
+            width -= px(thumbnail_width + visual::SPACE_3);
+        }
+        width.max(px(1.))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MeasuredRow {
+    index: usize,
+    pub title: SharedString,
+    pub file_count: usize,
+    width: Pixels,
+    lines: u8,
+    pub inline_height: Pixels,
+}
+
+/// Snapshot replies can arrive outside render. Use this window's shaping cache,
+/// and keep measurements only for rows whose metadata is still resident.
+pub(super) struct HistoryLayout {
+    text: Rc<WindowTextSystem>,
+    metrics: Metrics,
+    search: SharedString,
+    rows: HashMap<i64, MeasuredRow>,
+}
+
+impl HistoryLayout {
+    pub(super) fn new(
+        window: &Window,
+        display: DisplayPreference,
+        language: LanguagePreference,
+        cx: &App,
+    ) -> Self {
+        Self {
+            text: window.text_system().clone(),
+            metrics: Metrics::new(window, display, language, cx),
+            search: SharedString::default(),
+            rows: HashMap::new(),
+        }
+    }
+
+    pub(super) fn row(&self, id: i64) -> &MeasuredRow {
+        &self.rows[&id]
+    }
+}
+
+fn wrapped_lines(
+    system: &WindowTextSystem,
+    metrics: &Metrics,
+    text: &SharedString,
+    width: Pixels,
+    limit: u8,
+    search: &str,
+) -> u8 {
+    if limit == 1 || text.is_empty() {
+        return 1;
+    }
+    // Explicit paragraph breaks alone can fill the preview. Don't shape the
+    // hidden tail of a long note or translation in that case.
+    if text.split('\n').nth(usize::from(limit) - 1).is_some() {
+        return limit;
+    }
+    let mut style = gpui_kit::TextStyle {
+        font_family: metrics.family.clone(),
+        ..Default::default()
+    };
+    let base = [style.to_run(text.len())];
+    let mut runs = Vec::new();
+    if !search.is_empty() {
+        let mut start = 0;
+        for range in clipboard_core::search::search_highlight_ranges(text, search) {
+            if start < range.start {
+                runs.push(style.to_run(range.start - start));
+            }
+            style.font_weight = drag_visual::SEARCH_WEIGHT;
+            runs.push(style.to_run(range.len()));
+            style.font_weight = FontWeight::NORMAL;
+            start = range.end;
+        }
+        if start > 0 && start < text.len() {
+            runs.push(style.to_run(text.len() - start));
+        }
+    }
+    let runs = if runs.is_empty() { &base[..] } else { &runs };
+    system
+        .shape_text(
+            text.clone(),
+            metrics.font_size,
+            runs,
+            Some(width),
+            Some(limit.into()),
+        )
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|line| 1 + line.wrap_boundaries().len())
+                .sum::<usize>()
+                .clamp(1, limit.into()) as u8
+        })
+        .unwrap_or(1)
+}
+
+fn body_height(lines: u8, font_size: Pixels, thumbnail: f32, has_match: bool) -> f32 {
+    let title = f32::from(lines) * f32::from(font_size) * visual::COPY_LINE_HEIGHT;
+    thumbnail.max(
+        title
+            + if has_match {
+                visual::PREVIEW_LINE_HEIGHT
+            } else {
+                0.
+            },
+    )
 }
 
 impl ClipboardView {
+    /// Reflow even if window-size persistence is off, or a different font of
+    /// the same size was selected. Height-only resizes don't change wrapping.
+    pub(super) fn sync_history_layout(&mut self, window: &Window, cx: &App) {
+        let metrics = Metrics::new(window, self.display.value, self.language, cx);
+        if self.history_layout.metrics != metrics {
+            self.history_layout.metrics = metrics;
+            self.history_layout.rows.clear();
+            self.rebuild_rows_keeping_scroll();
+        }
+    }
+
     /// The trailing page inset belongs to the virtual list, not the hover source.
     pub(super) fn history_hover_row(&self, index: usize) -> Option<Range<Pixels>> {
         let top = *self.row_offsets.get(index)?;
@@ -89,72 +213,137 @@ impl ClipboardView {
         if index + 1 == self.row_sizes.len() {
             bottom -= px(visual::last_row_extra(self.display.value.card_density));
         }
-        if let Some(state) = self
-            .history
-            .items
-            .get(index)
-            .and_then(|item| item.as_ref())
-            .and_then(|item| self.translation.inline_for(item))
-        {
-            bottom -= state.height(self.fonts.value.card_font_size)
-                + px(visual::card_spacing(self.display.value.card_density));
+        if let Some(item) = self.history.items.get(index)?.as_ref() {
+            let inline = self.history_layout.row(item.id).inline_height;
+            if inline > px(0.) {
+                bottom -= inline + px(visual::card_spacing(self.display.value.card_density));
+            }
         }
         Some(top..bottom)
     }
 
     pub(super) fn rebuild_row_layout(&mut self) {
-        self.translation.retain_inline(&self.history.items);
-        (self.row_sizes, self.row_offsets) = history_row_layout(
-            &self.history.items,
-            self.display.value,
-            self.fonts.value.card_font_size,
-            &self.row_search,
-            |item| {
-                self.translation.inline_for(item).map_or(px(0.), |state| {
-                    state.height(self.fonts.value.card_font_size)
-                })
-            },
-        );
+        let items = &self.history.items;
+        self.translation.retain_inline(items);
+        let layout = &mut self.history_layout;
+        if layout.search != self.row_search {
+            layout.search = self.row_search.clone();
+            layout.rows.clear();
+        }
+        let metrics = &layout.metrics;
+        let density = metrics.density;
+        let line = metrics.font_size * visual::COPY_LINE_HEIGHT;
+        let gap = px(visual::row_height_for_body(density, f32::from(line)));
+        let mut sizes = vec![size(px(0.), gap); items.len()];
+        let favorite_only = self.history.favorite_only();
+        for (index, item) in items.loaded() {
+            let (thumbnail_width, thumbnail_height) = match item.content_type.as_str() {
+                "image" => visual::thumbnail_size(density),
+                "files" => (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT),
+                _ => (0., 0.),
+            };
+            let width = metrics.title_width(item.pinned_in(favorite_only), thumbnail_width);
+            let row = layout.rows.entry(item.id).or_default();
+            row.index = index;
+            let (title, count) = row_title(item, metrics.language);
+            row.file_count = count;
+            if row.width != width || row.title.as_ref() != title.as_ref() {
+                row.title = title.into_owned().into();
+                row.width = width;
+                row.lines = wrapped_lines(
+                    &layout.text,
+                    metrics,
+                    &row.title,
+                    width,
+                    metrics.max_lines,
+                    &layout.search,
+                );
+            }
+            let body = body_height(
+                row.lines,
+                metrics.font_size,
+                thumbnail_height,
+                card_note::matching_source(item, &layout.search).is_some(),
+            );
+            row.inline_height = match self.translation.inline_for(item) {
+                Some(translation_events::InlineTranslation::Ready(text)) => {
+                    let lines = wrapped_lines(&layout.text, metrics, text, metrics.width, 3, "");
+                    px(visual::SPACE_6 + 2. * visual::SPACE_1 + visual::BORDER_WIDTH)
+                        + line * f32::from(lines)
+                }
+                Some(_) => px(44.),
+                None => px(0.),
+            };
+            sizes[index].height =
+                px(visual::row_height_for_body(density, body)) + row.inline_height;
+        }
+        layout.rows.retain(|id, row| {
+            items
+                .get(row.index)
+                .and_then(Option::as_ref)
+                .is_some_and(|item| item.id == *id)
+        });
+        if let Some(last) = sizes.last_mut() {
+            last.height += px(visual::last_row_extra(density));
+        }
+        self.row_offsets.clear();
+        self.row_offsets.reserve(sizes.len() + 1);
+        let mut top = px(0.);
+        self.row_offsets.push(top);
+        for row in &sizes {
+            top += row.height;
+            self.row_offsets.push(top);
+        }
+        self.row_sizes = Rc::new(sizes);
         self.drag_motion = DragMotionState::default();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn note_title_and_separate_match_share_the_body_with_the_thumbnail() {
-        use super::{CardDensity, DisplayPreference, history_row_height, visual};
-        use clipboard_core::History;
+    use super::{CardDensity, LanguagePreference, Metrics, body_height, px, row_title, visual};
+    use clipboard_core::History;
 
+    #[test]
+    fn a_note_replaces_file_names_and_a_matching_excerpt_shares_thumbnail_height() {
         let dir = tempfile::tempdir().unwrap();
         let db = History::open(dir.path().join("clipboard.db")).unwrap();
         let mut item = db
             .item(db.capture("source word").unwrap().unwrap())
             .unwrap();
-        let display = DisplayPreference {
-            card_max_lines: 3,
-            card_density: CardDensity::Compact,
-            ..Default::default()
-        };
+        item.content_type = "files".into();
+        item.file_paths = Some(r#"["dir/a", "dir/b", "dir/c", "dir/d"]"#.into());
+        let (title, count) = row_title(&item, LanguagePreference::English);
+        assert_eq!((title.as_ref(), count), ("a, b, c…", 4));
+        item.note = Some("  title\nsecond\nthird  ".into());
+        let (title, count) = row_title(&item, LanguagePreference::Chinese);
+        assert_eq!((title.as_ref(), count), ("title\nsecond\nthird", 4));
         let line = visual::PREVIEW_LINE_HEIGHT;
-        let height = |body| visual::row_height_for_body(display.card_density, body);
-        item.note = Some("title\nsecond\nthird\nclamped".into());
-        for kind in ["text", "image", "files"] {
-            item.content_type = kind.into();
-            for (query, lines) in [("", 3.), ("title", 3.), ("word", 4.)] {
-                let actual = history_row_height(&item, display, 14, query);
-                assert!(
-                    (actual - height(lines * line)).abs() < 0.001,
-                    "{kind} {query}"
-                );
-            }
-        }
-        item.content_type = "image".into();
-        item.note = Some("short".into());
-        let thumbnail = visual::thumbnail_size(display.card_density).1;
+        let thumbnail = visual::thumbnail_size(CardDensity::Compact).1;
+        assert_eq!(body_height(1, px(14.), thumbnail, true), thumbnail);
+        assert!((body_height(3, px(14.), thumbnail, true) - 4. * line).abs() < 0.001);
+        assert!((body_height(3, px(14.), thumbnail, false) - 3. * line).abs() < 0.001);
+    }
+
+    #[test]
+    fn pinned_thumbnail_leaves_only_the_visible_title_column() {
+        let density = CardDensity::Spacious;
+        let mut metrics = Metrics {
+            width: visual::history_body_width(px(320.), density),
+            pin_inset: px(15.),
+            density,
+            max_lines: 2,
+            family: "".into(),
+            font_size: px(18.),
+            language: LanguagePreference::English,
+        };
+        let thumbnail = visual::thumbnail_size(density).0;
+        let narrow = metrics.title_width(true, thumbnail);
         assert_eq!(
-            history_row_height(&item, display, 14, "word"),
-            height(thumbnail)
+            narrow + px(15. + thumbnail + visual::SPACE_3),
+            metrics.title_width(false, 0.)
         );
+        metrics.width = visual::history_body_width(px(720.), density);
+        assert_eq!(metrics.title_width(true, thumbnail) - narrow, px(400.));
     }
 }

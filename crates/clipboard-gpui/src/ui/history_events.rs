@@ -402,8 +402,13 @@ impl ClipboardView {
             self.list_smooth_scroll.reset();
         }
         self.rebuild_row_layout();
-        let new_top = self.row_offsets[top_index.min(self.history.items.len())];
-        self.scroll.set_offset(point(px(0.), -(new_top + partial)));
+        let index = top_index.min(self.row_sizes.len().saturating_sub(1));
+        let partial = self
+            .row_sizes
+            .get(index)
+            .map_or(px(0.), |row| partial.min((row.height - px(1.)).max(px(0.))));
+        self.scroll
+            .set_offset(point(px(0.), -(self.row_offsets[index] + partial)));
     }
 
     fn reconcile_history_rows(&mut self, cx: &mut Context<Self>) {

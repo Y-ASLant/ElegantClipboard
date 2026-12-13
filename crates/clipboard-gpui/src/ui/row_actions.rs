@@ -72,12 +72,11 @@ impl ClipboardView {
                 summary.push_str(&format_bytes(size));
             }
         }
-        if let Some(warning) = file_warning {
-            summary.push_str(" · ");
-            summary.push_str(warning);
-        } else if image_too_large {
-            summary.push_str(" · ");
-            summary.push_str(tr(self.language, "图片过大", "Image too large"));
+        // Keep the warning on the leading edge when secondary fields are folded.
+        if let Some(warning) = file_warning
+            .or_else(|| image_too_large.then(|| tr(self.language, "图片过大", "Image too large")))
+        {
+            return format!("{warning} · {summary}");
         }
         summary
     }
@@ -101,7 +100,8 @@ impl ClipboardView {
         Button::new((name, id as usize))
             .ghost()
             .xsmall()
-            .h(px(visual::SPACE_6))
+            .size(px(visual::SPACE_6))
+            .flex_shrink_1()
             .rounded(button_radius)
             .icon(icon.into().size(px(visual::ICON_SMALL)))
             .tooltip(label.clone())
@@ -125,42 +125,46 @@ impl ClipboardView {
         }
     }
 
-    /// 卡片右上角的管理操作栏（选择/收藏/置顶/移动/删除）。
+    /// Inline in the metadata row, never over the title or the thumbnail.
     pub(super) fn render_row_action_bar(
         &self,
-        id: i64,
         item: &DbClipboardItem,
-        card_padding: f32,
+        visible: bool,
+        window: &Window,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> (Pixels, Option<Div>) {
+        if self.batch_mode {
+            return (px(0.), None);
+        }
+        let can_translate =
+            item.kind().is_some_and(|kind| kind.is_text_like()) && self.translation.config.enabled;
+        let body_width = visual::history_body_width(
+            window.viewport_size().width,
+            self.display.value.card_density,
+        );
+        // Pin and delete stay reachable even alongside translation and the source filter.
+        let count = 5 + usize::from(can_translate);
+        let (button_width, gap) = if body_width < px(320.) {
+            (px(visual::METADATA_ROW_HEIGHT), px(0.))
+        } else {
+            (px(visual::SPACE_6), px(visual::SPACE_1 * 0.5))
+        };
+        let width = button_width * count + gap * (count - 1);
+        if !visible {
+            return (width, None);
+        }
+        let id = item.id;
         let marked = self.selected_ids.contains(&id);
         let favorite = item.is_favorite;
         let favorite_only = self.history.favorite_only();
         let pinned = item.pinned_in(favorite_only);
         let translation_open = self.translation.inline_for(item).is_some();
-        let can_translate =
-            item.kind().is_some_and(|kind| kind.is_text_like()) && self.translation.config.enabled;
-        div()
-            .absolute()
-            .top(px(card_padding))
-            .right(if pinned {
-                drag_visual::pin_marker_clearance(self.display.value.pin_marker_style, cx)
-                    .max(px(card_padding))
-            } else {
-                px(card_padding)
-            })
-            .h(px(visual::CONTROL_HEIGHT_COMPACT))
-            .px(px(visual::SPACE_1 / 2.))
-            .flex()
-            .items_center()
-            .gap(px(visual::SPACE_1))
-            .rounded(crate::card_radius::card_radius(cx))
-            .overflow_hidden()
-            .bg(cx.theme().popover)
-            .text_color(cx.theme().popover_foreground)
-            .border(px(visual::BORDER_WIDTH))
-            .border_color(cx.theme().border)
-            .shadow(visual::control_shadow())
+        let bar = h_flex()
+            .w(width)
+            .flex_none()
+            .h(px(visual::SPACE_6))
+            .gap(gap)
+            .text_color(cx.theme().foreground)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| {
@@ -288,14 +292,13 @@ impl ClipboardView {
             .child(self.action_button(
                 "delete",
                 id,
-                gpui_kit::assets::IconName::Trash,
+                Icon::new(gpui_kit::assets::IconName::Trash).text_color(cx.theme().danger),
                 tr(self.language, "删除", "Delete"),
-                false,
+                self.history.loading || self.batch_pending,
                 false,
                 cx,
-                move |this, _, window, cx| {
-                    this.request_delete_item(id, window, cx);
-                },
-            ))
+                move |this, _, window, cx| this.request_delete_item(id, window, cx),
+            ));
+        (width, Some(bar))
     }
 }

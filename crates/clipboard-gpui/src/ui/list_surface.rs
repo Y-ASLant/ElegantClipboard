@@ -42,6 +42,7 @@ impl Render for ListSurface {
                     view.sync_todo_layout(window, cx);
                     &view.todo_scroll
                 } else {
+                    view.sync_history_layout(window, cx);
                     &view.scroll
                 };
                 if view.list_smooth_scroll.advance(scroll) {

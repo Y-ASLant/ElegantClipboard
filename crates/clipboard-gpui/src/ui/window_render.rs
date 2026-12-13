@@ -1,5 +1,21 @@
 use super::*;
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{spinner::Spinner, tooltip::Tooltip};
+
+fn search_suffix_width(viewport: Pixels, rem: Pixels, prompt: Option<Pixels>) -> Pixels {
+    // Kit Medium has 6px between prefix, editor and suffix. Its cleanable input
+    // adds an unpadded xsmall (0.75rem) button and one more gap inside the suffix.
+    let gap = px(6.);
+    let inset =
+        px(PAGE_PADDING + visual::BORDER_WIDTH) + gpui_kit::component::Size::Medium.input_px();
+    let mut usable = viewport - inset * 2. - px(visual::ICON_SIZE) - gap * 2.;
+    let editor = if let Some(width) = prompt {
+        width + px(visual::SPACE_1)
+    } else {
+        usable -= rem * 0.75 + gap;
+        rem * 5.5
+    };
+    usable - editor.max(usable * 0.45)
+}
 
 impl ClipboardView {
     pub(super) fn set_feedback_message(&mut self, message: String) {
@@ -41,88 +57,133 @@ impl ClipboardView {
     }
 
     pub(super) fn render_search_status(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let status: SharedString = self.paste_mode_label(window).into();
-        let detail: SharedString = if self.reorder_pending || self.todo_reorder_pending {
-            tr(self.language, "正在保存", "Saving").into()
-        } else {
-            self.status_count_label().into()
+        let input = self.search.read(cx);
+        let rem = window.rem_size();
+        let prompt = (input.text().len() == 0).then(|| {
+            visual::toolbar_text_width(
+                input.presentation().placeholder().clone(),
+                visual::FILTER_LABEL_SIZE.to_pixels(rem),
+                window,
+                cx,
+            )
+        });
+        let measure = |text: &SharedString| {
+            visual::toolbar_text_width(text.clone(), px(visual::TEXT_SMALL), window, cx).ceil()
         };
-        let suffix_width = (window.viewport_size().width - px(PAGE_PADDING * 2.)) * 0.6;
-        h_flex()
-            .gap(px(visual::SPACE_2))
-            .max_w(suffix_width)
+        let (mode, compact) = self.paste_mode_labels(window);
+        let (mut detail, count) = self.search_detail();
+        let full: SharedString = format!("{mode}{detail}").into();
+        let mut detail_width = measure(&detail);
+        let compact_width = measure(&compact);
+        let gap = px(visual::SPACE_2);
+        let mut available = search_suffix_width(window.viewport_size().width, rem, prompt);
+        let mut suffix = h_flex()
+            .flex_none()
+            .gap(gap)
             .text_size(px(visual::TEXT_SMALL))
-            .text_color(cx.theme().muted_foreground)
-            .when(!self.todos_open && !self.batch_mode, |row| {
-                row.child(self.render_source_filter(suffix_width, window, cx))
-            })
-            .child(
-                div()
-                    .id("search-status")
-                    .min_w_0()
-                    .truncate()
-                    .child(status.clone())
-                    .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .gap(px(visual::SPACE_2))
-                    .whitespace_nowrap()
-                    .child("·")
-                    .child(detail),
-            )
-    }
-
-    fn status_count_label(&self) -> String {
-        if self.batch_mode && !self.todos_open {
-            let selected = self.selected_ids.len();
-            if self.language == LanguagePreference::English {
-                format!("{selected} selected")
-            } else {
-                format!("已选 {selected} 条")
-            }
-        } else {
-            let count = if self.todos_open {
-                self.todos.len() as i64
-            } else {
-                self.history.total
-            };
-            if self.todos_open {
-                if self.language == LanguagePreference::English {
-                    format!("{count} TODOs")
-                } else {
-                    format!("{count} 条待办")
-                }
-            } else if self.language == LanguagePreference::English {
-                format!("{count} items")
-            } else {
-                format!("{count} 条")
-            }
+            .text_color(cx.theme().muted_foreground);
+        if !self.todos_open && !self.batch_mode {
+            let (width, filter) = self.render_source_filter(
+                available - gap - compact_width - detail_width,
+                window,
+                cx,
+            );
+            available -= width + gap;
+            suffix = suffix.child(filter);
         }
+
+        // Drop the unit before dropping the number. A very large count can live
+        // in the tooltip, but never let it displace the copy/paste distinction.
+        if compact_width + detail_width > available
+            && let Some(count) = count
+        {
+            detail = format!(" · {count}").into();
+            detail_width = measure(&detail);
+        }
+        let show_detail = compact_width + detail_width <= available;
+        let show_spinner = !show_detail && count.is_none();
+        let mode_width = if show_detail {
+            available - detail_width
+        } else if show_spinner {
+            available - rem * 0.75 - px(visual::SPACE_1)
+        } else {
+            available
+        }
+        .max(compact_width);
+        // Only ellipsize a long target if there's space for more than its prefix.
+        let visible = if mode_width < px(10. * visual::TEXT_SMALL) && measure(&mode) > mode_width {
+            compact
+        } else {
+            mode
+        };
+        suffix.child(
+            h_flex()
+                .id("search-status")
+                .role(gpui_kit::Role::Status)
+                .aria_label(full.clone())
+                .whitespace_nowrap()
+                .child(div().max_w(mode_width).truncate().child(visible))
+                .when(show_detail, |row| row.child(detail))
+                .when(show_spinner, |row| {
+                    row.gap(px(visual::SPACE_1)).child(Spinner::new().xsmall())
+                })
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx)),
+        )
     }
 
-    fn paste_mode_label(&self, window: &Window) -> String {
+    fn search_detail(&self) -> (SharedString, Option<i64>) {
+        if self.reorder_pending || self.todo_reorder_pending {
+            return (tr(self.language, " · 正在保存", " · Saving").into(), None);
+        }
+        let (count, label) = if self.todos_open {
+            let count = self.todos.len() as i64;
+            let label = match self.language {
+                LanguagePreference::English => format!(" · {count} TODOs"),
+                LanguagePreference::Chinese => format!(" · {count} 条待办"),
+            };
+            (count, label)
+        } else if self.batch_mode {
+            let count = self.selected_ids.len() as i64;
+            let label = match self.language {
+                LanguagePreference::English => format!(" · {count} selected"),
+                LanguagePreference::Chinese => format!(" · 已选 {count} 条"),
+            };
+            (count, label)
+        } else {
+            let count = self.history.total;
+            let label = match self.language {
+                LanguagePreference::English => format!(" · {count} items"),
+                LanguagePreference::Chinese => format!(" · {count} 条"),
+            };
+            (count, label)
+        };
+        (label.into(), Some(count))
+    }
+
+    fn paste_mode_labels(&self, window: &Window) -> (SharedString, SharedString) {
         if self.todos_open {
-            return tr(self.language, "待办", "TODO").to_owned();
+            let label: SharedString = tr(self.language, "待办", "TODO").into();
+            return (label.clone(), label);
         }
         let can_paste = self.paste_state.target().is_some_and(|target| {
             self._tray.is_some() && paste::is_external_target(window, target)
         });
         if can_paste {
-            match self.paste_state.target_label() {
-                Some(name) if !name.is_empty() => {
-                    if self.language == LanguagePreference::English {
-                        format!("Will paste to {name}")
-                    } else {
-                        format!("将贴回 {name}")
-                    }
+            let label = match self.paste_state.target_label() {
+                Some(name) if !name.is_empty() => if self.language == LanguagePreference::English {
+                    format!("Will paste to {name}")
+                } else {
+                    format!("将贴回 {name}")
                 }
-                _ => tr(self.language, "将贴回原窗口", "Will paste back").to_owned(),
-            }
+                .into(),
+                _ => tr(self.language, "将贴回原窗口", "Will paste back").into(),
+            };
+            (label, tr(self.language, "贴回", "Paste").into())
         } else {
-            tr(self.language, "仅复制", "Copy only").to_owned()
+            (
+                tr(self.language, "仅复制", "Copy only").into(),
+                tr(self.language, "仅复制", "Copy").into(),
+            )
         }
     }
 }
@@ -196,4 +257,23 @@ fn pointer_press_layer(cx: &mut Context<ClipboardView>) -> impl IntoElement {
     )
     .absolute()
     .size(px(0.))
+}
+
+#[cfg(test)]
+mod search_width_tests {
+    use super::{px, search_suffix_width};
+
+    #[test]
+    fn narrow_search_reserves_the_measured_prompt_and_the_clear_button() {
+        let viewport = px(320.);
+        let rem = px(18.);
+        // 246px between prefix and trailing padding; the clear button takes
+        // another 19.5px only while typing.
+        let empty = search_suffix_width(viewport, rem, Some(px(122.)));
+        let typing = search_suffix_width(viewport, rem, None);
+        assert!(px(246.) - empty >= px(126.));
+        assert!(px(226.5) - typing >= px(99.));
+        // Active app icon + source clear + gap still leave room for "Paste · 99".
+        assert!(empty.min(typing) >= px(48. + 8. + 60.));
+    }
 }

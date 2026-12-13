@@ -433,6 +433,7 @@ impl ClipboardView {
             scroll_top_position: history_scroll_top::ScrollTopPosition::default(),
             history_search: SharedString::default(),
             row_search: SharedString::default(),
+            history_layout: history_geometry::HistoryLayout::new(window, display, language, cx),
             row_sizes: Rc::new(Vec::new()),
             row_offsets: vec![px(0.)],
             monitoring: startup.monitoring,
