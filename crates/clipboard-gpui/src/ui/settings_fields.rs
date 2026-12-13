@@ -51,29 +51,28 @@ pub(super) fn settings_actions() -> Div {
         .gap(px(visual::SPACE_2))
 }
 
-/// Let the buttons determine the height, even when the compact captions wrap
-/// onto another row. A fixed-height container query cannot grow with its children.
-pub(super) fn responsive_actions(
+/// Measure inside the resizable sidebar's content pane without fixing the
+/// height: wrapped buttons and stacked labels must grow with their content.
+pub(super) fn responsive_row(
     id: &'static str,
+    row: Div,
     full_width: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> (Div, bool) {
     let state = window.use_keyed_state(id, cx, |_, _| true);
     let compact = *state.read(cx);
-    let row = settings_actions()
-        .w_full()
-        .on_prepaint(move |bounds, window, _| {
-            let next = bounds.size.width < full_width;
-            if next != compact {
-                window.on_next_frame(move |_, cx| {
-                    state.update(cx, |compact, cx| {
-                        *compact = next;
-                        cx.notify();
-                    });
+    let row = row.w_full().on_prepaint(move |bounds, window, _| {
+        let next = bounds.size.width < full_width;
+        if next != compact {
+            window.on_next_frame(move |_, cx| {
+                state.update(cx, |compact, cx| {
+                    *compact = next;
+                    cx.notify();
                 });
-            }
-        });
+            });
+        }
+    });
     (row, compact)
 }
 
@@ -89,12 +88,14 @@ pub(super) fn settings_primary_button(id: &'static str, disabled: bool, cx: &App
         })
 }
 
+pub(super) const MIN_COLUMN_WIDTH: Pixels = px(300.);
+
 // Use the space inside the group, not Kit's 480 px page breakpoint. The
 // percentage keeps a third column from fitting even in a maximized window.
 fn paired_column<T: Styled>(item: T) -> T {
     item.flex_1()
         .flex_basis(relative(0.4))
-        .min_w(px(300.))
+        .min_w(MIN_COLUMN_WIDTH)
         // A tile's grid height (100%) would span every wrapped row.
         .h_auto()
         .self_stretch()
@@ -111,6 +112,27 @@ pub(super) fn paired_columns<T: Styled + IntoElement>(items: impl IntoIterator<I
 
 pub(super) fn settings_field() -> Field {
     paired_column(Field::new())
+}
+
+pub(super) fn label_with_tooltip(
+    title: &'static str,
+    cx: &App,
+    build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+) -> Stateful<Div> {
+    h_flex()
+        .id(title)
+        .items_center()
+        .gap_1()
+        .child(title)
+        .child(
+            Icon::new(KitIcon::Info)
+                .xsmall()
+                .flex_none()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .when(!GlobalState::is_in_deferred_context(cx), |label| {
+            label.tooltip(build)
+        })
 }
 
 pub(super) fn settings_form(options: &RenderOptions) -> Form {

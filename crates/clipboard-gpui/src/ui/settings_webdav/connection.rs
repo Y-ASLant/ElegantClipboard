@@ -1,6 +1,24 @@
-use super::super::settings_common::settings_description;
+use super::super::settings_fields::label_with_tooltip;
 use super::*;
-use gpui_kit::component::input::InputContentType;
+use gpui_kit::component::{input::InputContentType, tooltip::Tooltip};
+
+impl Field {
+    fn connection_hint(self, language: LanguagePreference) -> Option<&'static str> {
+        match self {
+            Self::Url => Some(tr(
+                language,
+                "仅支持使用有效证书的 HTTPS 地址。请勿在地址中包含账号、密码、查询参数或片段。",
+                "Use HTTPS with a trusted certificate. Do not include credentials, a query string or a fragment in the URL.",
+            )),
+            Self::Passphrase => Some(tr(
+                language,
+                "所有设备使用同一口令。去掉首尾空白后至少 12 个字符，不能与登录密码相同。口令遗失后无法恢复已加密的数据，只能在新的空目录重新同步。",
+                "Use the same passphrase on every device. It must differ from your login password and contain at least 12 characters excluding outer spaces. If you lose it, encrypted data cannot be recovered. Start over in a new, empty remote directory.",
+            )),
+            _ => None,
+        }
+    }
+}
 
 impl SettingsWindowView {
     pub(in crate::ui) fn settings_webdav_connection_items(
@@ -54,11 +72,23 @@ impl SettingsWindowView {
                 ),
             )
             .disabled(saving),
-            SettingItem::render(move |options, _, cx| {
-                let inputs = settings_form(options).children(fields.iter().map(|&(field, ref input)| {
+            SettingItem::render(move |options, _, _| {
+                settings_form(options).children(fields.iter().map(|&(field, ref input)| {
                     let (zh, en) = field.label();
                     let title = label(zh, en);
-                    settings_field().label(title).child(
+                    let row = match field.connection_hint(language) {
+                        Some(hint) => settings_field().label_fn(move |_, cx| {
+                            label_with_tooltip(title, cx, move |window, cx| {
+                                Tooltip::new(hint)
+                                    .max_w(rems(24.))
+                                    .whitespace_normal()
+                                    .build(window, cx)
+                            })
+                            .aria_description(hint)
+                        }),
+                        None => settings_field().label(title),
+                    };
+                    row.child(
                         form_control(Input::new(input), options.size())
                             .aria_label(title)
                             .disabled(options.is_disabled())
@@ -66,16 +96,7 @@ impl SettingsWindowView {
                                 input.content_type(InputContentType::Password)
                             }),
                     )
-                }));
-                v_flex().w_full().min_w_0().gap_2().child(inputs).child(
-                    settings_description(
-                        label(
-                            "仅支持证书有效的 HTTPS。所有设备需使用同一加密口令（至少 12 个字符，不能与登录密码相同）。口令遗失后数据无法恢复，只能在新的空目录开始同步。",
-                            "HTTPS with a trusted certificate is required. Use the same passphrase on every device: at least 12 characters, different from your login password. If lost, encrypted data cannot be recovered. Start over in a new, empty remote directory.",
-                        ),
-                        cx,
-                    ),
-                )
+                }))
             })
             .keywords(
                 connection

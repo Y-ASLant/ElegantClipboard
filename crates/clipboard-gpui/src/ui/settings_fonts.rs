@@ -1,5 +1,5 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{SettingLabel, settings_form};
+use super::settings_fields::{SettingLabel, label_with_tooltip, settings_form};
 use super::*;
 use clipboard_core::preferences::FontPreference;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -40,46 +40,34 @@ impl FontPickerTarget {
     }
 
     fn label(self, title: &'static str, sample: &'static str, cx: &App) -> Stateful<Div> {
-        h_flex()
-            .id(title)
-            .items_center()
-            .gap_1()
-            .child(title)
-            .child(
-                Icon::new(AssetIcon::Info)
-                    .xsmall()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .when(!GlobalState::is_in_deferred_context(cx), |label| {
-                label.tooltip(move |window, cx| {
-                    Tooltip::element(move |_, cx| {
-                        let fonts = crate::design_system::active_fonts(cx);
-                        let font = match self {
-                            Self::Ui => &fonts.ui,
-                            Self::Card => &fonts.card,
-                            Self::Preview => &fonts.preview,
-                        };
-                        v_flex()
-                            .py_0p5()
-                            .gap_1()
-                            .font_normal()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(sample),
-                            )
-                            .child(
-                                div()
-                                    .font_family(font.family.clone())
-                                    .text_size(font.size)
-                                    .line_height(relative(1.4))
-                                    .child("Aa 123 中文"),
-                            )
-                    })
-                    .build(window, cx)
-                })
+        label_with_tooltip(title, cx, move |window, cx| {
+            Tooltip::element(move |_, cx| {
+                let fonts = crate::design_system::active_fonts(cx);
+                let font = match self {
+                    Self::Ui => &fonts.ui,
+                    Self::Card => &fonts.card,
+                    Self::Preview => &fonts.preview,
+                };
+                v_flex()
+                    .py_0p5()
+                    .gap_1()
+                    .font_normal()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(sample),
+                    )
+                    .child(
+                        div()
+                            .font_family(font.family.clone())
+                            .text_size(font.size)
+                            .line_height(relative(1.4))
+                            .child("Aa 123 中文"),
+                    )
             })
+            .build(window, cx)
+        })
     }
 
     fn default_label(self, language: LanguagePreference) -> &'static str {

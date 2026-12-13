@@ -1,5 +1,5 @@
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, paired_columns};
+use super::settings_fields::{SettingLabel, paired_columns, responsive_row};
 use super::settings_kit::{settings_grid, tiles_item};
 use super::*;
 use gpui_kit::component::{
@@ -38,7 +38,7 @@ impl SettingsWindowView {
                 "快捷键",
                 "Shortcuts",
             ],
-            move |_, _, cx| {
+            move |_, window, cx| {
                 let owner = owner.clone();
                 let view = view.clone();
                 v_flex()
@@ -99,9 +99,7 @@ impl SettingsWindowView {
                     ))
                     .child(about_card(
                         tr(language, "数据与隐私", "Data and privacy"),
-                        settings_grid(3)
-                            .gap_x_4()
-                            .children(about_privacy(language, cx)),
+                        about_privacy(language, window, cx),
                         cx,
                     ))
                     .when_some(error.clone(), |column, error| {
@@ -324,47 +322,69 @@ fn about_shortcuts(
     .gap_x_6()
 }
 
-fn about_privacy(language: LanguagePreference, cx: &App) -> Vec<AnyElement> {
-    [
+fn about_privacy(language: LanguagePreference, window: &mut Window, cx: &mut App) -> Div {
+    let entries = [
         (
             IconName::HardDrive,
-            "本机存储，按需同步",
-            "Local storage, optional sync",
+            tr(
+                language,
+                "本机存储，按需同步",
+                "Local storage, optional sync",
+            ),
         ),
         (
             IconName::Globe,
-            "仅发送选定的翻译文本",
-            "Only submitted text is translated",
+            tr(
+                language,
+                "仅发送选定的翻译文本",
+                "Only submitted text is translated",
+            ),
         ),
         (
             IconName::RefreshCw,
-            "更新仅查询版本信息",
-            "Update checks fetch release info only",
+            tr(
+                language,
+                "更新仅查询版本信息",
+                "Update checks fetch release info only",
+            ),
         ),
-    ]
-    .into_iter()
-    .map(|(icon, zh, en)| {
-        h_flex()
-            .min_w_0()
-            .items_center()
-            .gap_2()
-            .child(
-                Icon::new(icon)
-                    .small()
-                    .flex_shrink_0()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .whitespace_normal()
-                    .child(tr(language, zh, en)),
-            )
-            .into_any_element()
-    })
-    .collect()
+    ];
+    let rem = window.rem_size();
+    let size = rem * 0.875;
+    let label_width = entries
+        .iter()
+        .map(|&(_, text)| visual::toolbar_text_width(text.into(), size, window, cx).ceil())
+        .fold(px(0.), Pixels::max);
+    // Three equal tracks must fit the widest label plus its icon and gap.
+    let column_width = label_width + size + rem * 0.5;
+    let full_width = column_width * entries.len() + rem * (entries.len() - 1);
+    let (row, compact) = responsive_row(
+        "about-privacy",
+        settings_grid(entries.len() as u16).gap_x_4(),
+        full_width,
+        window,
+        cx,
+    );
+    row.when(compact, |row| row.grid_cols(1))
+        .children(entries.into_iter().map(|(icon, text)| {
+            h_flex()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    Icon::new(icon)
+                        .small()
+                        .flex_none()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .whitespace_normal()
+                        .child(text),
+                )
+        }))
 }
 
 fn about_row(

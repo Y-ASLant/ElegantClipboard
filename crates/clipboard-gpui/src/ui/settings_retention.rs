@@ -1,8 +1,10 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{settings_field, settings_form, settings_primary_button};
+use super::settings_fields::{
+    MIN_COLUMN_WIDTH, settings_actions, settings_field, settings_form, settings_primary_button,
+};
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
-use gpui_kit::component::{form::Field, input::NumberInput, setting::SettingItem};
+use gpui_kit::component::{input::NumberInput, setting::SettingItem};
 
 impl ClipboardView {
     fn save_retention(&mut self, policy: RetentionPolicy, confirmed: bool, cx: &mut Context<Self>) {
@@ -83,12 +85,16 @@ impl SettingsWindowView {
         let save = ("保存保留策略", "Save retention policy");
         let terms = fields.each_ref().map(|(title, _)| *title);
         vec![
-            SettingItem::render(move |options, _, cx| {
+            SettingItem::render(move |options, window, cx| {
+                // Wrap Save before splitting the pair so it never narrows just the second input.
                 let form = settings_form(options)
+                    .flex_1()
+                    .flex_basis(MIN_COLUMN_WIDTH * 2. + window.rem_size())
                     .items_end()
                     .children(fields.iter().map(|&((zh, en), ref input)| {
                         let label = tr(language, zh, en);
-                        settings_field().label(label).child(
+                        // Kit reserves a gap for the empty description below the input.
+                        settings_field().gap_0().label(label).child(
                             form_control(NumberInput::new(input), options.size())
                                 .w_full()
                                 .accessibility_label(label)
@@ -111,13 +117,12 @@ impl SettingsWindowView {
                     .w_full()
                     .gap_2()
                     .child(
-                        form.child(
-                            Field::new()
-                                .flex_none()
-                                .ml_auto()
-                                .label_indent(false)
-                                .child(button),
-                        ),
+                        settings_actions()
+                            .w_full()
+                            .items_end()
+                            .gap_x_4()
+                            .child(form)
+                            .child(button.ml_auto()),
                     )
                     .when_some(error.clone(), |body, error| {
                         body.child(Alert::error("retention-invalid", error).small())

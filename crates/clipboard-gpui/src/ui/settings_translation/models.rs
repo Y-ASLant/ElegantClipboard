@@ -1,4 +1,4 @@
-use super::super::settings_common::{form_control, settings_description};
+use super::super::settings_common::form_control;
 use super::super::translation_events::translation_error;
 use super::*;
 use clipboard_platform::translation::TranslationError;
@@ -242,9 +242,17 @@ impl SettingsWindowView {
             "使用当前配置刷新模型列表",
             "Refresh models with the current settings",
         );
+        let refresh_hint = if enabled && !loading && choices.is_none() && warning.is_none() {
+            label(
+                "保存后自动获取模型，也可点此立即刷新。",
+                "Save to load models automatically, or click here to refresh now.",
+            )
+        } else {
+            refresh
+        };
         self.setting(
             field.label(),
-            SettingField::render(move |options, _, cx| {
+            SettingField::render(move |options, _, _| {
                 let disabled = options.is_disabled();
                 let settings = settings.clone();
                 let refresh_button = move || {
@@ -253,7 +261,7 @@ impl SettingsWindowView {
                         .ghost()
                         .xsmall()
                         .icon(KitIcon::RefreshCw)
-                        .tooltip(refresh)
+                        .tooltip(refresh_hint)
                         .accessibility_label(refresh)
                         .loading(loading)
                         .disabled(disabled || !enabled || loading)
@@ -325,19 +333,6 @@ impl SettingsWindowView {
                     .gap_1()
                     .map(|v| field.size_control(v, options.layout()))
                     .child(control)
-                    .when(
-                        enabled && !loading && choices.is_none() && warning.is_none(),
-                        |v| {
-                            v.child(settings_description(
-                                tr(
-                                    language,
-                                    "保存后自动获取模型，也可点刷新。",
-                                    "Save to load models automatically, or refresh now.",
-                                ),
-                                cx,
-                            ))
-                        },
-                    )
                     .when_some(warning.clone(), |v, message| {
                         v.child(
                             Alert::warning("translation-model-error", message)

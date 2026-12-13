@@ -1,7 +1,5 @@
 use super::super::settings_common::settings_description;
-use super::super::settings_fields::{
-    responsive_actions, settings_actions, settings_primary_button,
-};
+use super::super::settings_fields::{responsive_row, settings_actions, settings_primary_button};
 use super::*;
 
 const SAVE: SettingLabel = ("保存 WebDAV 设置", "Save WebDAV settings");
@@ -134,7 +132,8 @@ impl SettingsWindowView {
                     LanguagePreference::Chinese => 43.,
                     LanguagePreference::English => 60.,
                 };
-                let (actions, compact) = responsive_actions("webdav-actions", full_width, window, cx);
+                let (actions, compact) =
+                    responsive_row("webdav-actions", settings_actions(), full_width, window, cx);
                 let save = settings.clone();
                 v_flex()
                     .w_full()

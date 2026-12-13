@@ -393,6 +393,7 @@ impl SettingsWindowView {
                 })
                 .child(
                     settings_actions()
+                        .w_full()
                         .child(
                             form_control(Button::new("translation-test").outline(), options.size())
                                 .label(test_label)
@@ -412,6 +413,7 @@ impl SettingsWindowView {
                                 ),
                                 options.size(),
                             )
+                            .ml_auto()
                             .label(save_label)
                             .on_click(move |_, _, cx| {
                                 let _ = save.update(cx, |view, cx| view.save_translation_form(cx));

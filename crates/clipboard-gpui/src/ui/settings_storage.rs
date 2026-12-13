@@ -1,5 +1,5 @@
 use super::settings_common::{form_control, owner_state, settings_description};
-use super::settings_fields::{SettingLabel, responsive_actions, settings_actions};
+use super::settings_fields::{SettingLabel, responsive_row, settings_actions};
 use super::settings_kit::tiles_item;
 mod usage;
 use super::*;
@@ -130,8 +130,13 @@ impl SettingsWindowView {
                         LanguagePreference::Chinese => 33.,
                         LanguagePreference::English => 45.,
                     };
-                let (actions, compact) =
-                    responsive_actions("storage-actions", full_width, window, cx);
+                let (actions, compact) = responsive_row(
+                    "storage-actions",
+                    settings_actions(),
+                    full_width,
+                    window,
+                    cx,
+                );
                 let action = |id: &'static str, icon: Icon, label: &'static str| {
                     form_control(Button::new(id).outline(), options.size())
                         .icon(icon)
