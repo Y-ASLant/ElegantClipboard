@@ -179,7 +179,7 @@ pub fn run(data_dir: &Path) -> anyhow::Result<Option<String>> {
     let outcome_read = Arc::clone(&shared);
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
-        crate::design_system::set_fonts(fonts, cx);
+        crate::design_system::set_fonts(&fonts, cx);
         let window_bounds = Bounds::centered(None, size(px(520.), px(280.)), cx);
         let shared_window = Arc::clone(&shared);
         let opening = gpui_kit::open_window(

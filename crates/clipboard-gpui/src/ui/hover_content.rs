@@ -2,14 +2,6 @@ use super::*;
 use gpui_kit::Size;
 use gpui_kit::component::text::TextView;
 
-fn preview_font(_window: &Window, cx: &App) -> (SharedString, Pixels) {
-    let fonts = crate::design_system::active_fonts(cx);
-    (
-        crate::fonts::resolve_preview_family(&fonts),
-        px(f32::from(fonts.preview_font_size)),
-    )
-}
-
 pub(super) fn fitted_size(
     view: &HoverPreviewWindowView,
     maximum: Size<Pixels>,
@@ -50,15 +42,15 @@ fn shaped_size(
     window: &Window,
     cx: &App,
 ) -> Size<Pixels> {
-    let (family, font_size) = preview_font(window, cx);
+    let font = &crate::design_system::active_fonts(cx).preview;
     let mut style = window.text_style();
-    style.font_family = family;
+    style.font_family = font.family.clone();
     let runs = [style.to_run(text.len())];
     let (width, count) = window
         .text_system()
         .shape_text(
             text.clone(),
-            font_size,
+            font.size,
             &runs,
             Some((maximum_width - px(visual::SPACE_3 * 2.)).max(px(1.))),
             None,
@@ -109,17 +101,14 @@ pub(super) fn html_content(
 ) -> AnyElement {
     let entity = cx.entity().downgrade();
     let generation = view.generation;
+    let font = &crate::design_system::active_fonts(cx).preview;
     div()
         .relative()
         .flex_none()
         .px(px(visual::SPACE_3))
         .py(px(visual::SPACE_2))
-        .font_family(crate::fonts::resolve_preview_family(
-            &crate::design_system::active_fonts(cx),
-        ))
-        .text_size(px(f32::from(
-            crate::design_system::active_fonts(cx).preview_font_size,
-        )))
+        .font_family(font.family.clone())
+        .text_size(font.size)
         .line_height(px(visual::HOVER_LINE_HEIGHT))
         .child(
             TextView::markdown("hover-preview-rich-text", view.text.clone())
@@ -168,15 +157,15 @@ pub(super) fn note_height(
     let Some(note) = note.filter(|note| !note.is_empty()) else {
         return px(0.);
     };
-    let (family, font_size) = preview_font(window, cx);
+    let font = &crate::design_system::active_fonts(cx).preview;
     let mut style = window.text_style();
-    style.font_family = family;
+    style.font_family = font.family.clone();
     let runs = [style.to_run(note.len())];
     let lines = window
         .text_system()
         .shape_text(
             note.clone(),
-            font_size,
+            font.size,
             &runs,
             Some((surface.width - px(visual::SPACE_3 * 2.)).max(px(1.))),
             None,
@@ -230,9 +219,7 @@ pub(super) fn render_content(
             })
             .into_any_element();
     }
-    let fonts = crate::design_system::active_fonts(cx);
-    let preview_size = px(f32::from(fonts.preview_font_size));
-    let preview_family = crate::fonts::resolve_preview_family(&fonts);
+    let font = &crate::design_system::active_fonts(cx).preview;
     let plain_text = !matches!(view.content, Ok(PreviewContent::Html(_)));
     let body = div()
         .id("hover-preview-content")
@@ -243,17 +230,10 @@ pub(super) fn render_content(
         .track_scroll(&view.scroll)
         .when(plain_text, |this| this.px(px(visual::SPACE_3)));
     let body = body
-        .font_family(preview_family.clone())
-        .text_size(preview_size)
+        .font_family(font.family.clone())
+        .text_size(font.size)
         .line_height(px(visual::HOVER_LINE_HEIGHT))
         .whitespace_normal();
-    let text_body = |this: Div| {
-        this.py(px(visual::SPACE_2))
-            .font_family(preview_family.clone())
-            .text_size(preview_size)
-            .line_height(px(visual::HOVER_LINE_HEIGHT))
-            .whitespace_normal()
-    };
     match &view.content {
         Ok(PreviewContent::Html(_)) => body
             .child(html_content(view, preferred.width, cx))
@@ -271,7 +251,8 @@ pub(super) fn render_content(
             .into_any_element(),
         _ => body
             .child(
-                text_body(div())
+                div()
+                    .py(px(visual::SPACE_2))
                     .when(view.content.is_err(), |this| {
                         this.text_color(cx.theme().danger)
                     })

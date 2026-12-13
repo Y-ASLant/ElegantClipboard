@@ -42,7 +42,7 @@ impl TodoDragSnapshot {
         let layout = self.layout;
         let expanded = expanded_body.is_some();
         let font_size = f32::from(layout.font_size);
-        let family = crate::fonts::resolve_card_family(&crate::design_system::active_fonts(cx));
+        let family = crate::design_system::active_fonts(cx).card.family.clone();
         let has_title = !self.title.is_empty();
         let spacing = px(visual::card_spacing(layout.density));
         let body = text.map(|text| {

@@ -1,60 +1,75 @@
-//! 系统字体枚举与偏好解析（对齐旧版 main 分支的继承关系）。
+//! 系统字体目录与界面、卡片、预览字体的继承关系。
 
 use clipboard_core::preferences::FontPreference;
-use fontdb::Database;
-use gpui_kit::SharedString;
+use gpui_kit::{Pixels, SharedString, px};
+use resvg::usvg::fontdb::Database;
 use std::sync::LazyLock;
 
 #[cfg(windows)]
-pub const DEFAULT_UI_FONT_FAMILY: &str = "Microsoft YaHei UI";
+const DEFAULT_UI_FONT_FAMILY: &str = "Microsoft YaHei UI";
 #[cfg(not(windows))]
-pub const DEFAULT_UI_FONT_FAMILY: &str = ".SystemUIFont";
+const DEFAULT_UI_FONT_FAMILY: &str = ".SystemUIFont";
 
-static SYSTEM_FONT_FAMILIES: LazyLock<Vec<SharedString>> = LazyLock::new(load_system_font_families);
+#[derive(Clone)]
+pub struct ResolvedFont {
+    pub family: SharedString,
+    pub size: Pixels,
+}
+
+pub struct ResolvedFonts {
+    pub ui: ResolvedFont,
+    pub card: ResolvedFont,
+    pub preview: ResolvedFont,
+}
+
+impl From<&FontPreference> for ResolvedFonts {
+    fn from(preference: &FontPreference) -> Self {
+        fn resolve(name: &str, size: u8, inherited: &SharedString) -> ResolvedFont {
+            let family = match name.trim() {
+                "" if name.is_empty() => inherited.clone(),
+                "" => DEFAULT_UI_FONT_FAMILY.into(),
+                name => name.into(),
+            };
+            ResolvedFont {
+                family,
+                size: px(f32::from(size)),
+            }
+        }
+
+        let ui = resolve(
+            &preference.ui_font,
+            preference.ui_font_size,
+            &DEFAULT_UI_FONT_FAMILY.into(),
+        );
+        let card = resolve(&preference.card_font, preference.card_font_size, &ui.family);
+        let preview = resolve(
+            &preference.preview_font,
+            preference.preview_font_size,
+            &card.family,
+        );
+        Self { ui, card, preview }
+    }
+}
 
 pub fn system_font_families() -> &'static [SharedString] {
-    SYSTEM_FONT_FAMILIES.as_slice()
-}
-
-pub fn resolve_ui_family(preference: &FontPreference) -> SharedString {
-    family_or_default(&preference.ui_font, DEFAULT_UI_FONT_FAMILY)
-}
-
-pub fn resolve_card_family(preference: &FontPreference) -> SharedString {
-    if preference.card_font.is_empty() {
-        return resolve_ui_family(preference);
-    }
-    family_or_default(&preference.card_font, DEFAULT_UI_FONT_FAMILY)
-}
-
-pub fn resolve_preview_family(preference: &FontPreference) -> SharedString {
-    if preference.preview_font.is_empty() {
-        return resolve_card_family(preference);
-    }
-    family_or_default(&preference.preview_font, DEFAULT_UI_FONT_FAMILY)
-}
-
-fn family_or_default(custom: &str, fallback: &str) -> SharedString {
-    let trimmed = custom.trim();
-    if trimmed.is_empty() {
-        fallback.into()
-    } else {
-        trimmed.into()
-    }
-}
-
-fn load_system_font_families() -> Vec<SharedString> {
-    let mut database = Database::new();
-    database.load_system_fonts();
-    let mut families = database
-        .faces()
-        .flat_map(|face| face.families.iter().map(|(name, _)| name.as_str()))
-        .filter(|name| !is_decorative_font(name))
-        .map(ToOwned::to_owned)
-        .collect::<Vec<_>>();
-    families.sort_by_key(|name| name.to_ascii_lowercase());
-    families.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
-    families.into_iter().map(SharedString::from).collect()
+    static FAMILIES: LazyLock<Vec<SharedString>> = LazyLock::new(|| {
+        // DirectWrite's localized display name alone loses searchable aliases like LXGW.
+        let mut database = Database::new();
+        database.load_system_fonts();
+        let mut names: Vec<_> = database
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(name, _)| name.as_str()))
+            .filter(|name| !is_decorative_font(name))
+            .collect();
+        names.sort_by_cached_key(|name| name.to_ascii_lowercase());
+        names.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+        names
+            .into_iter()
+            .take(400)
+            .map(SharedString::from)
+            .collect()
+    });
+    &FAMILIES
 }
 
 fn is_decorative_font(name: &str) -> bool {

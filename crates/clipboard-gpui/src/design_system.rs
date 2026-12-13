@@ -1,5 +1,6 @@
 //! Chakra 风格的原生主题：语义颜色与动效统一投影到 GPUI Kit。
 
+use crate::fonts::ResolvedFonts;
 use clipboard_core::preferences::{
     CornerRadiusPreference, FontPreference, ThemeColor as AccentColor, WindowEffect,
 };
@@ -9,28 +10,26 @@ use gpui_kit::{
     component::{ActiveTheme, Theme, ThemeColor},
     px, rgb,
 };
-use std::time::Duration;
+use std::{sync::LazyLock, time::Duration};
 
 mod accent;
 use accent::accent_palette;
 
-#[derive(Clone)]
-struct FontSettings(FontPreference);
-impl Global for FontSettings {}
+impl Global for ResolvedFonts {}
 
-pub fn set_fonts(preference: FontPreference, cx: &mut App) {
-    cx.set_global(FontSettings(preference.clone()));
+pub fn set_fonts(preference: &FontPreference, cx: &mut App) {
+    cx.set_global(ResolvedFonts::from(preference));
     apply(cx);
 }
 
-pub fn active_fonts(cx: &App) -> FontPreference {
-    cx.try_global::<FontSettings>()
-        .map(|value| value.0.clone())
-        .unwrap_or_default()
+pub fn active_fonts(cx: &App) -> &ResolvedFonts {
+    static DEFAULT: LazyLock<ResolvedFonts> =
+        LazyLock::new(|| ResolvedFonts::from(&FontPreference::default()));
+    cx.try_global::<ResolvedFonts>().unwrap_or_else(|| &DEFAULT)
 }
 
 pub fn ui_font_family(cx: &App) -> SharedString {
-    crate::fonts::resolve_ui_family(&active_fonts(cx))
+    active_fonts(cx).ui.family.clone()
 }
 
 #[derive(Clone, Copy)]
@@ -108,7 +107,7 @@ pub fn apply(cx: &mut App) {
     let accent = cx
         .try_global::<AccentChoice>()
         .map_or(AccentColor::GoogleBlue, |value| value.0);
-    let fonts = active_fonts(cx);
+    let font = active_fonts(cx).ui.clone();
     Theme::update(cx, |theme| {
         apply_colors(&mut theme.colors, dark, material.effect, accent);
         // Kit's segmented selection always paints a raised shadow beneath its
@@ -119,8 +118,8 @@ pub fn apply(cx: &mut App) {
             theme.tokens.background.background =
                 color(if dark { 0x414752 } else { 0xf2f3f5 }).into();
         }
-        theme.font_family = crate::fonts::resolve_ui_family(&fonts);
-        theme.font_size = px(f32::from(fonts.ui_font_size));
+        theme.font_family = font.family;
+        theme.font_size = font.size;
         theme.radius = radius;
         theme.radius_lg = large;
         theme.shadow = false;

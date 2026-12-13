@@ -409,11 +409,11 @@ impl HistoryCardSnapshot {
     }
 
     fn content_text(&self, cx: &App) -> Div {
-        let fonts = crate::design_system::active_fonts(cx);
+        let font = &crate::design_system::active_fonts(cx).card;
         let text = div()
             .min_w_0()
-            .font_family(crate::fonts::resolve_card_family(&fonts))
-            .text_size(px(f32::from(fonts.card_font_size)))
+            .font_family(font.family.clone())
+            .text_size(font.size)
             .line_height(relative(visual::COPY_LINE_HEIGHT))
             .line_clamp(self.display.card_max_lines as usize)
             .text_ellipsis()

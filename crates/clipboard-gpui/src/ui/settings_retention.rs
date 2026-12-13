@@ -1,10 +1,8 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{
-    settings_actions, settings_field, settings_form, settings_primary_button,
-};
+use super::settings_fields::{settings_form, settings_primary_button};
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
-use gpui_kit::component::{input::NumberInput, setting::SettingItem};
+use gpui_kit::component::{form::Field, input::NumberInput, setting::SettingItem};
 
 impl ClipboardView {
     fn save_retention(&mut self, policy: RetentionPolicy, confirmed: bool, cx: &mut Context<Self>) {
@@ -86,10 +84,11 @@ impl SettingsWindowView {
         let terms = fields.each_ref().map(|(title, _)| *title);
         vec![
             SettingItem::render(move |options, _, cx| {
-                let form =
-                    settings_form(options).children(fields.iter().map(|&((zh, en), ref input)| {
+                let form = settings_form(options)
+                    .items_end()
+                    .children(fields.iter().map(|&((zh, en), ref input)| {
                         let label = tr(language, zh, en);
-                        settings_field().label(label).child(
+                        Field::new().flex_1().min_w_0().label(label).child(
                             form_control(NumberInput::new(input), options.size())
                                 .w_full()
                                 .accessibility_label(label)
@@ -98,25 +97,23 @@ impl SettingsWindowView {
                         )
                     }));
                 let settings = settings.clone();
+                let button = form_control(
+                    settings_primary_button("save-retention", save_disabled, cx),
+                    options.size(),
+                )
+                .px_4()
+                .label(tr(language, "保存", "Save"))
+                .accessibility_label(tr(language, save.0, save.1))
+                .on_click(move |_, window, cx| {
+                    let _ = settings.update(cx, |view, cx| view.request_retention_save(window, cx));
+                });
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .child(form)
+                    .child(form.child(Field::new().flex_none().label_indent(false).child(button)))
                     .when_some(error.clone(), |body, error| {
                         body.child(Alert::error("retention-invalid", error).small())
                     })
-                    .child(
-                        settings_actions().child(
-                            settings_primary_button("save-retention", save_disabled, cx)
-                                .with_size(options.size())
-                                .label(tr(language, save.0, save.1))
-                                .on_click(move |_, window, cx| {
-                                    let _ = settings.update(cx, |view, cx| {
-                                        view.request_retention_save(window, cx)
-                                    });
-                                }),
-                        ),
-                    )
             })
             .keywords(
                 terms

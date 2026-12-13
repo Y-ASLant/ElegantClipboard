@@ -60,9 +60,12 @@ pub(super) fn render_preview(
         let Some(content) = hover_content::fitted_size(view, maximum, window, cx) else {
             return div()
                 .size_full()
-                .font_family(crate::fonts::resolve_preview_family(
-                    &crate::design_system::active_fonts(cx),
-                ))
+                .font_family(
+                    crate::design_system::active_fonts(cx)
+                        .preview
+                        .family
+                        .clone(),
+                )
                 .child(
                     div()
                         .id("hover-preview-measure")
@@ -218,9 +221,12 @@ pub(super) fn render_preview(
     let preview = div()
         .relative()
         .size_full()
-        .font_family(crate::fonts::resolve_preview_family(
-            &crate::design_system::active_fonts(cx),
-        ))
+        .font_family(
+            crate::design_system::active_fonts(cx)
+                .preview
+                .family
+                .clone(),
+        )
         .text_color(cx.theme().popover_foreground)
         .bg(transparent_black())
         .child(surface)

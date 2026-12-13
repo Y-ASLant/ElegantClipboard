@@ -58,7 +58,7 @@ impl ClipboardView {
         if self.fonts.value.card_font_size != previous_size {
             self.rebuild_rows_keeping_scroll();
         }
-        crate::design_system::set_fonts(self.fonts.value.clone(), cx);
+        crate::design_system::set_fonts(&self.fonts.value, cx);
         apply_theme(self.theme, window, cx);
         cx.refresh_windows();
         true

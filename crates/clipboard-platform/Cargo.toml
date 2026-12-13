@@ -39,12 +39,12 @@ windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 clipboard-rs = { workspace = true, features = ["wayland"] }
-x11rb = { version = "0.14", features = ["xtest", "xinput", "shape", "xfixes", "res"] }
+x11rb = { workspace = true, features = ["xtest", "xinput", "shape", "xfixes", "res"] }
 xkeysym = "0.2.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = "0.3"
+objc2.workspace = true
+objc2-foundation.workspace = true
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNNotification"] }
 global-hotkey = "0.11"
 block2 = "0.6"

@@ -13,7 +13,6 @@ dependencies = [
  "clipboard-platform",
  "directories",
  "embed-resource",
- "fontdb 0.24.0",
  "gpui-kit",
  "gpui-kit-markdown-editor",
  "gtk",

@@ -141,7 +141,7 @@ impl ClipboardView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .font_family(crate::fonts::resolve_card_family(&self.fonts.value))
+                        .font_family(crate::design_system::active_fonts(cx).card.family.clone())
                         .text_size(px(f32::from(self.fonts.value.card_font_size)))
                         .line_height(relative(visual::COPY_LINE_HEIGHT))
                         .text_color(theme.foreground)

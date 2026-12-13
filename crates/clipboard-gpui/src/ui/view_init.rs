@@ -194,7 +194,7 @@ impl ClipboardView {
         let card_corner = service.initial_preferences.card_corner;
         crate::card_radius::set_card_corner(card_corner, cx);
         let fonts = service.initial_preferences.fonts.clone();
-        crate::design_system::set_fonts(fonts.clone(), cx);
+        crate::design_system::set_fonts(&fonts, cx);
         let window_effect = service.initial_preferences.window_effect;
         let paused = service.initial_preferences.paused;
         let (initial_window_size, persist_window_size) = (
