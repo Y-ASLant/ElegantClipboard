@@ -1,12 +1,16 @@
-ElegantClipboard GPUI Windows 独立压缩包
+ElegantClipboard · Windows x64
 
-1. 解压整个压缩包，双击 ElegantClipboard.exe。
-2. 首次运行会在当前用户的 LocalAppData 中创建独立 GPUI 数据目录；不会自动读取旧版 Tauri 数据。
-3. 关闭主窗口后程序留在系统托盘。可用 Alt+C（新用户默认，已保存的快捷键保持不变）或托盘图标唤回；自动粘贴仅在从目标应用直接唤出、期间没有切走历史窗口时可用。从托盘菜单选择“退出 ElegantClipboard”才会结束进程。
-4. 设置中的开机启动默认关闭，按需手动开启。移动 exe 后需重新开启，以更新启动路径。
-5. 可在“设置 → 数据”导出备份，或在“设置 → 数据”将旧版 ZIP、GPUI 备份恢复到独立空目录；恢复报告可“打开恢复数据”。请先保留原数据备份。
-6. 文件历史仅保存原始路径，不自动复制普通文件。新版启动时清理当前数据目录内旧 staged 副本及引用，保留原始文件路径与截图；旧备份导入不会重新保存副本。默认数据目录为 %LOCALAPPDATA%\ElegantClipboard。不自动搬迁旧版本的数据目录或开机启动项。1.2.10 的 ZIP 可以在设置中导入到空的数据目录；其他旧结构不会就地升级。隔离目录或关闭监听请用环境变量 ELEGANTCLIPBOARD_DATA_DIR / ELEGANTCLIPBOARD_NO_MONITOR（程序无命令行参数）。
+安装与启动
+- 安装版：运行 -setup.exe，默认安装到 %LOCALAPPDATA%\Programs\ElegantClipboard。
+- ZIP 版：完整解压后运行 ElegantClipboard.exe。移动程序后如需开机启动，请重新启用该选项。
+- 两种方式均使用本机数据目录，默认是 %LOCALAPPDATA%\ElegantClipboard。卸载安装版不会删除历史数据。
 
-主窗口操作反馈使用 Windows 系统通知，首次发送时在当前用户开始菜单的 ElegantClipboard 子目录注册应用身份快捷方式；设置窗口打开时保留设置内通知。系统权限和免打扰可能影响横幅展示。
+使用
+- 在目标应用按 Alt+C，输入关键词搜索，按方向键选择、Enter 粘贴。从托盘唤出时只能复制。
+- 在“设置 → 快捷键”修改唤出键。托盘可暂停记录、开关快捷键监听或退出程序。
 
-此包是未经签名的 Windows x64 制品，不包含自动更新。NSIS 安装包把程序安装到 %LOCALAPPDATA%\Programs\ElegantClipboard，并创建开始菜单快捷方式；卸载只删除该安装目录、开始菜单和桌面快捷方式，以及命令指向该程序的开机启动项，不删除 %LOCALAPPDATA%\ElegantClipboard 中的历史数据。压缩包也可以不解压安装，直接运行其中的程序。当前仅验证 Windows x64；搜索、分组创建和正文编辑的拼音输入，以及隔离窗口站中的合并内容和纯文本路径写回已验收，其他输入法及输入场景、常见应用间的最终粘贴和长时间常驻仍需独立验收。
+备份与迁移
+- 在“设置 → 存储”导出备份。导入 1.2.10 ZIP 或恢复新版备份会替换当前历史与媒体并重启，请先备份。
+- 普通文件只保存原路径，备份不含文件实体。请单独备份原文件。
+
+下载与更新：https://github.com/Y-ASLant/ElegantClipboard/releases

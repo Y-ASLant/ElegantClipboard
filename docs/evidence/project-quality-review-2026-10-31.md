@@ -37,7 +37,7 @@
 - [Unix 格式采集](../../crates/clipboard-platform/src/unix/read_formats.rs#L99)
 - [Unix 额外格式写回](../../crates/clipboard-platform/src/unix/clipboard.rs#L140)
 - [请求关联原语及取消后重入测试](../../crates/clipboard-gpui/src/ui/paste_requests.rs#L1)
-- [重入修复记录](../CHANGELOG.md#L45)
+- [重入修复记录](https://github.com/Y-ASLant/ElegantClipboard/blob/v2.0.0-beta.25/docs/CHANGELOG.md#L152)
 
 ## 二、真正影响质量的问题
 
@@ -90,7 +90,7 @@
 - 测试容易停留在小原语层，难以验证完整交互转换。
 - 按钮禁用、取消和错误恢复条件可能在不同入口产生差异。
 
-历史上确实修复过“首条序列请求误清队列”“正常回贴误取消”等问题，见[变更记录](../CHANGELOG.md#L78)。这证明生命周期协调是实际风险点，但不意味着这些故障现在仍存在，也不能仅凭历史故障证明字段数量是唯一根因。
+历史上确实修复过“首条序列请求误清队列”“正常回贴误取消”等问题，见[变更记录](https://github.com/Y-ASLant/ElegantClipboard/blob/v2.0.0-beta.25/docs/CHANGELOG.md#L185)。这证明生命周期协调是实际风险点，但不意味着这些故障现在仍存在，也不能仅凭历史故障证明字段数量是唯一根因。
 
 **建议重构方向：按状态所有权拆分，而不是继续拆文件。**
 

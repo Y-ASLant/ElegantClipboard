@@ -2,38 +2,32 @@
 
 [中文](README.md) · [Download](https://github.com/Y-ASLant/ElegantClipboard/releases) · [Changelog](docs/CHANGELOG.md) · [Report an issue](https://github.com/Y-ASLant/ElegantClipboard/issues)
 
-A native clipboard manager for Windows, macOS, and Linux. History stays on your device unless you enable WebDAV sync.
+A native clipboard manager for Windows, macOS, and Linux. Search local history, organize entries into groups, mark favorites, and pin items.
 
 ## Quick start
 
-- Press `Alt+C` in the target app, type to search, then use `↑` / `↓` and `Enter` to paste. Opening history from the tray lets you copy but not paste back.
-- Select several entries to paste them together or in selection order. During sequence paste, press `Ctrl+Shift+G` for the next entry.
-- Change key bindings or assign quick-paste slots in **Settings → Shortcuts**.
+Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and press `Enter` to paste. Opening history from the tray only copies. Change bindings in **Settings → Shortcuts**.
 
-## Features
+| Task | How |
+| --- | --- |
+| Paste multiple entries | Merge the selection or start sequence paste. Press `Ctrl+Shift+G` to send the next entry in selection order. |
+| Drag out | Drag a selected card. Text entries merge in list order; images and files stay separate. Hold `Ctrl` when starting the drag to export each text entry as a `.txt` file. |
+| Process text | Right-click to change case, convert to camelCase, or slugify without editing the original. Enable translation to see results under the card. |
+| Tasks | Write Markdown, add images, and set reminders. Drag a task out of the panel to create a desktop note. |
 
-- **Clipboard history:** Search text, links, rich text, images, and file paths. Organize entries with groups, favorites, pins, and notes. Hover to preview.
-- **Capture filters:** Choose content types or filter by source app. Search running apps and add several rules at once.
-- **Translation and tasks:** Translate selected text, write Markdown tasks, and set reminders. Drag a task out of the panel to create a desktop note.
-- **Backups and migration:** Open **Settings → Storage** to find your data folder, export a backup, or import a legacy ZIP from version 1.2.10.
+## Data and privacy
 
-File entries store paths, not copies. History cannot recover a file you move or delete. Editing an HTML entry saves it as plain text.
+- Pause capture from the tray or filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
+- **Back up before upgrading.** Importing a 1.2.10 ZIP or restoring a newer backup under **Settings → Storage** replaces history and media in the current save location and restarts the app.
+- WebDAV and translation are optional. Upload replaces the remote snapshot. Download merges it into local history. Online translation sends selected text to the chosen provider.
 
 ## Platform differences
 
-| Platform | Notes |
+| Platform | Installation and requirements |
 | --- | --- |
-| Windows | Installer or portable ZIP. Drag a text card to the desktop to create a `.txt` file. |
-| macOS | Automatic paste requires Accessibility permission. |
-| Linux X11 | Requires a graphical session and Vulkan driver. Automatic paste uses XTEST. |
-| Linux Wayland | Capture requires compositor support for data-control. Global shortcuts, automatic paste, source app detection, and precise positioning are unavailable. |
+| Windows x64 | Run the `-setup.exe` installer or extract the entire ZIP. Drag plain text to the desktop to create a `.txt` file. |
+| macOS | Open the DMG and drag the app into Applications. Automatic paste requires Accessibility permission. |
+| Linux X11 | DEB, RPM, and tar.gz packages. Requires a Vulkan driver and XTEST for automatic paste. |
+| Linux Wayland | Capture requires compositor support for data-control. Drag-out is file-only. Global shortcuts, automatic paste, source app detection, and precise positioning are unavailable. |
 
-## Run from source
-
-Use Rust 1.100+ with MSVC on Windows or Xcode Command Line Tools on macOS. See the [Ubuntu build configuration](.github/workflows/gpui.yml) for Linux dependencies.
-
-```sh
-cargo run -p ElegantClipboard --locked
-```
-
-[Engineering docs](docs/README.md) · [Build and verification](docs/WINDOWS_MVP.md#验证命令) · [MIT license](LICENSE)
+[Build and verification](docs/README.md#构建与验证) · [MIT license](LICENSE)

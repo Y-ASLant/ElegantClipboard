@@ -1,32 +1,12 @@
 # Windows 首批 GPUI 实现
 
-日期：2026-09-18。范围：Windows 文本历史基础版。
-
-2026-09-19 更新：首批选择的 0.6.2 已升级为[稳定补丁版 0.6.4](https://github.com/longbridge/gpui-kit/releases/tag/v0.6.4)；下文关于首批实现的描述保留原决策背景。应用仍由 Kit 配套 GPUI 依赖。
-
-2026-09-27 更新：应用已升级至 gpui-kit 0.6.6，配套 `gpui-pre-*` 依赖为 0.3.6；下文 0.6.2/0.6.4 与 0.3.5 为当时的决策记录。
-
-2026-09-28 更新：应用升级至 [gpui-kit 0.7.0](https://github.com/longbridge/gpui-kit/releases/tag/v0.7.0)，使用配套 `gpui-pre-* 0.3.7`；窗口通过 Kit `open_window` 创建，由上游 Base Root 自动管理浮层。历史版本号与原始决策记录保留。
-
-2026-10-12 更新：应用升级至 [gpui-kit 0.7.3](https://github.com/longbridge/gpui-kit/releases/tag/v0.7.3)，配套 `gpui-pre-* 0.3.9`，保持既有窗口入口；本次原生冒烟发现的一次间歇性借用冲突及后续验证结果见 [Windows GPUI 状态](../WINDOWS_MVP.md#依赖策略)。2026-10-16 切回默认 `gpui-pre 0.3.9` 后端。默认后端已提供原生窗口句柄和 `WM_NCCALCSIZE`/`WM_NCHITTEST` 通路，窗口材质不需要可选后端。Release 改为体积优先的 `opt-level = "z"`、完整 LTO、单代码生成单元和符号裁剪；保留 unwind 以支持现有 panic 捕获边界。
-
-0.8.1 升级记录：升级至[GPUI Kit 0.8.1](https://github.com/longbridge/gpui-kit/releases/tag/v0.8.1)及其配套 0.8.1 组件，默认 `gpui-pre-*` 为 0.3.10。旧滚轮 API 已迁移。
-
-当前更新：升级至[GPUI Kit 稳定版 0.9.1](https://crates.io/crates/gpui-kit/0.9.1)，配套 Base、Component、Macros 和 Assets 均为 0.9.1，默认 `gpui-pre-*` 为 0.3.12。定向更新锁文件，保持默认后端和既有窗口入口；下文历史版本号不代表当前依赖。
+日期：2026-09-18。本文记录首次 Windows 文本版的选型，不描述当前功能。
 
 ## 栈与依赖
 
-- 首批使用 crates.io 的 `gpui-kit 0.6.2`，与其匹配的 GPUI crate 由 Kit 引入，应用不再自行指定第二套 GPUI。
-- 直接依赖均已在本轮重新查询最新稳定版；Cargo.lock 固定实际解析结果。
-- 用户在依赖差异已说明后要求继续完善 GPUI，本轮据此继续使用 Kit 的官方依赖链。Windows 链中的 `ropey 2.0.0-beta.1` 是间接例外，未私自将其替换成不兼容的 ropey 1.x。
-- `gpui-pre-*` 是上游包名，本轮使用的版本号为 0.3.5；包名包含 pre 与版本号带 beta 后缀是两种不同情况。
-- 非 Windows 后端未启用，不以依赖库的跨平台声明代替本项目运行验证。
+选择 Rust 和 GPUI Kit 构建原生界面。GPUI 由 Kit 引入，避免同一进程混用两套窗口、事件和实体类型。实际版本见 [Cargo.toml](../../Cargo.toml) 和 [Cargo.lock](../../Cargo.lock)。
 
-核验命令：
-
-```powershell
-cargo tree -p ElegantClipboard --target x86_64-pc-windows-msvc -i ropey
-```
+首版仅验证 Windows。后续平台边界、构建与验收命令见[工程指南](../README.md)。
 
 ## 界面与生命周期
 
