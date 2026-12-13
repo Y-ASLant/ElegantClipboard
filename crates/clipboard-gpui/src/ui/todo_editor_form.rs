@@ -1,10 +1,26 @@
 use super::*;
 use chrono::{Local, LocalResult, NaiveDate, TimeZone};
+use gpui_kit::Edges;
 use gpui_kit::component::badge::Badge;
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState};
 use gpui_kit::component::date_picker::DateTime;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{TimeField, TimeFieldEvent, TimeFieldState, TimePrecision};
+
+fn reminder_popover_limits(
+    viewport: gpui_kit::Size<Pixels>,
+    frame: &Edges<Pixels>,
+    rem: Pixels,
+) -> gpui_kit::Size<Pixels> {
+    // The popover starts below the title bar. Its padding is inside these bounds.
+    let margins = px(2. * visual::SPACE_2);
+    let width = viewport.width - frame.left - frame.right - margins;
+    let height = viewport.height - frame.top - frame.bottom - TITLE_BAR_HEIGHT - margins;
+    // Keep the small calendar's native width plus the scrollbar rail, and allow
+    // the English month header and time/clear row to grow with the UI font.
+    let content = (rem * 17.).max(px(220. + visual::SCROLLBAR_RAIL_WIDTH));
+    size(width.min(content + px(2. * visual::SPACE_3)), height)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReminderTimeError {
@@ -210,6 +226,7 @@ impl TodoForm {
         &self,
         language: LanguagePreference,
         disabled: bool,
+        window: &Window,
         cx: &Context<ContentEditorWindow>,
     ) -> Popover {
         let label = tr(language, "提醒时间", "Reminder");
@@ -241,40 +258,57 @@ impl TodoForm {
                 .disabled(disabled),
             )
             .when(self.open, |popover| {
-                popover.child(
-                    v_flex()
-                        .w(px(220.))
-                        .gap(px(visual::SPACE_2))
-                        .child(Calendar::new(&self.calendar).small().border_0().p_0())
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .pt(px(visual::SPACE_2))
-                                .border_t_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    TimeField::new(&self.time)
-                                        .small()
-                                        .disabled(disabled || !has_date)
-                                        .invalid(self.reminder_at.is_err()),
-                                )
-                                .child(
-                                    Button::new("todo-clear-reminder")
-                                        .small()
-                                        .ghost()
-                                        .label(tr(language, "清除提醒", "Clear reminder"))
-                                        .disabled(disabled || !has_date)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.change_reminder(
-                                                DateTime::Single(None),
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                ),
-                        ),
-                )
+                let limits = reminder_popover_limits(
+                    window.viewport_size(),
+                    &window_paddings(window),
+                    window.rem_size(),
+                );
+                popover
+                    .w(limits.width)
+                    .max_h(limits.height)
+                    .p(px(visual::SPACE_3))
+                    .gap(px(visual::SPACE_2))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .h_auto()
+                            .min_h_0()
+                            .pr(px(visual::SCROLLBAR_RAIL_WIDTH))
+                            .overflow_y_scrollbar()
+                            .child(
+                                Calendar::new(&self.calendar)
+                                    .small()
+                                    .w_full()
+                                    .border_0()
+                                    .p_0(),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .flex_wrap()
+                            .gap(px(visual::SPACE_2))
+                            .justify_between()
+                            .pt(px(visual::SPACE_2))
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                TimeField::new(&self.time)
+                                    .small()
+                                    .disabled(disabled || !has_date)
+                                    .invalid(self.reminder_at.is_err()),
+                            )
+                            .child(
+                                Button::new("todo-clear-reminder")
+                                    .small()
+                                    .ghost()
+                                    .label(tr(language, "清除提醒", "Clear reminder"))
+                                    .disabled(disabled || !has_date)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.change_reminder(DateTime::Single(None), window, cx);
+                                    })),
+                            ),
+                    )
             })
     }
 }
@@ -348,5 +382,41 @@ impl ContentEditorWindow {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Edges, TITLE_BAR_HEIGHT, px, reminder_popover_limits, size, visual};
+
+    #[test]
+    fn large_reminder_keeps_actions_and_scrollable_dates_below_the_title() {
+        let rem = px(18.);
+        for height in [280., 340.] {
+            let limits =
+                reminder_popover_limits(size(px(420.), px(height)), &Edges::all(px(0.)), rem);
+            let inner = limits.width - px(2. * visual::SPACE_3);
+            assert!(inner >= rem * (7. * 1.75) + px(visual::SCROLLBAR_RAIL_WIDTH));
+            assert!(inner >= rem * 15., "room for HH:MM:SS and Clear reminder");
+            let actions = rem * 1.5 + px(2. * visual::SPACE_2 + visual::BORDER_WIDTH);
+            let dates = limits.height - px(2. * visual::SPACE_3) - actions;
+            let row = rem * 1.75;
+            assert!(
+                dates >= row * 3.,
+                "navigation, weekdays and at least one week"
+            );
+            assert!(dates < row * 8., "a six-week month must scroll");
+            assert!(TITLE_BAR_HEIGHT + rem * 0.25 + limits.height + px(4.) <= px(height));
+        }
+    }
+
+    #[test]
+    fn reminder_stays_inside_the_client_frame_on_resize() {
+        let frame = Edges::all(px(20.));
+        let small = reminder_popover_limits(size(px(420.), px(280.)), &frame, px(18.));
+        let large = reminder_popover_limits(size(px(640.), px(480.)), &frame, px(18.));
+        assert!(small.width + px(40.) < px(420.));
+        assert!(small.height + px(40.) + TITLE_BAR_HEIGHT < px(280.));
+        assert!(large.height > px(8. * 1.75 * 18. + 2. * visual::SPACE_3 + 48.));
     }
 }

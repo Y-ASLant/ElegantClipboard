@@ -36,6 +36,138 @@ fn card_anchor_and_work_area_remain_stable_through_zoom_limits() {
 }
 
 #[test]
+fn vertical_image_zoom_keeps_facing_edge_when_pointer_moves() {
+    let display = Bounds::new(point(px(-1000.), px(-800.)), size(px(1000.), px(900.)));
+    for (owner_y, above) in [(-340., true), (-760., false)] {
+        let owner = Bounds::new(point(px(-860.), px(owner_y)), size(px(720.), px(380.)));
+        let anchor_y = owner.top() + px(30.);
+        let initial = hover_popup_bounds(
+            owner,
+            display,
+            HoverPreviewPosition::Auto,
+            Some((960, 480)),
+            false,
+            anchor_y,
+        )
+        .unwrap();
+        let mut geometry = PopupZoomGeometry {
+            initial,
+            owner,
+            display,
+            anchor_y,
+            scale_factor: 1.5,
+        };
+        assert_eq!(geometry.scaled(1.).0, initial);
+        geometry.anchor_y = owner.bottom() - px(30.);
+        assert_eq!(geometry.scaled(1.).0, initial);
+        for request in [0.25, 1.5, 100.] {
+            let (bounds, zoom) = geometry.scaled(request);
+            assert_eq!(bounds.size.width, initial.size.width * zoom);
+            assert_eq!(bounds.size.width / bounds.size.height, 2.);
+            if above {
+                assert_eq!(bounds.bottom(), initial.bottom());
+                assert!(bounds.bottom() < owner.top());
+            } else {
+                assert_eq!(bounds.top(), initial.top());
+                assert!(bounds.top() > owner.bottom());
+            }
+            assert!(bounds.left() >= display.left() + px(EDGE_INSET));
+            assert!(bounds.right() <= display.right() - px(EDGE_INSET));
+            assert!(bounds.top() >= display.top() + px(EDGE_INSET));
+            assert!(bounds.bottom() <= display.bottom() - px(EDGE_INSET));
+        }
+    }
+}
+
+#[test]
+fn narrow_display_shrinks_preview_into_larger_vertical_gap_before_overlaying() {
+    let display = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(640.)));
+    let owner = Bounds::new(point(px(20.), px(130.)), size(px(760.), px(360.)));
+    let initial = hover_popup_bounds(
+        owner,
+        display,
+        HoverPreviewPosition::Auto,
+        Some((600, 600)),
+        false,
+        px(250.),
+    )
+    .unwrap();
+    assert!(initial.top() > owner.bottom());
+    assert_eq!(initial.bottom(), display.bottom() - px(EDGE_INSET));
+    assert_eq!(initial.size.width, initial.size.height);
+}
+
+#[test]
+fn banner_note_selects_roomier_edge_and_keeps_image_zoom_separate() {
+    let display = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(800.)));
+    // The banner alone would fit above the owner, but not its caption.
+    let owner = Bounds::new(point(px(140.), px(70.)), size(px(720.), px(420.)));
+    let minimum = size(px(164.), px(40.));
+    let initial = hover_popup_bounds_with_note(
+        owner,
+        display,
+        HoverPreviewPosition::Auto,
+        Some((2000, 100)),
+        false,
+        px(140.),
+        minimum,
+    )
+    .unwrap();
+    let geometry = PopupZoomGeometry {
+        initial,
+        owner,
+        display,
+        anchor_y: px(140.),
+        scale_factor: 1.,
+    };
+    assert_eq!(initial.size, size(px(480.), px(24.)));
+    assert!(initial.top() > owner.bottom());
+    for request in [0.1, 1., 1.5, 100.] {
+        let (image, zoom) = geometry.image_size(request, minimum.height);
+        assert_eq!(image.width, initial.size.width * zoom);
+        assert!((image.width / image.height - 20.).abs() < 0.001);
+        let surface = geometry.fitted_bounds(size(
+            image.width.max(minimum.width),
+            image.height + minimum.height,
+        ));
+        assert_eq!(surface.top(), initial.top());
+        assert!(surface.bottom() <= display.bottom() - px(EDGE_INSET));
+        assert!(surface.left() >= display.left() + px(EDGE_INSET));
+        assert!(surface.right() <= display.right() - px(EDGE_INSET));
+    }
+}
+
+#[test]
+fn portrait_caption_reserves_height_at_maximum_zoom() {
+    let display = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(800.)));
+    let owner = Bounds::new(point(px(140.), px(430.)), size(px(720.), px(350.)));
+    let minimum = size(px(164.), px(40.));
+    let initial = hover_popup_bounds_with_note(
+        owner,
+        display,
+        HoverPreviewPosition::Auto,
+        Some((100, 2000)),
+        false,
+        px(580.),
+        minimum,
+    )
+    .unwrap();
+    let geometry = PopupZoomGeometry {
+        initial,
+        owner,
+        display,
+        anchor_y: px(580.),
+        scale_factor: 1.,
+    };
+    let (image, _) = geometry.image_size(100., minimum.height);
+    assert!((image.height / image.width - 20.).abs() < 0.001);
+    let surface = geometry.fitted_bounds(size(minimum.width, image.height + minimum.height));
+    assert_eq!(surface.top(), display.top() + px(EDGE_INSET));
+    assert_eq!(surface.bottom(), initial.bottom());
+    assert!(surface.bottom() < owner.top());
+}
+
+#[test]
 fn image_preview_rejects_work_area_without_room_for_its_surface() {
     let display = Bounds::new(point(px(-1000.), px(0.)), size(px(1000.), px(30.)));
     let owner = Bounds::new(point(px(-400.), px(0.)), size(px(300.), px(30.)));

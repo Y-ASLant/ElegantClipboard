@@ -65,7 +65,7 @@ pub(super) fn dialog_shell(
 ) -> gpui_kit::component::dialog::Dialog {
     dialog
         .w(px(visual::DIALOG_WIDTH))
-        .p_4()
+        .p(px(visual::SPACE_4))
         .rounded(cx.theme().radius_lg)
         .bg(cx.theme().popover)
         .border_color(cx.theme().border)
@@ -86,7 +86,7 @@ pub(super) fn dialog_title(title: impl IntoElement, cx: &App) -> Div {
 pub(super) fn dialog_footer(cx: &App) -> DialogFooter {
     DialogFooter::new()
         .pt_3()
-        .gap_2()
+        .gap(px(visual::SPACE_2))
         .border_t_1()
         .border_color(cx.theme().border)
 }

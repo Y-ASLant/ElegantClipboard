@@ -91,15 +91,17 @@ impl SettingsWindowView {
                                     "The list is empty. New clipboard content will not be captured.",
                                 )).small())
                             })
-                            .child(h_flex().flex_wrap().gap_2().children(formats.names.iter().map(|name| {
-                                let owner = tags_owner.clone();
-                                removable_tag(name, language, disabled, move |name, cx| {
-                                    let _ = owner.update(cx, |owner, cx| {
-                                        let next = owner.capture_formats.value.clone().without_name(name);
-                                        owner.save_capture_formats(next, cx);
-                                    });
-                                })
-                            })))
+                            .when(!formats.names.is_empty(), |row| {
+                                row.child(h_flex().flex_wrap().gap_2().children(formats.names.iter().map(|name| {
+                                    let owner = tags_owner.clone();
+                                    removable_tag(name, language, disabled, move |name, cx| {
+                                        let _ = owner.update(cx, |owner, cx| {
+                                            let next = owner.capture_formats.value.clone().without_name(name);
+                                            owner.save_capture_formats(next, cx);
+                                        });
+                                    })
+                                })))
+                            })
                     }
                 ).into_any_element()
             })

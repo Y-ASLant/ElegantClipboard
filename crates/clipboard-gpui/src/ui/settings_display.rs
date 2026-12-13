@@ -5,7 +5,7 @@ use super::settings_kit::tiles_item;
 use super::*;
 use clipboard_core::preferences::{CardCornerPreference, PinMarkerStyle};
 use gpui_kit::assets::IconName as KitIcon;
-use gpui_kit::component::setting::{SettingField, SettingItem};
+use gpui_kit::component::setting::SettingItem;
 
 impl SettingsWindowView {
     fn set_theme(
@@ -415,13 +415,14 @@ impl SettingsWindowView {
                     }
                 },
             ),
-            self.setting(
-                preview_label,
-                SettingField::render(move |options, _, _| {
-                    preview_lines(options, tr(language, preview_label.0, preview_label.1))
-                }),
-            )
-            .layout(Axis::Vertical)
+            tiles_item(&[preview_label.0, preview_label.1], move |options, _, _| {
+                let label = tr(language, preview_label.0, preview_label.1);
+                settings_form(options).child(
+                    settings_field()
+                        .label(label)
+                        .child(preview_lines(options, label)),
+                )
+            })
             .disabled(pending),
             tiles_item(
                 &["时间格式", "Time format", "来源显示", "Source display"],

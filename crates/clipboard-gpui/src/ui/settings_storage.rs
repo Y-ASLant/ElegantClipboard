@@ -1,5 +1,5 @@
-use super::settings_common::{owner_state, settings_description};
-use super::settings_fields::{SettingLabel, settings_actions};
+use super::settings_common::{form_control, owner_state, settings_description};
+use super::settings_fields::{SettingLabel, responsive_actions, settings_actions};
 use super::settings_kit::tiles_item;
 mod usage;
 use super::*;
@@ -118,115 +118,111 @@ impl SettingsWindowView {
                 }),
             )
             .layout(Axis::Vertical),
-            SettingItem::render(move |options, _, _| {
+            SettingItem::render(move |options, window, cx| {
                 let relocate = relocate_owner.clone();
                 let optimize = optimize_owner.clone();
                 let folder = folder_owner.clone();
                 let export = export_owner.clone();
                 let delete = delete_owner.clone();
-                let options = *options;
-                container_query(move |bounds, window, _| {
-                    // Keep the destructive action explicit even when the sidebar is wide.
-                    let full_width = match language {
+                // Keep the destructive action explicit even when the sidebar is wide.
+                let full_width = window.rem_size()
+                    * match language {
                         LanguagePreference::Chinese => 33.,
                         LanguagePreference::English => 45.,
                     };
-                    let compact = bounds.width < window.rem_size() * full_width;
-                    let action = |id: &'static str, icon: Icon, label: &'static str| {
-                        Button::new(id)
-                            .outline()
-                            .with_size(options.size())
-                            .icon(icon)
-                            .accessibility_label(label)
-                            .when(compact, |button| button.tooltip(label))
-                            .when(!compact, |button| button.label(label))
-                    };
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(
-                            Button::new("settings-change-data-dir")
-                                .outline()
-                                .with_size(options.size())
-                                .label(tr(language, "更改位置", "Change location"))
-                                .disabled(options.is_disabled() || path_busy)
-                                .on_click(move |_, window, cx| {
-                                    ClipboardView::start_change_data_directory(
-                                        relocate.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }),
+                let (actions, compact) =
+                    responsive_actions("storage-actions", full_width, window, cx);
+                let action = |id: &'static str, icon: Icon, label: &'static str| {
+                    form_control(Button::new(id).outline(), options.size())
+                        .icon(icon)
+                        .accessibility_label(label)
+                        .when(compact, |button| button.tooltip(label))
+                        .when(!compact, |button| button.label(label))
+                };
+                actions
+                    .child(
+                        form_control(
+                            Button::new("settings-change-data-dir").outline(),
+                            options.size(),
                         )
-                        .child(
-                            action(
-                                "settings-window-optimize",
-                                Icon::new(IconName::HardDrive),
-                                tr(language, "整理", "Optimize"),
-                            )
-                            .accessibility_label(tr(language, "整理数据库", "Optimize database"))
-                            .disabled(
-                                options.is_disabled()
-                                    || data_size_pending
-                                    || maintenance_pending
-                                    || webdav_busy,
-                            )
-                            .on_click(move |_, _, cx| {
-                                let _ = optimize.update(cx, |owner, cx| {
-                                    if owner.webdav_blocks_local_data(cx) {
-                                        return;
-                                    }
-                                    if owner.send(Command::OptimizeDatabase, cx) {
-                                        owner.database_maintenance_pending = true;
-                                        cx.notify();
-                                    }
-                                });
-                            }),
+                        .label(tr(language, "更改位置", "Change location"))
+                        .disabled(options.is_disabled() || path_busy)
+                        .on_click(move |_, window, cx| {
+                            ClipboardView::start_change_data_directory(
+                                relocate.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(
+                        action(
+                            "settings-window-optimize",
+                            Icon::new(IconName::HardDrive),
+                            tr(language, "整理", "Optimize"),
                         )
-                        .child(
-                            action(
-                                "settings-window-folder",
-                                Icon::new(IconName::FolderOpen),
-                                tr(language, "打开目录", "Open folder"),
-                            )
-                            .accessibility_label(tr(language, "打开数据目录", "Open data folder"))
-                            .disabled(options.is_disabled())
-                            .on_click(move |_, _, cx| {
-                                let _ = folder.update(cx, |owner, cx| {
-                                    owner.send(Command::OpenDataDirectory, cx);
-                                });
-                            }),
+                        .accessibility_label(tr(language, "整理数据库", "Optimize database"))
+                        .disabled(
+                            options.is_disabled()
+                                || data_size_pending
+                                || maintenance_pending
+                                || webdav_busy,
                         )
-                        .child(
-                            action(
-                                "settings-window-export",
-                                Icon::new(IconName::ExternalLink),
-                                tr(language, "导出备份", "Export backup"),
-                            )
-                            .disabled(options.is_disabled() || export_pending || webdav_busy)
-                            .on_click(move |_, _, cx| {
-                                let _ = export.update(cx, ClipboardView::start_export);
-                            }),
+                        .on_click(move |_, _, cx| {
+                            let _ = optimize.update(cx, |owner, cx| {
+                                if owner.webdav_blocks_local_data(cx) {
+                                    return;
+                                }
+                                if owner.send(Command::OptimizeDatabase, cx) {
+                                    owner.database_maintenance_pending = true;
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                    )
+                    .child(
+                        action(
+                            "settings-window-folder",
+                            Icon::new(IconName::FolderOpen),
+                            tr(language, "打开目录", "Open folder"),
                         )
-                        .child(
-                            Button::new("settings-window-clear-all")
-                                .ml_auto()
-                                .danger()
-                                .with_size(options.size())
-                                .icon(IconName::Delete)
-                                .label(tr(language, "删除全部历史", "Delete all history"))
-                                .tooltip(tr(
-                                    language,
-                                    "永久删除全部剪贴板历史",
-                                    "Permanently delete all clipboard history",
-                                ))
-                                .disabled(options.is_disabled() || clear_all_pending || webdav_busy)
-                                .on_click(move |_, window, cx| {
-                                    open_delete_history_alert(window, cx, delete.clone(), language);
-                                }),
+                        .accessibility_label(tr(language, "打开数据目录", "Open data folder"))
+                        .disabled(options.is_disabled())
+                        .on_click(move |_, _, cx| {
+                            let _ = folder.update(cx, |owner, cx| {
+                                owner.send(Command::OpenDataDirectory, cx);
+                            });
+                        }),
+                    )
+                    .child(
+                        action(
+                            "settings-window-export",
+                            Icon::new(IconName::ExternalLink),
+                            tr(language, "导出备份", "Export backup"),
                         )
-                })
-                .h_8()
+                        .disabled(options.is_disabled() || export_pending || webdav_busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = export.update(cx, ClipboardView::start_export);
+                        }),
+                    )
+                    .child(
+                        form_control(
+                            Button::new("settings-window-clear-all").danger(),
+                            options.size(),
+                        )
+                        .ml_auto()
+                        .icon(IconName::Delete)
+                        .label(tr(language, "删除全部历史", "Delete all history"))
+                        .tooltip(tr(
+                            language,
+                            "永久删除全部剪贴板历史",
+                            "Permanently delete all clipboard history",
+                        ))
+                        .disabled(options.is_disabled() || clear_all_pending || webdav_busy)
+                        .on_click(move |_, window, cx| {
+                            open_delete_history_alert(window, cx, delete.clone(), language);
+                        }),
+                    )
             })
             .keywords([
                 "更改位置",
@@ -269,9 +265,7 @@ impl SettingsWindowView {
             settings_actions()
                 .children(choices.into_iter().map(|(id, label, source)| {
                     let owner = import_owner.clone();
-                    Button::new(id)
-                        .outline()
-                        .with_size(options.size())
+                    form_control(Button::new(id).outline(), options.size())
                         .label(tr(language, label.0, label.1))
                         .disabled(options.is_disabled() || busy)
                         .on_click(move |_, window, cx| {
@@ -279,9 +273,7 @@ impl SettingsWindowView {
                         })
                 }))
                 .child(
-                    Button::new("settings-reset-app")
-                        .outline()
-                        .with_size(options.size())
+                    form_control(Button::new("settings-reset-app").outline(), options.size())
                         .label(tr(language, "重置应用", "Reset app"))
                         .tooltip(tr(
                             language,

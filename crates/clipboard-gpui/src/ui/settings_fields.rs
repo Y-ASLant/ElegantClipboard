@@ -43,10 +43,38 @@ impl SettingsWindowView {
     }
 }
 
-/// A row of actions only as tall and wide as its buttons. Do not stretch it:
-/// a full-width `justify_end` row leaves a blank panel beside each button.
 pub(super) fn settings_actions() -> Div {
-    div().flex().flex_wrap().items_center().gap_2()
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(visual::SPACE_2))
+}
+
+/// Let the buttons determine the height, even when the compact captions wrap
+/// onto another row. A fixed-height container query cannot grow with its children.
+pub(super) fn responsive_actions(
+    id: &'static str,
+    full_width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Div, bool) {
+    let state = window.use_keyed_state(id, cx, |_, _| true);
+    let compact = *state.read(cx);
+    let row = settings_actions()
+        .w_full()
+        .on_prepaint(move |bounds, window, _| {
+            let next = bounds.size.width < full_width;
+            if next != compact {
+                window.on_next_frame(move |_, cx| {
+                    state.update(cx, |compact, cx| {
+                        *compact = next;
+                        cx.notify();
+                    });
+                });
+            }
+        });
+    (row, compact)
 }
 
 pub(super) fn settings_primary_button(id: &'static str, disabled: bool, cx: &App) -> Button {

@@ -51,7 +51,8 @@ impl HoverPreviewWindowView {
             // The 480px base changes by 48px per wheel step; user sensitivity
             // remains meaningful (10 => the same 48px step).
             let requested = self.zoom + direction * 4.8 * f32::from(self.zoom_step) / base;
-            let (_, next) = self.zoom_geometry.scaled(requested);
+            let minimum = hover_content::minimum_note_size(self.information.note.as_ref(), cx);
+            let (_, next) = self.zoom_geometry.image_size(requested, minimum.height);
             self.zoom = next;
             tracing::debug!(
                 id = self.id,

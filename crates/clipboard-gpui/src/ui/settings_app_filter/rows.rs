@@ -8,6 +8,7 @@ use gpui_kit::component::{
 pub(super) struct AppRows {
     pub(super) owner: WeakEntity<ClipboardView>,
     pub(super) selected: HashSet<String>,
+    pub(super) width: Pixels,
 }
 
 impl AppRows {
@@ -15,6 +16,7 @@ impl AppRows {
         Self {
             owner,
             selected: HashSet::new(),
+            width: px(480.),
         }
     }
 
@@ -69,10 +71,13 @@ impl TableDelegate for AppRows {
     fn column(&self, col: usize, cx: &App) -> Column {
         let language = owner_state(&self.owner, cx)
             .map_or_else(LanguagePreference::default, |owner| owner.language);
+        let selection_width = px(38.);
+        let match_width = px(108.);
         match col {
-            0 => Column::new("selection", tr(language, "选择", "Select")).width(px(38.)),
-            1 => Column::new("rule", tr(language, "规则", "Rule")).width(px(262.)),
-            _ => Column::new("match", tr(language, "匹配", "Match")).width(px(108.)),
+            0 => Column::new("selection", tr(language, "选择", "Select")).width(selection_width),
+            1 => Column::new("rule", tr(language, "规则", "Rule"))
+                .width((self.width - selection_width - match_width).max(px(120.))),
+            _ => Column::new("match", tr(language, "匹配", "Match")).width(match_width),
         }
     }
 
@@ -130,7 +135,10 @@ impl TableDelegate for AppRows {
             let Some(name) = owner.app_filter.value.rules.get(ix) else {
                 return div().into_any_element();
             };
-            return self.checkbox(name, ix, owner, cx).into_any_element();
+            return h_flex()
+                .h_full()
+                .child(self.checkbox(name, ix, owner, cx))
+                .into_any_element();
         }
         let Some(name) = self.label(owner, ix, col) else {
             return div().into_any_element();

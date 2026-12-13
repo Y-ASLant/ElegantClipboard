@@ -113,9 +113,9 @@ impl ClipboardView {
             )
             .child(
                 div()
-                    .py_3()
+                    .pt_3()
                     .border_t_1()
-                    .border_b_1()
+                    .when(!cfg!(windows), |row| row.pb_3().border_b_1())
                     .border_color(cx.theme().border)
                     .flex()
                     .items_center()

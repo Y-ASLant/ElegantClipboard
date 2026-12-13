@@ -2,46 +2,108 @@ use super::*;
 use gpui_kit::Size;
 use gpui_kit::component::text::TextView;
 
+const MAX_NOTE_LINES: usize = 6;
+
+#[derive(Clone, Copy)]
+pub(super) struct NoteLayout {
+    width: Pixels,
+    pub height: Pixels,
+    line_height: Pixels,
+    lines: usize,
+}
+
+fn note_height(line_height: Pixels, lines: usize) -> Pixels {
+    (line_height * lines as f32).ceil() + px(visual::SPACE_2 * 2. + visual::BORDER_WIDTH)
+}
+
+pub(super) fn minimum_note_size(note: Option<&SharedString>, cx: &App) -> Size<Pixels> {
+    if note.is_none() {
+        return Size::default();
+    }
+    let font_size = crate::design_system::active_fonts(cx).preview.size;
+    // Even a very narrow portrait or a zoomed-out image gets a readable caption.
+    size(
+        font_size * 10. + px(visual::SPACE_3 * 2.),
+        note_height(font_size * visual::COPY_LINE_HEIGHT, 1),
+    )
+}
+
+impl NoteLayout {
+    fn fit(
+        width: Pixels,
+        count: usize,
+        line_height: Pixels,
+        available: Pixels,
+        remaining: Pixels,
+    ) -> Option<Self> {
+        // A passive overlay cannot scroll a second pane. Fit whole lines only;
+        // keep one before sharing spare room with the image, up to six.
+        let limit = (available * 0.3)
+            .max(note_height(line_height, 1))
+            .min(remaining);
+        let lines = (1..=count.clamp(1, MAX_NOTE_LINES))
+            .rev()
+            .find(|&lines| note_height(line_height, lines) <= limit)?;
+        Some(Self {
+            width,
+            height: note_height(line_height, lines),
+            line_height,
+            lines,
+        })
+    }
+}
+
+pub(super) fn note_layout(
+    note: &SharedString,
+    maximum: Size<Pixels>,
+    remaining: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Option<NoteLayout> {
+    let (width, count) = measure_text(note, maximum.width, Some(MAX_NOTE_LINES), window, cx);
+    let line_height =
+        crate::design_system::active_fonts(cx).preview.size * visual::COPY_LINE_HEIGHT;
+    NoteLayout::fit(width, count, line_height, maximum.height, remaining)
+}
+
 pub(super) fn fitted_size(
     view: &HoverPreviewWindowView,
     maximum: Size<Pixels>,
     window: &Window,
     cx: &App,
-) -> Option<Size<Pixels>> {
+) -> Option<(Size<Pixels>, Option<NoteLayout>)> {
     let body = match &view.content {
         Ok(PreviewContent::Html(_)) => view.content_size?,
         Ok(PreviewContent::Files(entries)) => size(
             px(460.).min(maximum.width),
             px(entries.len() as f32 * 58. + 12.),
         ),
-        _ => shaped_size(
-            &view.text,
-            maximum.width,
-            visual::HOVER_LINE_HEIGHT,
-            window,
-            cx,
-        ),
+        _ => {
+            let (width, count) = measure_text(&view.text, maximum.width, None, window, cx);
+            let text_height = (count as f32 * visual::HOVER_LINE_HEIGHT).ceil();
+            size(width, px(text_height + visual::SPACE_2 * 2.))
+        }
     };
-    let note_width = view.information.note.as_ref().map_or(px(0.), |note| {
-        shaped_size(note, maximum.width, visual::PREVIEW_LINE_HEIGHT, window, cx).width
-    });
-    let width = body.width.max(note_width).min(maximum.width);
-    let note = note_height(
-        view.information.note.as_ref(),
-        size(width, maximum.height),
-        window,
-        cx,
-    );
-    Some(size(width, (body.height + note).min(maximum.height)))
+    let note = view
+        .information
+        .note
+        .as_ref()
+        .and_then(|note| note_layout(note, maximum, maximum.height - px(1.), window, cx));
+    let width = body.width.max(note.map_or(px(0.), |note| note.width));
+    let height = body.height + note.map_or(px(0.), |note| note.height);
+    Some((
+        size(width.min(maximum.width), height.min(maximum.height)),
+        note,
+    ))
 }
 
-fn shaped_size(
+fn measure_text(
     text: &SharedString,
     maximum_width: Pixels,
-    line_height: f32,
+    line_limit: Option<usize>,
     window: &Window,
     cx: &App,
-) -> Size<Pixels> {
+) -> (Pixels, usize) {
     let font = &crate::design_system::active_fonts(cx).preview;
     let mut style = window.text_style();
     style.font_family = font.family.clone();
@@ -53,7 +115,7 @@ fn shaped_size(
             font.size,
             &runs,
             Some((maximum_width - px(visual::SPACE_3 * 2.)).max(px(1.))),
-            None,
+            line_limit,
         )
         .map(|lines| {
             let width = lines
@@ -67,16 +129,13 @@ fn shaped_size(
             (width, count)
         })
         .unwrap_or((px(0.), 1));
-    let text_height = (count.max(1) as f32 * line_height).ceil();
-    size(
+    (
         // Text layout rounds its measured width up; keep the fitted surface at
         // least that wide so its final glyph cannot wrap after pixel snapping.
         (width.ceil() + px(visual::SPACE_3 * 2.))
             .max(px(48.))
             .min(maximum_width),
-        // Height must match the padded body exactly; an inflated minimum leaves
-        // slack inside the scroll container and reads as extra bottom padding.
-        px(text_height + visual::SPACE_2 * 2.),
+        count.max(1),
     )
 }
 
@@ -84,14 +143,7 @@ pub(super) fn natural_width(view: &HoverPreviewWindowView, window: &Window, cx: 
     // Use the same glyph measurement as plain-text previews to choose a stable
     // preferred width. Markdown source syntax may add some spare width; the
     // rendered document is measured separately for its final wrapped height.
-    shaped_size(
-        &view.text,
-        window.viewport_size().width,
-        visual::HOVER_LINE_HEIGHT,
-        window,
-        cx,
-    )
-    .width
+    measure_text(&view.text, window.viewport_size().width, None, window, cx).0
 }
 
 pub(super) fn html_content(
@@ -148,37 +200,40 @@ pub(super) fn html_content(
         .into_any_element()
 }
 
-pub(super) fn note_height(
-    note: Option<&SharedString>,
-    surface: Size<Pixels>,
-    window: &Window,
+pub(super) fn render_note(
+    note: &SharedString,
+    layout: NoteLayout,
+    radius: Pixels,
     cx: &App,
-) -> Pixels {
-    let Some(note) = note.filter(|note| !note.is_empty()) else {
-        return px(0.);
-    };
+) -> Div {
+    let theme = cx.theme();
     let font = &crate::design_system::active_fonts(cx).preview;
-    let mut style = window.text_style();
-    style.font_family = font.family.clone();
-    let runs = [style.to_run(note.len())];
-    let lines = window
-        .text_system()
-        .shape_text(
-            note.clone(),
-            font.size,
-            &runs,
-            Some((surface.width - px(visual::SPACE_3 * 2.)).max(px(1.))),
-            None,
-        )
-        .map(|lines| {
-            lines
-                .iter()
-                .map(|line| line.wrap_boundaries().len() + 1)
-                .sum::<usize>()
-        })
-        .unwrap_or(1);
-    px(lines.clamp(1, 6) as f32 * visual::PREVIEW_LINE_HEIGHT + visual::SPACE_2 * 2.)
-        .min(surface.height * 0.3)
+    // GPUI's single-line truncation only considers width, not hard line breaks.
+    let text = if layout.lines == 1
+        && let Some((first, rest)) = note.split_once('\n')
+        && !rest.trim().is_empty()
+    {
+        SharedString::from(format!("{}…", first.trim_end()))
+    } else {
+        note.clone()
+    };
+    div()
+        .flex_none()
+        .w_full()
+        .h(layout.height)
+        .rounded_t(radius)
+        .border_b(px(visual::BORDER_WIDTH))
+        .border_color(theme.border)
+        .bg(theme.group_box)
+        .px(px(visual::SPACE_3))
+        .py(px(visual::SPACE_2))
+        .font_family(font.family.clone())
+        .text_size(font.size)
+        .line_height(layout.line_height)
+        .whitespace_normal()
+        .line_clamp(layout.lines)
+        .text_ellipsis()
+        .child(text)
 }
 
 pub(super) fn render_content(
@@ -349,4 +404,31 @@ fn file_row(entry: &FilePreviewEntry, language: LanguagePreference, cx: &App) ->
                 .child(status),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NoteLayout, px, visual};
+
+    #[test]
+    fn note_reserves_whole_lines_padding_and_divider_at_preview_font_size() {
+        for font_size in [11., 14., 18.] {
+            let line = px(font_size * visual::COPY_LINE_HEIGHT);
+            let chrome = px(visual::SPACE_2 * 2. + visual::BORDER_WIDTH);
+            let minimum = line.ceil() + chrome;
+            // Even when the percentage budget is tiny, a banner and one line fit.
+            let layout = NoteLayout::fit(px(480.), 20, line, minimum + px(24.), minimum).unwrap();
+            assert_eq!(layout.height, minimum);
+            assert_eq!(layout.lines, 1);
+
+            let two = (line * 2.).ceil() + chrome;
+            let partial = NoteLayout::fit(px(480.), 20, line, px(800.), two - px(1.)).unwrap();
+            assert_eq!(partial.lines, 1);
+            let exact = NoteLayout::fit(px(480.), 20, line, px(800.), two).unwrap();
+            assert_eq!(exact.height, two);
+            assert_eq!(exact.lines, 2);
+            let capped = NoteLayout::fit(px(480.), 20, line, px(1000.), px(600.)).unwrap();
+            assert_eq!(capped.lines, 6);
+        }
+    }
 }

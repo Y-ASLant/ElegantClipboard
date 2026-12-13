@@ -1,5 +1,7 @@
 use super::super::settings_common::settings_description;
-use super::super::settings_fields::{settings_actions, settings_primary_button};
+use super::super::settings_fields::{
+    responsive_actions, settings_actions, settings_primary_button,
+};
 use super::*;
 
 const SAVE: SettingLabel = ("保存 WebDAV 设置", "Save WebDAV settings");
@@ -126,9 +128,14 @@ impl SettingsWindowView {
         let settings = cx.weak_entity();
         let owner = self.owner.clone();
         vec![
-            SettingItem::render(move |options, _, cx| {
-                let settings = settings.clone();
+            SettingItem::render(move |options, window, cx| {
                 let size = options.size();
+                let full_width = window.rem_size() * match language {
+                    LanguagePreference::Chinese => 43.,
+                    LanguagePreference::English => 60.,
+                };
+                let (actions, compact) = responsive_actions("webdav-actions", full_width, window, cx);
+                let save = settings.clone();
                 v_flex()
                     .w_full()
                     .gap_2()
@@ -159,9 +166,7 @@ impl SettingsWindowView {
                         )
                         .child(
                             settings_actions().child(
-                                Button::new("webdav-restart")
-                                    .outline()
-                                    .with_size(options.size())
+                                form_control(Button::new("webdav-restart").outline(), size)
                                     .label(label("立即重启", "Restart now"))
                                     .disabled(busy || dirty)
                                     .on_click(move |_, _, cx| {
@@ -174,19 +179,11 @@ impl SettingsWindowView {
                             ),
                         )
                     })
-                    .child(container_query(move |bounds, window, cx| {
-                        let compact = bounds.width < window.rem_size() * match language {
-                            LanguagePreference::Chinese => 43.,
-                            LanguagePreference::English => 60.,
-                        };
-                        let save = settings.clone();
-                        h_flex()
-                            .w_full()
-                            .gap_2()
+                    .child(
+                        actions
                             .children(buttons.map(|(action, id, caption, disabled)| {
                                 let settings = settings.clone();
-                                action_button(id, action, caption, language, compact)
-                                    .with_size(size)
+                                form_control(action_button(id, action, caption, language, compact), size)
                                     .disabled(disabled)
                                     .on_click(move |_, window, cx| {
                                         let _ = settings.update(cx, |view, cx| {
@@ -195,16 +192,15 @@ impl SettingsWindowView {
                                     })
                             }))
                             .child(
-                                settings_primary_button("webdav-save", busy || !dirty, cx)
+                                form_control(settings_primary_button("webdav-save", busy || !dirty, cx), size)
                                     .ml_auto()
-                                    .with_size(size)
                                     .accessibility_label(save_label)
                                     .label(if compact { label("保存", "Save") } else { save_label })
                                     .on_click(move |_, _, cx| {
                                         let _ = save.update(cx, |view, cx| view.save_webdav_form(cx));
                                     }),
                             )
-                    }).h_8())
+                    )
             })
             .keywords(
                 ACTIONS.into_iter()

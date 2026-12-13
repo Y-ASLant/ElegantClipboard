@@ -158,6 +158,7 @@ impl SettingsWindowView {
                 let size = options.size();
                 let picker = picker.clone();
                 let table = rules.clone();
+                let measured = rules.clone();
                 let rows = table.read(cx).delegate();
                 let count = rows.selected.len();
                 let len = owner_state(&rows.owner, cx)
@@ -241,15 +242,29 @@ impl SettingsWindowView {
                     )
                     .child(
                         div()
+                            .relative()
                             .w_full()
-                            .flex_shrink_0()
+                            .min_w_0()
+                            .flex_none()
                             .h(Size::Small.table_row_height() * (len.clamp(2, 5) + 1) as f32)
                             .child(
                                 DataTable::new(&rules)
                                     .small()
                                     .bordered(false)
                                     .accessibility_label(title),
-                            ),
+                            )
+                            .on_prepaint(move |bounds, window, cx| {
+                                let width = bounds.size.width.floor();
+                                if width != measured.read(cx).delegate().width {
+                                    window.on_next_frame(move |_, cx| {
+                                        measured.update(cx, |table, cx| {
+                                            table.delegate_mut().width = width;
+                                            table.refresh(cx);
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }),
                     )
             })
             .keywords([

@@ -223,6 +223,11 @@ impl ClipboardView {
             .child(div().w(group_width).flex_none().child(group))
     }
 
+    fn mode_button(id: impl Into<ElementId>) -> Button {
+        let inner = visual::CONTROL_HEIGHT - 2. * (visual::SPACE_1 + visual::BORDER_WIDTH);
+        Button::new(id).small().h(px(inner))
+    }
+
     fn render_batch_strip(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let can_merge_or_sequence =
             self.selected_ids.len() >= 2 && !self.batch_pending && !self.paste_state.pending();
@@ -260,7 +265,6 @@ impl ClipboardView {
                 format!("剩 {remaining} · {}", self.shortcuts.sequence)
             }
         });
-        let button_height = visual::CONTROL_HEIGHT - 2. * (visual::SPACE_1 + visual::BORDER_WIDTH);
         // Keep room for both four-character labels at the minimum window width.
         let (button_min_width, button_padding) = if window.viewport_size().width < px(400.) {
             let padding = if window.rem_size() > px(visual::TEXT_BODY) {
@@ -276,10 +280,8 @@ impl ClipboardView {
             )
         };
         let button = |id, label: &'static str| {
-            Button::new(id)
+            Self::mode_button(id)
                 .outline()
-                .small()
-                .h(px(button_height))
                 .min_w(px(button_min_width))
                 .px(px(button_padding))
                 .label(label)
@@ -339,8 +341,7 @@ impl ClipboardView {
                     })),
             );
         let mut strip = Self::mode_chrome_strip(cx)
-            .p(px(visual::SPACE_1))
-            .h(px(visual::CONTROL_HEIGHT))
+            .px(px(visual::SPACE_1))
             .gap(px(visual::SPACE_1))
             .child(exit)
             .child(invert);
@@ -366,8 +367,7 @@ impl ClipboardView {
                     .items_center()
                     .gap(px(visual::SPACE_2))
                     .child(
-                        Button::new("move-group-cancel")
-                            .small()
+                        Self::mode_button("move-group-cancel")
                             .ghost()
                             .label(tr(self.language, "取消", "Cancel"))
                             .disabled(self.group_move_pending)
@@ -383,8 +383,7 @@ impl ClipboardView {
                             .child(tr(self.language, "移至", "Move to")),
                     )
                     .child(
-                        Button::new("move-group-default")
-                            .small()
+                        Self::mode_button("move-group-default")
                             .outline()
                             .label(tr(self.language, "默认分组", "Default"))
                             .disabled(self.group_move_pending || self.history.group_id().is_none())
@@ -394,8 +393,7 @@ impl ClipboardView {
                     )
                     .children(self.groups.iter().map(|group| {
                         let target = Some(group.id);
-                        Button::new(("move-group", group.id as usize))
-                            .small()
+                        Self::mode_button(("move-group", group.id as usize))
                             .outline()
                             .label(group.name.clone())
                             .disabled(self.group_move_pending || self.history.group_id() == target)
@@ -422,8 +420,7 @@ impl ClipboardView {
                     }),
             )
             .child(
-                Button::new("locate-previous")
-                    .small()
+                Self::mode_button("locate-previous")
                     .outline()
                     .label(tr(self.language, "上一个", "Previous"))
                     .disabled(position <= 1)
@@ -432,8 +429,7 @@ impl ClipboardView {
                     })),
             )
             .child(
-                Button::new("locate-next")
-                    .small()
+                Self::mode_button("locate-next")
                     .outline()
                     .label(tr(self.language, "下一个", "Next"))
                     .disabled(position >= total)
@@ -446,7 +442,7 @@ impl ClipboardView {
     fn mode_chrome_strip(cx: &App) -> Div {
         div()
             .w_full()
-            .min_h(px(visual::CONTROL_HEIGHT))
+            .h(px(visual::CONTROL_HEIGHT))
             .px(px(visual::SPACE_2))
             .py(px(visual::SPACE_1))
             .rounded(cx.theme().radius)

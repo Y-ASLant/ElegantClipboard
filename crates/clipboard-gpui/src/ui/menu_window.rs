@@ -1,7 +1,5 @@
 use super::menu_host::{MENU_SHADOW, MenuPlacement};
-use super::menu_rows::{
-    MenuRows, RowKind, collect_menu_rows, hit_row, next_submenu, submenu_row_top,
-};
+use super::menu_rows::{MenuRows, RowKind, collect_menu_rows, hit_row, next_submenu, submenu_top};
 use super::*;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{AvailableSpace, Size};
@@ -192,7 +190,7 @@ impl HistoryMenuWindow {
         let rem = window.rem_size();
         let overlap = rem * 0.25;
         let flipped_overlap = if cfg!(windows) { overlap } else { rem * 0.75 };
-        let top = submenu_row_top(bounds, &self.rows.kinds, index, rem)? - rem;
+        let top = submenu_top(bounds, &self.rows.kinds, index, rem)?;
         let placement = match MenuPlacement::new(
             window,
             cx,

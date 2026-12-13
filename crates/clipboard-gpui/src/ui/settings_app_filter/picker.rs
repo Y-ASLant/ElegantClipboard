@@ -11,6 +11,19 @@ fn row_height(window: &Window) -> Pixels {
     (window.viewport_size().height * 0.055).clamp(rem * 3.5, rem * 4.5)
 }
 
+fn list_height(viewport: Pixels, rem: Pixels, row: Pixels, apps: usize, error: bool) -> Pixels {
+    let search = rem * 2. + px(1.);
+    // Small alert: two lines, vertical padding and borders, plus the gap above it.
+    let alert = if error {
+        rem * 3. + px(18. + visual::SPACE_2)
+    } else {
+        px(0.)
+    };
+    let available = viewport * 0.62 - search - alert;
+    let count = (available / row).floor().clamp(1., apps.max(3) as f32);
+    search + row * count
+}
+
 pub(super) struct RunningApps {
     owner: WeakEntity<ClipboardView>,
     query: String,
@@ -161,7 +174,8 @@ impl ListDelegate for RunningApps {
         Some(
             ListItem::new(ix)
                 .w_full()
-                .h(height)
+                .my(px(1.))
+                .h(height - px(2.))
                 .px_2()
                 .rounded(cx.theme().radius)
                 .accessibility_label(process.clone())
@@ -284,13 +298,13 @@ pub(super) fn open(picker: &Picker, window: &mut Window, cx: &mut App) {
         // Reserve whole rows and keep the search field stationary while filtering.
         let viewport = window.viewport_size();
         let width = (viewport.width * 0.5).clamp(px(520.), px(960.));
-        let search_height = window.rem_size() * 2. + px(1.);
-        let row_height = row_height(window);
-        let available = viewport.height * 0.62 - search_height;
-        let row_count = (available / row_height)
-            .floor()
-            .min(owner.running_apps.len().max(3) as f32);
-        let height = search_height + row_height * row_count;
+        let height = list_height(
+            viewport.height,
+            window.rem_size(),
+            row_height(window),
+            owner.running_apps.len(),
+            error.is_some(),
+        );
         let refresh_label = tr(language, "刷新", "Refresh");
         let add_label = tr(language, "添加", "Add");
         dialog_shell(dialog, cx)
@@ -326,7 +340,12 @@ pub(super) fn open(picker: &Picker, window: &mut Window, cx: &mut App) {
                 )),
             ))
             .when_some(error, |dialog, message| {
-                dialog.child(Alert::error("app-picker-error", message).small())
+                dialog.child(
+                    Alert::error("app-picker-error", message)
+                        .small()
+                        .mt(px(visual::SPACE_2))
+                        .flex_none(),
+                )
             })
             .footer(
                 dialog_footer(cx)
@@ -376,4 +395,24 @@ fn add_selected(picker: &Picker, window: &mut Window, cx: &mut App) {
             window.close_dialog(cx);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{list_height, px};
+
+    #[test]
+    fn picker_error_keeps_whole_rows_with_wrapped_alert_at_minimum_height() {
+        let viewport = px(480.);
+        let rem = px(16.);
+        let row = px(56.);
+        let height = list_height(viewport, rem, row, 20, true);
+        let search = px(33.);
+        assert_eq!(height, search + row * 3.);
+        assert!(height + px(74.) <= viewport * 0.62);
+        assert_eq!(
+            list_height(viewport, rem, row, 20, false),
+            search + row * 4.
+        );
+    }
 }

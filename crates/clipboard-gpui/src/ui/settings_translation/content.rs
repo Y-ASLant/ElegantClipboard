@@ -394,9 +394,7 @@ impl SettingsWindowView {
                 .child(
                     settings_actions()
                         .child(
-                            Button::new("translation-test")
-                                .outline()
-                                .with_size(options.size())
+                            form_control(Button::new("translation-test").outline(), options.size())
                                 .label(test_label)
                                 .tooltip(test_hint)
                                 .disabled(busy || dirty || listening)
@@ -406,12 +404,14 @@ impl SettingsWindowView {
                                 }),
                         )
                         .child(
-                            settings_primary_button(
-                                "translation-save",
-                                busy || shortcuts_pending || !dirty || listening,
-                                cx,
+                            form_control(
+                                settings_primary_button(
+                                    "translation-save",
+                                    busy || shortcuts_pending || !dirty || listening,
+                                    cx,
+                                ),
+                                options.size(),
                             )
-                            .with_size(options.size())
                             .label(save_label)
                             .on_click(move |_, _, cx| {
                                 let _ = save.update(cx, |view, cx| view.save_translation_form(cx));

@@ -1,7 +1,7 @@
 use clipboard_core::preferences::HoverPreviewPosition;
 #[cfg(any(windows, target_os = "linux"))]
 use clipboard_core::preferences::WindowPositionPreference;
-use gpui_kit::{Bounds, Pixels, point, px, size};
+use gpui_kit::{Bounds, Pixels, Size, point, px, size};
 /// 未开启大图预览时的浮窗尺寸。
 const DEFAULT_POPUP_SIZE: (f32, f32) = (460., 300.);
 /// 大图预览的窗口最多占显示区域的比例。
@@ -20,65 +20,122 @@ pub fn hover_popup_bounds(
     expanded_image: bool,
     anchor_y: Pixels,
 ) -> Option<Bounds<Pixels>> {
+    hover_popup_bounds_with_note(
+        owner,
+        display,
+        position,
+        image_dimensions,
+        expanded_image,
+        anchor_y,
+        Size::default(),
+    )
+}
+
+/// Keep the initial rectangle in image coordinates. The note is fixed-size
+/// chrome, not part of the aspect ratio or the wheel zoom step.
+pub(crate) fn hover_popup_bounds_with_note(
+    owner: Bounds<Pixels>,
+    display: Bounds<Pixels>,
+    position: HoverPreviewPosition,
+    image_dimensions: Option<(i64, i64)>,
+    expanded_image: bool,
+    anchor_y: Pixels,
+    note: Size<Pixels>,
+) -> Option<Bounds<Pixels>> {
     let gap = px(18.);
     let inset = px(EDGE_INSET);
     let right = display.right() - inset;
     let bottom = display.bottom() - inset;
     let top = display.top() + inset;
-    let owner_right = owner.right();
-    let left_space = (owner.left() - gap - display.left() - inset).max(px(0.));
-    let right_space = (right - owner_right - gap).max(px(0.));
+    let left_edge = display.left() + inset;
+    if bottom - top < px(16.) || right <= left_edge {
+        return None;
+    }
+    let work_width = right - left_edge;
+    let left_space = (owner.left() - gap - left_edge).clamp(px(0.), work_width);
+    let right_space = (right - owner.right() - gap).clamp(px(0.), work_width);
     let (desired_width, desired_height) = popup_size(display, image_dimensions, expanded_image);
+    let surface_width = desired_width.max(note.width);
     let prefer_left = match position {
         HoverPreviewPosition::Left => true,
         HoverPreviewPosition::Right => false,
         HoverPreviewPosition::Auto => left_space > right_space,
     };
     let left = if prefer_left {
-        left_space >= desired_width || left_space >= right_space
+        left_space >= surface_width || left_space >= right_space
     } else {
-        !(right_space >= desired_width || right_space >= left_space)
+        !(right_space >= surface_width || right_space >= left_space)
     };
     let available = if left { left_space } else { right_space };
-    if bottom - top < px(16.) || right <= display.left() + inset {
+    let max_height = (bottom - top).min(display.size.height * 0.8);
+    if max_height < note.height + px(1.) {
         return None;
     }
-    if available < px(400.).min(desired_width) {
-        let scale = ((display.size.width - inset * 2.) / desired_width)
-            .min((display.size.height - inset * 2.) * 0.8 / desired_height)
+    let fit = |width: Pixels, height: Pixels| {
+        let scale = (width / desired_width)
+            .min((height - note.height).max(px(1.)) / desired_height)
             .min(1.);
-        let width = desired_width * scale;
-        let height = desired_height * scale;
-        let x = (owner.left() + (owner.size.width - width) / 2.).clamp(
-            display.left() + inset,
-            (right - width).max(display.left() + inset),
-        );
-        let y = if owner.top() - gap - height >= top {
-            owner.top() - gap - height
-        } else if owner.bottom() + gap + height <= bottom {
-            owner.bottom() + gap
-        } else {
-            (anchor_y - height / 2.).clamp(top, (bottom - height).max(top))
-        };
-        return Some(Bounds::new(point(x, y), size(width, height)));
-    }
-    let scale = (available / desired_width)
-        .min((bottom - top).min(display.size.height * 0.8) / desired_height)
-        .min(1.);
-    let width = desired_width * scale;
-    let height = desired_height * scale;
-    let x = if left {
-        owner.origin.x - gap - width
-    } else {
-        owner_right + gap
+        size(desired_width * scale, desired_height * scale)
     };
-    Some(Bounds {
-        origin: point(
-            x,
-            (anchor_y - height / 2.).clamp(top, (bottom - height).max(top)),
-        ),
-        size: size(width, height),
-    })
+    if available < px(400.).min(surface_width) {
+        let above = owner.top() - gap - top;
+        let below = bottom - owner.bottom() - gap;
+        let full = fit(work_width, max_height);
+        let required = full.height.max(px(1.)) + note.height;
+        let (min_width, min_height) = if image_dimensions.is_some() {
+            let scale = (px(48.) / full.width.max(full.height)).min(1.);
+            (
+                (full.width * scale).max(px(1.)),
+                (full.height * scale).max(px(1.)),
+            )
+        } else {
+            (px(160.), px(48.))
+        };
+        // Prefer a full preview above, then below. If neither fits, shrink
+        // into a usable gap rather than covering the source card.
+        let vertical = if above >= required {
+            Some(true)
+        } else if below >= required {
+            Some(false)
+        } else if above.max(below) >= note.height + min_height {
+            Some(above >= below)
+        } else {
+            None
+        };
+        if vertical.is_some() || available < min_width.max(note.width).min(surface_width) {
+            let dimensions = match vertical {
+                Some(true) => fit(work_width, above.min(max_height)),
+                Some(false) => fit(work_width, below.min(max_height)),
+                None => full,
+            };
+            let x = (owner.left() + (owner.size.width - dimensions.width) / 2.)
+                .clamp(left_edge, (right - dimensions.width).max(left_edge));
+            let y = match vertical {
+                Some(true) => owner.top() - gap - dimensions.height,
+                Some(false) => owner.bottom() + gap,
+                None => (anchor_y - dimensions.height / 2.)
+                    .clamp(top, (bottom - dimensions.height).max(top)),
+            };
+            return Some(Bounds::new(point(x, y), dimensions));
+        }
+    }
+    let dimensions = fit(available, max_height);
+    let x = if left {
+        owner.left() - gap - dimensions.width
+    } else {
+        owner.right() + gap
+    };
+    let y = (anchor_y - dimensions.height / 2.).clamp(top, (bottom - dimensions.height).max(top));
+    Some(Bounds::new(point(x, y), dimensions))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PopupSide {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Overlay,
 }
 
 #[derive(Clone, Copy)]
@@ -92,50 +149,93 @@ pub struct PopupZoomGeometry {
 }
 
 impl PopupZoomGeometry {
-    pub fn scaled(self, requested: f32) -> (Bounds<Pixels>, f32) {
+    pub(crate) fn side(self) -> PopupSide {
+        if self.initial.right() <= self.owner.left() {
+            PopupSide::Left
+        } else if self.initial.left() >= self.owner.right() {
+            PopupSide::Right
+        } else if self.initial.bottom() <= self.owner.top() {
+            PopupSide::Top
+        } else if self.initial.top() >= self.owner.bottom() {
+            PopupSide::Bottom
+        } else {
+            PopupSide::Overlay
+        }
+    }
+
+    pub(crate) fn available_size(self) -> Size<Pixels> {
         let inset = px(EDGE_INSET);
-        let left = self.initial.right() <= self.owner.left();
-        let right = self.initial.left() >= self.owner.right();
-        let anchor = if left {
-            self.initial.origin.x + self.initial.size.width
-        } else {
-            self.initial.origin.x
-        };
-        let available_width = if left {
-            anchor - self.display.origin.x - inset
-        } else if right {
-            self.display.right() - inset - anchor
-        } else {
-            self.display.size.width - inset * 2.
-        };
-        let available_height = (self.display.size.height * 0.8)
-            .min(self.display.size.height - inset * 2.)
-            .max(px(1.));
-        let image_width = self.initial.size.width;
-        let image_height = self.initial.size.height;
-        let longest = image_width.max(image_height).max(px(1.));
-        let maximum = (available_width / image_width)
-            .min(available_height / image_height)
-            .min(px(2400.) / longest)
-            .max(0.001);
-        let zoom = requested.max(px(48.) / longest).min(maximum);
-        let dimensions = size(image_width * zoom, image_height * zoom);
-        let x = if left {
-            anchor - dimensions.width
-        } else if right {
-            anchor
-        } else {
-            (self.initial.left() + self.initial.size.width / 2. - dimensions.width / 2.).clamp(
-                self.display.left() + inset,
-                (self.display.right() - inset - dimensions.width).max(self.display.left() + inset),
-            )
-        };
-        let top = self.display.top() + inset;
-        let y = (self.anchor_y - dimensions.height / 2.).clamp(
-            top,
-            (self.display.bottom() - inset - dimensions.height).max(top),
+        let mut available = size(
+            self.display.size.width - inset * 2.,
+            self.display.size.height - inset * 2.,
         );
-        (Bounds::new(point(x, y), dimensions), zoom)
+        match self.side() {
+            PopupSide::Left => available.width = self.initial.right() - self.display.left() - inset,
+            PopupSide::Right => {
+                available.width = self.display.right() - inset - self.initial.left()
+            }
+            PopupSide::Top => available.height = self.initial.bottom() - self.display.top() - inset,
+            PopupSide::Bottom => {
+                available.height = self.display.bottom() - inset - self.initial.top()
+            }
+            PopupSide::Overlay => {}
+        }
+        size(
+            available
+                .width
+                .min(self.display.size.width - inset * 2.)
+                .max(px(1.)),
+            available
+                .height
+                .min(self.display.size.height * 0.8)
+                .max(px(1.)),
+        )
+    }
+
+    pub(crate) fn fitted_bounds(self, dimensions: Size<Pixels>) -> Bounds<Pixels> {
+        let side = self.side();
+        let x = match side {
+            PopupSide::Left => self.initial.right() - dimensions.width,
+            PopupSide::Right => self.initial.left(),
+            _ => self.initial.left() + (self.initial.size.width - dimensions.width) / 2.,
+        };
+        let y = match side {
+            PopupSide::Top => self.initial.bottom() - dimensions.height,
+            PopupSide::Bottom => self.initial.top(),
+            _ => self.anchor_y - dimensions.height / 2.,
+        };
+        let inset = px(EDGE_INSET);
+        let left = self.display.left() + inset;
+        let top = self.display.top() + inset;
+        Bounds::new(
+            point(
+                x.clamp(
+                    left,
+                    (self.display.right() - inset - dimensions.width).max(left),
+                ),
+                y.clamp(
+                    top,
+                    (self.display.bottom() - inset - dimensions.height).max(top),
+                ),
+            ),
+            dimensions,
+        )
+    }
+
+    pub(crate) fn image_size(self, requested: f32, note_height: Pixels) -> (Size<Pixels>, f32) {
+        let available = self.available_size();
+        let image = self.initial.size;
+        let longest = image.width.max(image.height).max(px(1.));
+        let maximum = (available.width / image.width)
+            .min((available.height - note_height).max(px(1.)) / image.height)
+            .min(px(2400.) / longest);
+        let zoom = requested.max((px(48.) / longest).min(1.)).min(maximum);
+        (size(image.width * zoom, image.height * zoom), zoom)
+    }
+
+    pub fn scaled(self, requested: f32) -> (Bounds<Pixels>, f32) {
+        let (dimensions, zoom) = self.image_size(requested, px(0.));
+        (self.fitted_bounds(dimensions), zoom)
     }
 }
 

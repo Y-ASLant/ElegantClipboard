@@ -1,5 +1,5 @@
 use super::settings_common::{form_control, owner_state};
-use super::settings_fields::{settings_form, settings_primary_button};
+use super::settings_fields::{settings_field, settings_form, settings_primary_button};
 use super::*;
 use clipboard_core::{DeletionOutcome, retention::RetentionPolicy};
 use gpui_kit::component::{form::Field, input::NumberInput, setting::SettingItem};
@@ -88,7 +88,7 @@ impl SettingsWindowView {
                     .items_end()
                     .children(fields.iter().map(|&((zh, en), ref input)| {
                         let label = tr(language, zh, en);
-                        Field::new().flex_1().min_w_0().label(label).child(
+                        settings_field().label(label).child(
                             form_control(NumberInput::new(input), options.size())
                                 .w_full()
                                 .accessibility_label(label)
@@ -110,7 +110,15 @@ impl SettingsWindowView {
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .child(form.child(Field::new().flex_none().label_indent(false).child(button)))
+                    .child(
+                        form.child(
+                            Field::new()
+                                .flex_none()
+                                .ml_auto()
+                                .label_indent(false)
+                                .child(button),
+                        ),
+                    )
                     .when_some(error.clone(), |body, error| {
                         body.child(Alert::error("retention-invalid", error).small())
                     })

@@ -8,7 +8,8 @@ use gpui_kit::component::{
     popover::Popover,
 };
 
-const ROW_HEIGHT: f32 = 34.;
+const ROW_GAP: f32 = 2.;
+const ROW_HEIGHT: f32 = visual::CONTROL_HEIGHT + ROW_GAP;
 
 #[derive(Default)]
 pub(super) struct SourcePicker {
@@ -165,8 +166,10 @@ impl ListDelegate for SourceList {
             .is_some_and(|current| current.eq_ignore_ascii_case(&app.name));
         Some(
             ListItem::new(index)
-                .h(px(ROW_HEIGHT))
+                .h(px(visual::CONTROL_HEIGHT))
+                .my(px(ROW_GAP / 2.))
                 .w_full()
+                .py_0()
                 .px_2()
                 .rounded(cx.theme().radius)
                 .accessibility_label(format!("{} ({})", app.name, app.count))

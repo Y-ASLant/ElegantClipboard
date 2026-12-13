@@ -84,7 +84,8 @@ pub(super) fn hit_row(
         .map(|(row, _)| row)
 }
 
-pub(super) fn submenu_row_top(
+/// Align the first child row, not its menu's padded outer edge, with the trigger.
+pub(super) fn submenu_top(
     menu: Bounds<Pixels>,
     rows: &[RowKind],
     index: usize,
@@ -92,7 +93,7 @@ pub(super) fn submenu_row_top(
 ) -> Option<Pixels> {
     row_layouts(menu, rows, rem)
         .find(|(row, _)| *row == RowKind::Submenu(index))
-        .map(|(_, span)| span.start)
+        .map(|(_, span)| span.start - rem * MENU_PAD_REM)
 }
 
 pub(super) fn next_submenu(active: Option<usize>, hit: Option<RowKind>) -> Option<usize> {
@@ -106,8 +107,35 @@ pub(super) fn next_submenu(active: Option<usize>, hit: Option<RowKind>) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{RowKind, hit_row, next_submenu};
+    use super::{RowKind, hit_row, next_submenu, submenu_top};
     use gpui_kit::{Bounds, point, px, size};
+
+    #[test]
+    fn moving_straight_from_the_trigger_lands_on_the_first_child_row() {
+        let rows = [RowKind::Item, RowKind::Separator, RowKind::Submenu(0)];
+        let parent = Bounds::new(point(px(0.), px(8.)), size(px(240.), px(110.)));
+        for rem in [px(12.), px(14.), px(18.)] {
+            let top = submenu_top(parent, &rows, 0, rem).unwrap();
+            let child = Bounds::new(point(parent.right(), top), size(px(216.), px(80.)));
+            let mut crossed = false;
+            for y in 8..118 {
+                let y = px(y as f32);
+                if hit_row(parent, point(px(230.), y), &rows, rem) == Some(RowKind::Submenu(0)) {
+                    crossed = true;
+                    assert_eq!(
+                        hit_row(
+                            child,
+                            point(px(250.), y),
+                            &[RowKind::Item, RowKind::Submenu(1)],
+                            rem
+                        ),
+                        Some(RowKind::Item)
+                    );
+                }
+            }
+            assert!(crossed);
+        }
+    }
 
     #[test]
     fn submenu_survives_gaps_and_crossing_into_child_until_another_row_is_hit() {

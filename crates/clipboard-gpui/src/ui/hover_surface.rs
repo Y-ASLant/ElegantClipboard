@@ -1,29 +1,22 @@
 use super::*;
+use crate::popup_geometry::PopupSide;
 use gpui_kit::Size;
-
-#[derive(Clone, Copy)]
-enum RevealSide {
-    Left,
-    Right,
-    Top,
-    Bottom,
-    Overlay,
-}
 
 pub(super) fn render_preview(
     view: &mut HoverPreviewWindowView,
     window: &mut Window,
     cx: &mut Context<HoverPreviewWindowView>,
 ) -> AnyElement {
-    let geometry = view.zoom_geometry;
+    let viewport = window.viewport_size();
+    let mut geometry = view.zoom_geometry;
+    geometry.display.size.width = geometry.display.size.width.min(viewport.width);
+    geometry.display.size.height = geometry.display.size.height.min(viewport.height);
     let local =
         |bounds: Bounds<Pixels>| Bounds::new(bounds.origin - geometry.display.origin, bounds.size);
-    let mut target = local(geometry.initial);
     let owner = local(geometry.owner);
     let source = local(view.source_bounds);
-    let side = reveal_side(local(geometry.initial), owner);
+    let side = geometry.side();
     let anchor_y = geometry.anchor_y - geometry.display.origin.y;
-    let viewport = window.viewport_size();
     let file_image = match &view.content {
         Ok(PreviewContent::Files(entries)) => single_file_image_path(entries),
         _ => None,
@@ -38,7 +31,7 @@ pub(super) fn render_preview(
     } else {
         px(visual::BORDER_WIDTH)
     };
-    let available = available_size(target, side, viewport);
+    let available = geometry.available_size();
     let mut maximum = size(
         (available.width - border * 2.).max(px(1.)),
         (available.height - border * 2.).max(px(1.)),
@@ -54,10 +47,29 @@ pub(super) fn render_preview(
         };
         maximum.width = maximum.width.min(natural_width);
     }
-    if image_preview {
-        target = local(geometry.scaled(view.zoom).0);
+    let (target, note_layout) = if image_preview {
+        if let Some(note) = &view.information.note {
+            let minimum = hover_content::minimum_note_size(Some(note), cx);
+            let (image, _) = geometry.image_size(view.zoom, minimum.height);
+            let width = image.width.max(minimum.width).min(maximum.width);
+            let height = image.height.max(px(1.));
+            let remaining = (maximum.height - height)
+                .max(minimum.height)
+                .min(maximum.height - px(1.));
+            let layout = hover_content::note_layout(
+                note,
+                size(width, maximum.height),
+                remaining,
+                window,
+                cx,
+            );
+            let height = (height + layout.map_or(px(0.), |note| note.height)).min(maximum.height);
+            (geometry.fitted_bounds(size(width, height)), layout)
+        } else {
+            (geometry.scaled(view.zoom).0, None)
+        }
     } else {
-        let Some(content) = hover_content::fitted_size(view, maximum, window, cx) else {
+        let Some((content, note)) = hover_content::fitted_size(view, maximum, window, cx) else {
             return div()
                 .size_full()
                 .font_family(
@@ -76,32 +88,15 @@ pub(super) fn render_preview(
                 )
                 .into_any_element();
         };
-        target = fitted_bounds(
-            target,
-            size(content.width + border * 2., content.height + border * 2.),
-            side,
-            anchor_y,
-            viewport,
-        );
-    }
+        let dimensions = size(content.width + border * 2., content.height + border * 2.);
+        (geometry.fitted_bounds(dimensions), note)
+    };
+    let target = local(target);
     let content_size = size(
         (target.size.width - border * 2.).max(px(1.)),
         (target.size.height - border * 2.).max(px(1.)),
     );
-    let note_height = hover_content::note_height(
-        view.information.note.as_ref(),
-        size(
-            content_size.width,
-            if image_preview {
-                content_size.height
-            } else {
-                maximum.height
-            },
-        ),
-        window,
-        cx,
-    )
-    .min((content_size.height - px(1.)).max(px(0.)));
+    let note_height = note_layout.map_or(px(0.), |note| note.height);
     let body_size = size(
         content_size.width,
         (content_size.height - note_height).max(px(1.)),
@@ -114,34 +109,17 @@ pub(super) fn render_preview(
         .flex_col()
         .w(content_size.width)
         .h(content_size.height)
-        .when_some(view.information.note.clone(), |this, note| {
-            this.child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .h(note_height)
-                    .overflow_hidden()
-                    .rounded_t((radius - border).max(px(0.)))
-                    .border_b(px(visual::BORDER_WIDTH))
-                    .border_color(theme.border)
-                    .bg(theme.group_box)
-                    .child(
-                        div()
-                            .id("hover-preview-note")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .child(
-                                div()
-                                    .px(px(visual::SPACE_3))
-                                    .py(px(visual::SPACE_2))
-                                    .text_size(px(visual::TEXT_BODY))
-                                    .line_height(px(visual::PREVIEW_LINE_HEIGHT))
-                                    .whitespace_normal()
-                                    .child(note),
-                            ),
-                    ),
-            )
-        })
+        .when_some(
+            view.information.note.as_ref().zip(note_layout),
+            |this, (note, layout)| {
+                this.child(hover_content::render_note(
+                    note,
+                    layout,
+                    (radius - border).max(px(0.)),
+                    cx,
+                ))
+            },
+        )
         .child(hover_content::render_content(
             view, image_path, body_size, maximum, cx,
         ));
@@ -260,91 +238,22 @@ pub(super) fn render_preview(
     }
 }
 
-fn reveal_side(target: Bounds<Pixels>, owner: Bounds<Pixels>) -> RevealSide {
-    if target.right() <= owner.left() {
-        RevealSide::Left
-    } else if target.left() >= owner.right() {
-        RevealSide::Right
-    } else if target.bottom() <= owner.top() {
-        RevealSide::Top
-    } else if target.top() >= owner.bottom() {
-        RevealSide::Bottom
-    } else {
-        RevealSide::Overlay
-    }
-}
-
-fn available_size(
-    target: Bounds<Pixels>,
-    side: RevealSide,
-    viewport: Size<Pixels>,
-) -> Size<Pixels> {
-    let inset = px(crate::popup_geometry::EDGE_INSET);
-    let width = match side {
-        RevealSide::Left => target.right() - inset,
-        RevealSide::Right => viewport.width - inset - target.left(),
-        _ => viewport.width - inset * 2.,
-    };
-    let height = match side {
-        RevealSide::Top => target.bottom() - inset,
-        RevealSide::Bottom => viewport.height - inset - target.top(),
-        _ => viewport.height - inset * 2.,
-    };
-    size(
-        width.max(px(1.)),
-        height.min(viewport.height * 0.8).max(px(1.)),
-    )
-}
-
-fn fitted_bounds(
-    target: Bounds<Pixels>,
-    dimensions: Size<Pixels>,
-    side: RevealSide,
-    anchor_y: Pixels,
-    viewport: Size<Pixels>,
-) -> Bounds<Pixels> {
-    let x = match side {
-        RevealSide::Left => target.right() - dimensions.width,
-        RevealSide::Right => target.left(),
-        _ => target.left() + (target.size.width - dimensions.width) / 2.,
-    };
-    let y = match side {
-        RevealSide::Top => target.bottom() - dimensions.height,
-        RevealSide::Bottom | RevealSide::Overlay => target.top(),
-        _ => anchor_y - dimensions.height / 2.,
-    };
-    let inset = px(crate::popup_geometry::EDGE_INSET);
-    Bounds::new(
-        point(
-            x.clamp(
-                inset,
-                (viewport.width - inset - dimensions.width).max(inset),
-            ),
-            y.clamp(
-                inset,
-                (viewport.height - inset - dimensions.height).max(inset),
-            ),
-        ),
-        dimensions,
-    )
-}
-
 fn reveal_bounds(
     target: Bounds<Pixels>,
     source: Size<Pixels>,
-    side: RevealSide,
+    side: PopupSide,
     anchor_y: Pixels,
     viewport: Size<Pixels>,
     progress: f32,
 ) -> Bounds<Pixels> {
     let start = match side {
-        RevealSide::Left | RevealSide::Right => {
+        PopupSide::Left | PopupSide::Right => {
             size(px(0.), source.height.max(px(1.)).min(target.size.height))
         }
-        RevealSide::Top | RevealSide::Bottom => {
+        PopupSide::Top | PopupSide::Bottom => {
             size(source.width.max(px(1.)).min(target.size.width), px(0.))
         }
-        RevealSide::Overlay => size(px(0.), px(0.)),
+        PopupSide::Overlay => size(px(0.), px(0.)),
     };
     let dimensions = size(
         start.width + (target.size.width - start.width) * progress,
@@ -352,8 +261,8 @@ fn reveal_bounds(
     );
     let inset = px(crate::popup_geometry::EDGE_INSET);
     let origin = match side {
-        RevealSide::Left | RevealSide::Right => point(
-            if matches!(side, RevealSide::Left) {
+        PopupSide::Left | PopupSide::Right => point(
+            if matches!(side, PopupSide::Left) {
                 target.right() - dimensions.width
             } else {
                 target.left()
@@ -363,9 +272,9 @@ fn reveal_bounds(
                 (viewport.height - inset - dimensions.height).max(inset),
             ),
         ),
-        RevealSide::Top | RevealSide::Bottom | RevealSide::Overlay => point(
+        PopupSide::Top | PopupSide::Bottom | PopupSide::Overlay => point(
             target.left() + (target.size.width - dimensions.width) / 2.,
-            if matches!(side, RevealSide::Top) {
+            if matches!(side, PopupSide::Top) {
                 target.bottom() - dimensions.height
             } else {
                 target.top()
@@ -377,20 +286,20 @@ fn reveal_bounds(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Bounds, RevealSide, available_size, fitted_bounds, point, px, reveal_bounds, size,
-    };
+    use super::{Bounds, PopupSide, point, px, reveal_bounds, size};
+    use crate::popup_geometry::PopupZoomGeometry;
 
     #[test]
     fn short_content_keeps_facing_edge_without_fixed_height_padding() {
         let initial = Bounds::new(point(px(300.), px(200.)), size(px(460.), px(300.)));
-        let fitted = fitted_bounds(
+        let geometry = PopupZoomGeometry {
             initial,
-            size(px(80.), px(48.)),
-            RevealSide::Left,
-            px(350.),
-            size(px(1920.), px(1080.)),
-        );
+            owner: Bounds::new(point(px(800.), px(100.)), size(px(480.), px(800.))),
+            display: Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.))),
+            anchor_y: px(350.),
+            scale_factor: 1.,
+        };
+        let fitted = geometry.fitted_bounds(size(px(80.), px(48.)));
         assert_eq!(fitted.right(), initial.right());
         assert_eq!(fitted.size, size(px(80.), px(48.)));
         assert_eq!(fitted.top(), px(326.));
@@ -401,12 +310,12 @@ mod tests {
         let viewport = size(px(1920.), px(1080.));
         let target = Bounds::new(point(px(80.), px(12.)), size(px(320.), px(200.)));
         let source = size(px(460.), px(500.));
-        let start = reveal_bounds(target, source, RevealSide::Left, px(40.), viewport, 0.);
+        let start = reveal_bounds(target, source, PopupSide::Left, px(40.), viewport, 0.);
         assert_eq!(start.size, size(px(0.), px(200.)));
         assert_eq!(start.right(), target.right());
         assert_eq!(start.top(), px(12.));
         assert_eq!(
-            reveal_bounds(target, source, RevealSide::Left, px(40.), viewport, 1.),
+            reveal_bounds(target, source, PopupSide::Left, px(40.), viewport, 1.),
             target,
         );
     }
@@ -415,15 +324,22 @@ mod tests {
     fn vertical_surface_capacity_preserves_facing_boundary() {
         let viewport = size(px(1000.), px(800.));
         let initial = Bounds::new(point(px(300.), px(20.)), size(px(400.), px(300.)));
-        let maximum = available_size(initial, RevealSide::Top, viewport);
+        let geometry = PopupZoomGeometry {
+            initial,
+            owner: Bounds::new(point(px(200.), px(340.)), size(px(600.), px(400.))),
+            display: Bounds::new(point(px(0.), px(0.)), viewport),
+            anchor_y: px(400.),
+            scale_factor: 1.,
+        };
+        let maximum = geometry.available_size();
         assert_eq!(maximum.height, px(308.));
-        let fitted = fitted_bounds(initial, maximum, RevealSide::Top, px(400.), viewport);
+        let fitted = geometry.fitted_bounds(maximum);
         assert_eq!(fitted.top(), px(12.));
         assert_eq!(fitted.bottom(), initial.bottom());
         let start = reveal_bounds(
             fitted,
             size(px(120.), px(80.)),
-            RevealSide::Top,
+            PopupSide::Top,
             px(400.),
             viewport,
             0.,

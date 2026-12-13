@@ -255,6 +255,7 @@ impl ContentEditorWindow {
         todo: Option<TodoDraft>,
         save_status: Option<Stateful<Div>>,
         todo_busy: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> TitleBar {
         let pinned = self.pinned;
@@ -297,7 +298,7 @@ impl ContentEditorWindow {
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .when_some(self.todo.as_ref(), |toolbar, form| {
-                            toolbar.child(form.render_reminder(language, todo_busy, cx))
+                            toolbar.child(form.render_reminder(language, todo_busy, window, cx))
                         })
                         .child(
                             editor_title_button(
@@ -401,7 +402,7 @@ impl Render for ContentEditorWindow {
             .on_action(cx.listener(|this, _: &SaveContentEditor, window, cx| {
                 this.save(window, cx);
             }))
-            .child(self.title_bar(language, todo, save_status, todo_busy || pending, cx))
+            .child(self.title_bar(language, todo, save_status, todo_busy || pending, window, cx))
             .children(self.note_toolbar(here && self.loaded, todo_busy || pending, cx))
             .child(
                 div()
@@ -415,7 +416,6 @@ impl Render for ContentEditorWindow {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .when(todo.is_none(), |area| area.min_h(px(120.)))
                             .when(todo.is_some() && !pending && !todo_busy, |area| {
                                 area.on_drop(cx.listener(Self::drop_files))
                             })
@@ -433,13 +433,17 @@ impl Render for ContentEditorWindow {
                             .child(self.editor.read(cx).body(editable, language, cx)),
                     )
                     .when(loading || rich || error.is_some(), |body| {
+                        // Share only the space between the title/toolbar and the fixed footer.
+                        // Short notices take their natural height; long ones leave half for editing.
                         body.child(
-                            div()
+                            v_flex()
+                                .w_full()
+                                .h_auto()
+                                .max_h(relative(0.5))
                                 .px(px(visual::SPACE_4))
                                 .py(px(visual::SPACE_2))
-                                .flex()
-                                .flex_col()
                                 .gap(px(visual::SPACE_2))
+                                .overflow_y_scrollbar()
                                 .when(loading, |status| {
                                     status.child(
                                         div()

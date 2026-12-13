@@ -80,13 +80,14 @@ impl ClipboardView {
             self.hover_preference.value.details,
         );
         let anchor_y = owner_bounds.top() + window.mouse_position().y;
-        let Some(bounds) = crate::popup_geometry::hover_popup_bounds(
+        let Some(bounds) = crate::popup_geometry::hover_popup_bounds_with_note(
             owner_bounds,
             screen,
             self.hover_preference.value.position,
             image_dimensions,
             self.hover_preference.value.expanded_image,
             anchor_y,
+            hover_content::minimum_note_size(information.note.as_ref(), cx),
         ) else {
             return;
         };

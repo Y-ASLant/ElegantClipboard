@@ -94,9 +94,7 @@ impl SettingsWindowView {
                     ]))
                     .child(about_card(
                         tr(language, "常用快捷键", "Shortcuts"),
-                        settings_grid(2)
-                            .gap_x_6()
-                            .children(about_shortcuts(language, &owner, cx)),
+                        about_shortcuts(language, &owner, cx),
                         cx,
                     ))
                     .child(about_card(
@@ -275,9 +273,9 @@ fn about_shortcuts(
     language: LanguagePreference,
     owner: &WeakEntity<ClipboardView>,
     cx: &App,
-) -> Vec<AnyElement> {
+) -> Div {
     let Some(state) = owner_state(owner, cx) else {
-        return Vec::new();
+        return div();
     };
     let disabled = tr(language, "未设置", "Not set");
     let open = match state.active_hotkey_choice() {
@@ -307,26 +305,23 @@ fn about_shortcuts(
         ),
         (tr(language, "快速粘贴", "Quick paste"), quick_paste),
     ];
-    rows.into_iter()
-        .map(|(label, binding)| {
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .text_sm()
-                .min_h(px(visual::CONTROL_HEIGHT_COMPACT))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(label),
-                )
-                .child(shortcut_binding_display(binding, disabled))
-                .into_any_element()
-        })
-        .collect()
+    paired_columns(rows.into_iter().map(|(label, binding)| {
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .text_sm()
+            .min_h(px(visual::CONTROL_HEIGHT_COMPACT))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            )
+            .child(shortcut_binding_display(binding, disabled))
+    }))
+    .gap_x_6()
 }
 
 fn about_privacy(language: LanguagePreference, cx: &App) -> Vec<AnyElement> {

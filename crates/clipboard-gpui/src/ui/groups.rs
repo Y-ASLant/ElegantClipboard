@@ -212,7 +212,17 @@ impl ClipboardView {
                         .into_any_element()
                 })
                 .footer(if confirming_delete {
+                    let label = if view.group_delete_pending {
+                        tr(language, "正在删除分组", "Deleting group")
+                    } else {
+                        tr(
+                            language,
+                            "保留记录并删除分组",
+                            "Delete group and keep items",
+                        )
+                    };
                     dialog_footer(cx)
+                        .flex_wrap()
                         .child(
                             Button::new("group-delete-back")
                                 .outline()
@@ -229,15 +239,14 @@ impl ClipboardView {
                         .child(
                             Button::new("group-delete-confirm")
                                 .danger()
-                                .label(if view.group_delete_pending {
-                                    tr(language, "正在删除分组", "Deleting group")
-                                } else {
-                                    tr(
-                                        language,
-                                        "保留记录并删除分组",
-                                        "Delete group and keep items",
-                                    )
-                                })
+                                // Kit's label slot is single-line and ellipsizes. Keep the
+                                // complete destructive action visible even on a line of its own.
+                                .max_w_full()
+                                .h_auto()
+                                .min_h(rems(2.))
+                                .py(px(visual::SPACE_1))
+                                .accessibility_label(label)
+                                .child(div().min_w_0().whitespace_normal().child(label))
                                 .disabled(view.group_delete_pending)
                                 .on_click(move |_, window, cx| {
                                     let _ = confirm_delete_owner.update(cx, |view, cx| {
@@ -247,6 +256,7 @@ impl ClipboardView {
                         )
                 } else {
                     dialog_footer(cx)
+                        .flex_wrap()
                         .when(renaming, |footer| {
                             footer.child(
                                 Button::new("group-edit-delete")
@@ -262,32 +272,42 @@ impl ClipboardView {
                             )
                         })
                         .child(
-                            Button::new("group-save-cancel")
-                                .outline()
-                                .label(tr(language, "取消", "Cancel"))
-                                .disabled(pending)
-                                .on_click(move |_, window, cx| {
-                                    if cancel_button_owner
-                                        .update(cx, |view, cx| view.cancel_group_edit(window, cx))
-                                        .unwrap_or(false)
-                                    {
-                                        window.close_dialog(cx);
-                                    }
-                                }),
-                        )
-                        .child(
-                            Button::new("group-save-submit")
-                                .primary()
-                                .label(if renaming {
-                                    tr(language, "保存名称", "Save name")
-                                } else {
-                                    tr(language, "创建", "Create")
-                                })
-                                .disabled(pending)
-                                .on_click(move |_, window, cx| {
-                                    let _ = submit_owner
-                                        .update(cx, |view, cx| view.save_group(window, cx));
-                                }),
+                            h_flex()
+                                .flex_none()
+                                .max_w_full()
+                                .flex_wrap()
+                                .justify_end()
+                                .gap(px(visual::SPACE_2))
+                                .child(
+                                    Button::new("group-save-cancel")
+                                        .outline()
+                                        .label(tr(language, "取消", "Cancel"))
+                                        .disabled(pending)
+                                        .on_click(move |_, window, cx| {
+                                            if cancel_button_owner
+                                                .update(cx, |view, cx| {
+                                                    view.cancel_group_edit(window, cx)
+                                                })
+                                                .unwrap_or(false)
+                                            {
+                                                window.close_dialog(cx);
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    Button::new("group-save-submit")
+                                        .primary()
+                                        .label(if renaming {
+                                            tr(language, "保存名称", "Save name")
+                                        } else {
+                                            tr(language, "创建", "Create")
+                                        })
+                                        .disabled(pending)
+                                        .on_click(move |_, window, cx| {
+                                            let _ = submit_owner
+                                                .update(cx, |view, cx| view.save_group(window, cx));
+                                        }),
+                                ),
                         )
                 })
         });
