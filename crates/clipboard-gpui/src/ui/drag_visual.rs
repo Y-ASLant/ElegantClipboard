@@ -223,7 +223,7 @@ pub(super) struct HistoryCardSnapshot {
     pub(super) is_pinned: bool,
     pub(super) card_index: usize,
     pub(super) source_app_name: Option<String>,
-    pub(super) source_app_icon: Option<String>,
+    pub(super) source_app_icon: Option<SharedString>,
     pub(super) display: DisplayPreference,
     pub(super) language: LanguagePreference,
     pub(super) summary: String,
@@ -243,13 +243,19 @@ pub(super) enum CardSurface {
         background: Hsla,
         border: Hsla,
         translated: bool,
+        source_filter: Option<WeakEntity<ClipboardView>>,
     },
     Drag(Option<&'static str>),
     Sample,
 }
 
 impl HistoryCardSnapshot {
-    fn metadata_row(&self, drop_hint: Option<&'static str>, cx: &App) -> Div {
+    fn metadata_row(
+        &self,
+        drop_hint: Option<&'static str>,
+        source_filter: Option<WeakEntity<ClipboardView>>,
+        cx: &App,
+    ) -> Div {
         let source_icon = self
             .source_app_icon
             .as_deref()
@@ -283,41 +289,62 @@ impl HistoryCardSnapshot {
                     .child(summary),
             )
             .when(self.display.show_source_app, |footer| {
-                footer.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(visual::SPACE_1))
-                        .max_w(px(200.))
-                        .overflow_hidden()
-                        .when_some(
-                            show_source_icon.then_some(source_icon).flatten(),
-                            |source, path| {
-                                source.child(
-                                    img(PathBuf::from(path))
-                                        .w(px(visual::ICON_SIZE))
-                                        .h(px(visual::ICON_SIZE))
-                                        .flex_none()
-                                        .object_fit(ObjectFit::Contain)
-                                        .with_fallback(|| div().into_any_element()),
-                                )
-                            },
-                        )
-                        .when(show_source_name, |source| {
-                            let name = self
-                                .source_app_name
-                                .as_deref()
-                                .map(|name| source_app_visible_name(name, false).to_owned())
-                                .unwrap_or_default();
-                            source.child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(name),
+                let name = self
+                    .source_app_name
+                    .as_deref()
+                    .map(|stored| {
+                        SharedString::from(source_app_visible_name(stored, false).trim().to_owned())
+                    })
+                    .unwrap_or_default();
+                let badge = h_flex()
+                    .text_size(px(visual::TEXT_SMALL))
+                    .text_color(cx.theme().muted_foreground.opacity(0.85))
+                    .gap(px(visual::SPACE_1))
+                    .max_w(px(200.))
+                    .overflow_hidden()
+                    .when_some(
+                        show_source_icon.then_some(source_icon).flatten(),
+                        |badge, path| {
+                            badge.child(
+                                img(PathBuf::from(path))
+                                    .size(px(visual::ICON_SIZE))
+                                    .flex_none()
+                                    .object_fit(ObjectFit::Contain)
+                                    .with_fallback(|| div().into_any_element()),
                             )
-                        }),
-                )
+                        },
+                    )
+                    .when(show_source_name, |badge| {
+                        badge.child(div().min_w_0().truncate().child(name.clone()))
+                    });
+                if let Some(owner) = source_filter.filter(|_| !name.is_empty()) {
+                    let hint = tr(self.language, "仅看此应用", "Filter by this app");
+                    let icon = self.source_app_icon.clone();
+                    footer.child(
+                        Button::new(("filter-source", self.card_index))
+                            .ghost()
+                            .xsmall()
+                            .p_0()
+                            .h(px(visual::METADATA_ROW_HEIGHT))
+                            .tooltip(format!("{hint} · {name}"))
+                            .child(badge)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                let _ = owner.update(cx, |view, cx| {
+                                    view.select_source_app(
+                                        Some(crate::state::SourceAppFilter {
+                                            name: name.to_string(),
+                                            icon: icon.as_deref().map(str::to_owned),
+                                        }),
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                } else {
+                    footer.child(badge)
+                }
             })
             .when(self.display.show_card_number, |footer| {
                 footer.child(
@@ -451,10 +478,13 @@ impl HistoryCardSnapshot {
                 ..
             }
         );
-        let (background, border, drop_hint) = match surface {
+        let (background, border, drop_hint, source_filter) = match surface {
             CardSurface::History {
-                background, border, ..
-            } => (background, border, None),
+                background,
+                border,
+                source_filter,
+                ..
+            } => (background, border, None, source_filter),
             CardSurface::Drag(hint) => (
                 cx.theme().popover,
                 if self.selected {
@@ -463,13 +493,18 @@ impl HistoryCardSnapshot {
                     crate::design_system::container_border(cx)
                 },
                 hint,
+                None,
             ),
-            CardSurface::Sample if self.selected => {
-                (cx.theme().list_active, cx.theme().list_active_border, None)
-            }
+            CardSurface::Sample if self.selected => (
+                cx.theme().list_active,
+                cx.theme().list_active_border,
+                None,
+                None,
+            ),
             CardSurface::Sample => (
                 cx.theme().colors.list,
                 crate::design_system::container_border(cx),
+                None,
                 None,
             ),
         };
@@ -508,7 +543,7 @@ impl HistoryCardSnapshot {
             .child(body.when_some(pin.as_ref(), |body, pin| {
                 body.pr((pin.clearance(cx) - px(padding)).max(px(0.)))
             }))
-            .child(self.metadata_row(drop_hint, cx))
+            .child(self.metadata_row(drop_hint, source_filter, cx))
             .when_some(pin, |card, pin| pin.decorate(card, self.language, cx))
     }
 }

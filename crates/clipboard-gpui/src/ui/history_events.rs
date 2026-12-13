@@ -346,6 +346,7 @@ impl ClipboardView {
             return true;
         }
         if snapshot.structural {
+            self.request_history_sources(cx);
             self.pending_pages.clear();
         } else {
             self.retire_history_pages(snapshot.offset, snapshot.items.len());

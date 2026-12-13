@@ -91,6 +91,7 @@ pub struct QueryOptions {
     pub search: Option<String>,
     pub content_type: Option<String>,
     pub category_mask: Option<u32>,
+    pub source_app: Option<String>,
     pub favorite_only: bool,
     pub group_id: Option<i64>,
     pub limit: Option<i64>,
@@ -126,6 +127,12 @@ fn fts_query(search: &str) -> String {
     quoted.push('"');
     quoted
 }
+
+// Older labels contain just the app; newer ones can append `：` and a window title or URL.
+// Use the same key for exact comparisons and grouping without rewriting stored labels.
+const SOURCE_APP_SQL: &str = "trim(CASE WHEN instr(source_app_name, '：') > 0 \
+    THEN substr(source_app_name, 1, instr(source_app_name, '：') - 1) ELSE source_app_name END, \
+    char(9, 10, 11, 12, 13, 32, 160, 12288)) COLLATE NOCASE";
 
 /// Dynamic SQL conditions and owned SQLite parameters.
 struct ConditionBuilder {
@@ -178,6 +185,16 @@ impl ConditionBuilder {
         if options.favorite_only {
             builder = builder.condition("is_favorite = 1");
         }
+        if let Some(source) = options.source_app.as_deref() {
+            let app = source
+                .split_once('：')
+                .map_or(source, |(app, _)| app)
+                .trim();
+            if !app.is_empty() {
+                builder =
+                    builder.condition_with_param(format!("{SOURCE_APP_SQL} = ?"), app.to_owned());
+            }
+        }
         builder.group(options.group_id)
     }
 
@@ -215,8 +232,8 @@ impl ConditionBuilder {
     }
 
     /// Add a condition with an associated parameter.
-    fn condition_with_param(mut self, cond: &str, value: impl Into<Value>) -> Self {
-        self.conditions.push(cond.to_string());
+    fn condition_with_param(mut self, cond: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.conditions.push(cond.into());
         self.params.push(value.into());
         self
     }

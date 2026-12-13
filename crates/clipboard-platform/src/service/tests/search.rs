@@ -6,6 +6,115 @@ use clipboard_core::{
 };
 
 #[test]
+fn source_lookup_preserves_filtered_favorites_paging_and_mutation_scope() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    for (text, source, favorite) in [
+        ("match one", "chrome：https://example.com", true),
+        ("match two", "chrome", true),
+        ("match three", "chrome", false),
+        ("match four", "Editor", true),
+        ("unrelated", "chrome", true),
+    ] {
+        let id = history.capture(text)?.unwrap();
+        history.set_source_app(id, source, None)?;
+        if favorite {
+            history.toggle_favorite(id)?;
+        }
+    }
+    drop(history);
+
+    let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
+    next_snapshot(&events, 0);
+    let page = |offset| Command::Query {
+        search: "match".into(),
+        favorite_only: true,
+        category: ContentCategory::Text,
+        group_id: None,
+        source_app: Some("Chrome".into()),
+        limit: clipboard_core::PAGE_SIZE,
+        offset,
+        generation: 1,
+    };
+    service.send(page(0))?;
+    let Event::Snapshot {
+        items,
+        total: 2,
+        all_page: Some((all, 3)),
+        generation: 1,
+        ..
+    } = next_event(&events)
+    else {
+        bail!("收藏及返回全部的首页应使用相同来源和搜索词");
+    };
+    assert_eq!(items.len(), 2);
+    let second = items[1].id;
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|item| {
+        item.source_app_name
+            .as_deref()
+            .unwrap()
+            .starts_with("chrome")
+    }));
+    let first = items[0].id;
+
+    service.send(Command::HistorySources {
+        search: "match".into(),
+        favorite_only: false,
+        category: ContentCategory::All,
+        group_id: None,
+        generation: 42,
+    })?;
+    let Event::HistorySources {
+        generation: 42,
+        result: Ok(sources),
+    } = next_event(&events)
+    else {
+        bail!("来源列表必须独立于当前筛选和分页代次");
+    };
+    assert_eq!(sources.len(), 2);
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.name == "chrome" && source.count == 3)
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.name == "Editor" && source.count == 1)
+    );
+
+    service.send(page(1))?;
+    let Event::Snapshot {
+        items,
+        total: 2,
+        offset: 1,
+        all_page: None,
+        generation: 1,
+        ..
+    } = next_event(&events)
+    else {
+        bail!("查询来源不应重置当前收藏分页");
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, second);
+    service.send(Command::ToggleFavorite(second))?;
+    let Event::Snapshot {
+        items,
+        total: 1,
+        offset: 0,
+        all_page: Some((_, 3)),
+        generation: 1,
+        structural: true,
+    } = next_event(&events)
+    else {
+        bail!("修改收藏后应按当前来源刷新两个首页");
+    };
+    assert_eq!(items[0].id, first);
+    Ok(())
+}
+
+#[test]
 fn search_snapshots_keep_context_without_retaining_bodies_or_changing_full_reads() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("clipboard.db");
@@ -48,6 +157,7 @@ fn search_snapshots_keep_context_without_retaining_bodies_or_changing_full_reads
         favorite_only: false,
         category: ContentCategory::All,
         group_id: None,
+        source_app: None,
         limit: PAGE_SIZE,
         offset: 0,
         generation: 1,
@@ -98,6 +208,7 @@ fn search_snapshots_keep_context_without_retaining_bodies_or_changing_full_reads
         favorite_only: false,
         category: ContentCategory::All,
         group_id: None,
+        source_app: None,
         limit: PAGE_SIZE,
         offset: 0,
         generation: 4,

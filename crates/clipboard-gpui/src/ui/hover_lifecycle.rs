@@ -257,6 +257,7 @@ impl ClipboardView {
 
     fn hover_overlay_stack_blocks_source(&self) -> bool {
         self.todos_open
+            || self.source_picker.is_open()
             || self.settings_window.is_some()
             || self.settings_window_opening
             || self.onboarding_visible()

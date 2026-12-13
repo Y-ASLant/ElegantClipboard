@@ -104,7 +104,10 @@ impl Field {
     fn masked(self) -> bool {
         matches!(
             self,
-            Self::GoogleApiKey
+            // Custom endpoints may embed access tokens in a path or query.
+            Self::DeepLxEndpoint
+                | Self::Endpoint(_)
+                | Self::GoogleApiKey
                 | Self::BaiduAppId
                 | Self::BaiduSecretKey
                 | Self::ApiKey(_)

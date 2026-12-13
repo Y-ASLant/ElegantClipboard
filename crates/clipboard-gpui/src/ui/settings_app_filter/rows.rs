@@ -155,7 +155,10 @@ impl TableDelegate for AppRows {
             .w_full()
             .min_w_0()
             .gap_2()
-            .child(app_icon(app.and_then(|app| app.icon.as_deref()), rems(1.)))
+            .child(presentation::app_icon(
+                app.and_then(|app| app.icon.as_deref()),
+                rems(1.),
+            ))
             .child(text)
             .into_any_element()
     }
@@ -185,23 +188,5 @@ impl TableDelegate for AppRows {
             .text_sm()
             .text_color(cx.theme().muted_foreground)
             .child(message)
-    }
-}
-
-pub(super) fn app_icon(path: Option<&str>, size: Rems) -> AnyElement {
-    let fallback = move || {
-        Icon::new(AppIcon::AppWindow)
-            .size(size)
-            .flex_none()
-            .into_any_element()
-    };
-    match path {
-        Some(path) => img(PathBuf::from(path))
-            .size(size)
-            .flex_none()
-            .object_fit(ObjectFit::Contain)
-            .with_fallback(fallback)
-            .into_any_element(),
-        None => fallback(),
     }
 }

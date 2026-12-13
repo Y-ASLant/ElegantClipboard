@@ -341,6 +341,7 @@ impl ClipboardView {
         self.scroll_to_top_task = None;
         self.list_smooth_scroll.reset();
         self.close_history_menu(cx);
+        self.source_picker.close();
         self.window_show_task = None;
         self.suspend_onboarding(cx);
         if self.onboarding_visible() {
@@ -383,6 +384,12 @@ impl ClipboardView {
     }
 
     pub(super) fn dismiss_or_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source_picker.close() {
+            window.focus(&self.list_focus, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.close_history_menu(cx) {
             cx.stop_propagation();
             return;

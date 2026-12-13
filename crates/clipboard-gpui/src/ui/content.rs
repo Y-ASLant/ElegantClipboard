@@ -94,11 +94,13 @@ impl ClipboardView {
             .w_full()
             .child(
                 div()
+                    .w_full()
                     .px(px(PAGE_PADDING))
                     .pb(px(visual::SPACE_2))
                     .flex_none()
                     .child(
                         div()
+                            .w_full()
                             .relative()
                             .key_context("HistorySearch")
                             .on_action(cx.listener(
@@ -202,20 +204,23 @@ impl ClipboardView {
     }
 
     fn render_filter_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let group = (!self.todos_open).then(|| self.render_group_select(window, cx));
-        let mut category_space = window.viewport_size().width - px(PAGE_PADDING * 2.);
-        if let Some((width, _)) = &group {
-            category_space -= *width + px(visual::SPACE_2);
+        let available = window.viewport_size().width - px(PAGE_PADDING * 2.);
+        let row = h_flex().w_full().gap(px(visual::SPACE_2));
+        if self.todos_open {
+            return row.child(self.render_category_filter(available, window, cx));
         }
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(visual::SPACE_2))
-            .child(self.render_category_filter(category_space, window, cx))
-            .when_some(group, |row, (width, trigger)| {
-                row.child(div().ml_auto().w(width).flex_none().child(trigger))
-            })
+
+        let controls = available - px(visual::SPACE_2 * 2.);
+        let (mut group_width, group) = self.render_group_select(window, cx);
+        // With both labels visible, reserve at least a third for the category menu.
+        if self.history.source_app().is_some() {
+            group_width = group_width.min(controls / 3.);
+        }
+        let (source_width, source) = self.render_source_filter(controls / 3., window, cx);
+        let category_width = controls - group_width - source_width;
+        row.child(self.render_category_filter(category_width, window, cx))
+            .child(div().w(group_width).flex_none().child(group))
+            .child(source)
     }
 
     fn render_batch_strip(&self, window: &Window, cx: &mut Context<Self>) -> Div {

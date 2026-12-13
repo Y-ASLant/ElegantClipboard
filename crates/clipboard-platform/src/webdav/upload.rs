@@ -1,5 +1,5 @@
-use super::{ARCHIVE_NAME, check_active, http::DavClient, media::*, prepare_items, read_index};
-use anyhow::{Context, Result, ensure};
+use super::{WebDavConfig, check_active, http::DavClient, media::*, prepare_items, remote};
+use anyhow::{Result, ensure};
 use clipboard_core::{
     History,
     database::{ClipboardItem, ContentType},
@@ -162,13 +162,13 @@ pub(super) fn run(
     client: &DavClient,
     mut archive: SyncArchive,
     root: &Path,
-    selection: &SyncSelection,
+    config: &WebDavConfig,
     device: &str,
     stop: &AtomicBool,
 ) -> Result<usize> {
     let mut media = ExportMedia {
         root,
-        selection,
+        selection: &config.selection,
         device,
         stop,
         sources: Vec::new(),
@@ -194,68 +194,32 @@ pub(super) fn run(
     );
     zip.rewind()?;
     check_active(stop)?;
-    if media.assets.is_empty() {
-        client.ensure_collections(&[])?;
-    } else {
-        client.ensure_collections(&["media"])?;
+    let vault = remote::open_or_create(client, &config.encryption_passphrase, stop)?;
+    if !media.assets.is_empty() {
+        client.ensure_collections(&[remote::MEDIA])?;
         let mut uploaded = HashSet::new();
-        for ((kind, _), index) in media.assets {
+        for index in media.assets.into_values() {
+            check_active(stop)?;
             let source = &media.sources[index];
-            let name = remote_name(&source.entry);
-            if uploaded.insert(name.clone()) {
-                put_media(client, source, &name, kind.limit(selection), stop)?;
+            let name = remote::media_name(&vault, &source.entry);
+            if !uploaded.insert(name.clone()) {
+                continue;
+            }
+            let path = &[remote::MEDIA, &name];
+            if !client.exists(path)? {
+                remote::upload(
+                    client,
+                    &vault,
+                    path,
+                    File::open(&source.path)?,
+                    source.entry.size,
+                    Some(&source.entry.hash),
+                    stop,
+                )?;
             }
         }
-        // An unreadable index is not an empty index. Keep other clients' references and
-        // publish media before the ZIP so readers never depend on an in-flight upload.
-        let mut index = read_index(client)?;
-        let references: HashSet<_> = index.iter().map(reference_key).collect();
-        let added: Vec<_> = archive
-            .media_map
-            .into_iter()
-            .filter(|entry| !references.contains(&reference_key(entry)))
-            .collect();
-        if !added.is_empty() {
-            index.extend(added);
-            super::put_index(client, &index, stop)?;
-        }
     }
-    check_active(stop)?;
-    client.upload(&[ARCHIVE_NAME], "application/zip", len, zip)?;
+    // The complete media map is inside the authenticated snapshot. Publish it last.
+    remote::upload(client, &vault, &[remote::SNAPSHOT], zip, len, None, stop)?;
     Ok(archive.items.len())
-}
-
-fn reference_key(entry: &MediaEntry) -> (&str, &str, &str, &str, &str) {
-    (
-        &entry.device_id,
-        &entry.media_type,
-        &entry.local_path,
-        &entry.hash,
-        &entry.ext,
-    )
-}
-
-fn put_media(
-    client: &DavClient,
-    source: &Source,
-    name: &str,
-    limit: u64,
-    stop: &AtomicBool,
-) -> Result<()> {
-    check_active(stop)?;
-    let path = &["media", name];
-    if client.exists(path)? {
-        return Ok(());
-    }
-    let mut snapshot = tempfile::tempfile()?;
-    let (hash, size) = copy_checked(File::open(&source.path)?, &mut snapshot, limit, stop)
-        .context("准备上传媒体失败")?
-        .context("文件在同步过程中超出大小限制，请重试")?;
-    ensure!(
-        matches_entry(hash, size, &source.entry),
-        "文件在同步过程中已更改，请重试"
-    );
-    snapshot.rewind()?;
-    check_active(stop)?;
-    client.upload(path, "application/octet-stream", size, snapshot)
 }

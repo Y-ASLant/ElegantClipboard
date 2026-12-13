@@ -341,6 +341,7 @@ impl ClipboardView {
             _key_intercept_events: key_intercept_events,
             exiting,
             history: HistoryState::default(),
+            source_picker: source_filter::SourcePicker::default(),
             file_card_info: HashMap::new(),
             file_card_checked: HashMap::new(),
             groups: Vec::new(),

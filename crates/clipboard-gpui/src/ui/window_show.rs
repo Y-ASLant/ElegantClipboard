@@ -133,12 +133,20 @@ impl ClipboardView {
             // Onboarding has to take keys itself: tabs, switches and Enter.
             native_window::activate_for_input(window);
         } else {
-            if self.search_auto_clear.value && !self.search.read(cx).value().is_empty() {
+            let clear_search =
+                self.search_auto_clear.value && !self.search.read(cx).value().is_empty();
+            if clear_search {
                 self.search
                     .update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            if clear_search || self.history.source_app().is_some() {
                 self.release_history_drag(cx);
                 self.located = None;
-                let reload = self.history.begin_search();
+                self.locate_id = None;
+                let reload = self
+                    .history
+                    .set_source_app(None)
+                    .unwrap_or_else(|| self.history.begin_search());
                 self.scroll_to_top();
                 self.arm_history_query(reload, false, cx);
             }

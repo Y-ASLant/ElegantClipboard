@@ -1,4 +1,5 @@
-use super::{ClipboardItem, ClipboardRepository, ConditionBuilder, QueryOptions};
+use super::{ClipboardItem, ClipboardRepository, ConditionBuilder, QueryOptions, SOURCE_APP_SQL};
+use crate::HistorySource;
 use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 
 impl ClipboardRepository {
@@ -140,6 +141,33 @@ impl ClipboardRepository {
         let conn = self.read_conn.lock();
 
         ConditionBuilder::filtered(&options).count_items(&conn)
+    }
+
+    pub(crate) fn sources(
+        &self,
+        options: QueryOptions,
+    ) -> Result<Vec<HistorySource>, rusqlite::Error> {
+        let builder = ConditionBuilder::filtered(&options).condition("source_app_name IS NOT NULL");
+        // Pick a stable spelling across case variants and skip blank icon paths.
+        let sql = format!(
+            "SELECT MIN(name COLLATE BINARY) AS app, MAX(NULLIF(trim(source_app_icon), '')), \
+                    COUNT(*) AS total \
+             FROM (SELECT {SOURCE_APP_SQL} AS name, source_app_icon FROM clipboard_items{}) \
+             GROUP BY name COLLATE NOCASE \
+             HAVING app COLLATE NOCASE NOT IN ('', 'unknown', 'unknown app', '未知', '未知应用', '未知来源') \
+             ORDER BY total DESC, app COLLATE NOCASE",
+            builder.where_clause()
+        );
+        let conn = self.read_conn.lock();
+        let mut stmt = conn.prepare(&sql)?;
+        stmt.query_map(params_from_iter(&builder.params), |row| {
+            Ok(HistorySource {
+                name: row.get(0)?,
+                icon: row.get(1)?,
+                count: row.get(2)?,
+            })
+        })?
+        .collect()
     }
 
     /// Counts persisted items by local calendar date, starting inclusively at `start_date`.

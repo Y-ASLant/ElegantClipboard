@@ -236,6 +236,32 @@ fn parked_all_never_crosses_search_group_category_or_reset() {
 }
 
 #[test]
+fn locating_a_filtered_favorite_never_restores_the_source_only_timeline() {
+    let mut state = HistoryState::default();
+    super::settle(state.set_group(Some(3)));
+    let source = state
+        .set_source_app(Some(SourceAppFilter {
+            name: "Editor".into(),
+            icon: Some("editor.png".into()),
+        }))
+        .unwrap()
+        .generation();
+    assert!(state.apply(vec![paging_item(2)], 1, 0, false, source));
+    let favorites = state.set_favorite_filter(true).unwrap().generation();
+    assert!(state.apply(vec![paging_item(2)], 1, 0, false, favorites));
+    assert!(state.parked_all_items().is_some());
+    let timeline = state.begin_timeline().generation();
+    assert_eq!(state.source_app(), None);
+    assert_eq!(state.source_app_icon(), None);
+    assert_eq!(state.group_id(), Some(3));
+    assert!(!state.favorite_only());
+    assert!(!state.can_page());
+    assert!(state.parked_all_items().is_none());
+    assert!(state.apply(vec![paging_item(1), paging_item(2)], 2, 0, false, timeline));
+    assert_eq!(state.item_index(2), Some(1));
+}
+
+#[test]
 fn favorite_mutation_invalidates_all_until_its_matching_companion_page() {
     let mut state = HistoryState::default();
     state.apply(vec![paging_item(1)], 1, 0, false, 0);

@@ -1,4 +1,7 @@
-use super::{ARCHIVE_NAME, check_active, http::DavClient, media::*, prepare_items, read_index};
+use super::{
+    LEGACY_MEDIA, check_active, crypto::Vault, http::DavClient, legacy, media::*, prepare_items,
+    remote,
+};
 use anyhow::{Context, Result, ensure};
 use clipboard_core::{
     History,
@@ -8,7 +11,7 @@ use clipboard_core::{
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{self, Read, Seek},
+    io::{self, Seek},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -73,7 +76,8 @@ struct ReadyMedia {
 }
 
 struct ImportMedia<'a> {
-    client: &'a DavClient,
+    client: &'a DavClient<'a>,
+    vault: Option<&'a Vault>,
     root: &'a Path,
     stage: &'a Path,
     selection: &'a SyncSelection,
@@ -97,10 +101,11 @@ impl ImportMedia<'_> {
         let remote;
         let entry = if let Some(&entry) = self.index.get(&(kind.wire(), reference)) {
             Some(entry)
-        } else {
-            // Legacy servers may keep some references only in the separate index.
+        } else if self.vault.is_none() {
             remote = self.remote_entry(kind, reference)?;
             remote.as_ref()
+        } else {
+            anyhow::bail!("加密同步包缺少媒体索引");
         };
         let ready = match entry {
             Some(entry) if entry.size <= limit => self.fetch(kind, entry, limit)?,
@@ -116,7 +121,7 @@ impl ImportMedia<'_> {
     fn remote_entry(&mut self, kind: MediaKind, reference: &str) -> Result<Option<MediaEntry>> {
         if self.remote_index.is_none() {
             let mut index = HashMap::<String, HashMap<String, MediaEntry>>::new();
-            for entry in read_index(self.client)? {
+            for entry in legacy::read_index(self.client)?.unwrap_or_default() {
                 index
                     .entry(entry.media_type.clone())
                     .or_default()
@@ -165,16 +170,34 @@ impl ImportMedia<'_> {
             (file, size)
         } else {
             check_active(self.stop)?;
-            let name = remote_name(entry);
-            let Some(body) = self.client.download(&["media", &name])? else {
-                // v1.2.10 can publish the ZIP before background media has arrived.
-                return Ok(None);
-            };
             let mut source = NamedTempFile::new_in(self.stage)?;
-            let Some((hash, size)) =
-                copy_checked(body.into_reader(), &mut source, limit, self.stop)?
-            else {
-                return Ok(None);
+            let (hash, size) = if let Some(vault) = self.vault {
+                let name = remote::media_name(vault, entry);
+                let path = [remote::MEDIA, &name];
+                let body = self
+                    .client
+                    .download(&path)?
+                    .context("远端缺少加密媒体文件")?;
+                let mut checked = remote::Hashing::new(&mut source);
+                let size = vault.open(
+                    &path.join("/"),
+                    body.into_reader(),
+                    entry.size.min(limit),
+                    &mut checked,
+                    self.stop,
+                )?;
+                (checked.digest(), size)
+            } else {
+                let name = remote_name(entry);
+                let Some(body) = self.client.download(&[LEGACY_MEDIA, &name])? else {
+                    // 1.x may have published the archive before the media.
+                    return Ok(None);
+                };
+                let Some(info) = copy_checked(body.into_reader(), &mut source, limit, self.stop)?
+                else {
+                    return Ok(None);
+                };
+                info
             };
             ensure!(
                 matches_entry(hash, size, entry),
@@ -251,26 +274,32 @@ impl ImportMedia<'_> {
 
 pub(super) fn run(
     client: &DavClient,
+    vault: Option<&Vault>,
     root: &Path,
     selection: &SyncSelection,
     stage: TempDir,
     stop: &AtomicBool,
 ) -> Result<Option<Download>> {
     check_active(stop)?;
-    let Some(body) = client.download(&[ARCHIVE_NAME])? else {
+    let mut archive = if let Some(vault) = vault {
+        let Some(body) = client.download(&[remote::SNAPSHOT])? else {
+            return Ok(None);
+        };
+        let mut zip = tempfile::tempfile_in(stage.path())?;
+        vault.open(
+            remote::SNAPSHOT,
+            body.into_reader(),
+            MAX_SYNC_ARCHIVE_BYTES,
+            &mut zip,
+            stop,
+        )?;
+        zip.rewind()?;
+        SyncArchive::read(zip)?
+    } else if let Some(legacy) = legacy::read_archive(client)? {
+        legacy
+    } else {
         return Ok(None);
     };
-    let mut zip = tempfile::tempfile_in(stage.path())?;
-    let size = io::copy(
-        &mut body.into_reader().take(MAX_SYNC_ARCHIVE_BYTES + 1),
-        &mut zip,
-    )?;
-    ensure!(
-        size <= MAX_SYNC_ARCHIVE_BYTES,
-        "WebDAV 同步压缩包超过 64 MiB"
-    );
-    zip.rewind()?;
-    let mut archive = SyncArchive::read(zip)?;
     archive.apply_selection(selection);
     let embedded = std::mem::take(&mut archive.media_map);
     let mut index = HashMap::new();
@@ -281,6 +310,7 @@ pub(super) fn run(
     }
     let mut media = ImportMedia {
         client,
+        vault,
         root,
         stage: stage.path(),
         selection,

@@ -47,6 +47,9 @@ impl ClipboardView {
                 true
             }
             Event::Groups(groups) => self.apply_groups(groups, cx),
+            Event::HistorySources { generation, result } => {
+                self.source_picker.apply(generation, result, window, cx)
+            }
             Event::GroupReordered { result, .. } => self.apply_group_reordered(result),
             Event::GroupCreated(result) => self.apply_group_created(result, window, cx),
             Event::GroupRenamed(result) => self.apply_group_renamed(result, window, cx),

@@ -20,6 +20,7 @@ fn clear_history_preserves_favorites_and_rejects_stale_group_view() -> Result<()
         favorite_only: true,
         category: ContentCategory::All,
         group_id: Some(group.id),
+        source_app: None,
         limit: PAGE_SIZE,
         offset: 0,
         generation: 1,

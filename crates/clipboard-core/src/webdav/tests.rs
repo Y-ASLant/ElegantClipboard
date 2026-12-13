@@ -195,6 +195,19 @@ fn passes_only_portable_settings_and_reports_actual_changes() -> Result<()> {
     let local_only = [
         "webdav_url",
         "webdav_password",
+        "webdav_proxy_url",
+        "webdav_encryption_passphrase",
+        "_credential_store_v1",
+        "_credential_webdav_v1",
+        "_credential_translation_v1",
+        "translate_google_api_key",
+        "translate_baidu_secret_key",
+        "translate_openai_api_key",
+        "translate_openai_responses_api_key",
+        "translate_anthropic_api_key",
+        "translate_gemini_api_key",
+        "translate_proxy_url",
+        "translate_deeplx_endpoint",
         "device_id",
         "gpui_run_as_admin",
         "gpui_diagnostics_enabled",
@@ -208,7 +221,15 @@ fn passes_only_portable_settings_and_reports_actual_changes() -> Result<()> {
         settings.set(key, "local")?;
     }
     settings.set("gpui_theme_mode", "light")?;
-    let snapshot = SyncArchive::snapshot(db.path(), &SyncSelection::default())?;
+    let default_snapshot = SyncArchive::snapshot(db.path(), &SyncSelection::default())?;
+    assert!(default_snapshot.settings.is_empty());
+    let snapshot = SyncArchive::snapshot(
+        db.path(),
+        &SyncSelection {
+            settings: true,
+            ..Default::default()
+        },
+    )?;
     assert_eq!(
         snapshot.settings,
         BTreeMap::from([("gpui_theme_mode".into(), "light".into())])
@@ -282,7 +303,10 @@ fn applies_kind_and_settings_selection_both_ways() -> Result<()> {
     let outgoing = SyncArchive::snapshot(db.path(), &selection)?;
     let mut download = round_trip(&SyncArchive::snapshot(
         db.path(),
-        &SyncSelection::default(),
+        &SyncSelection {
+            settings: true,
+            ..Default::default()
+        },
     )?)?;
     download.apply_selection(&selection);
     for archive in [outgoing, download] {

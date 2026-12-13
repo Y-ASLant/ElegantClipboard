@@ -1,4 +1,4 @@
-//! Legacy-compatible WebDAV metadata archives. Media access is the caller's responsibility.
+//! WebDAV metadata inside authenticated transport, also used for explicit legacy imports.
 
 use crate::database::{ClipboardItem, ContentType};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ impl Default for SyncSelection {
             text: true,
             images: true,
             files: true,
-            settings: true,
+            settings: false,
             max_image_kib: 5120,
             max_file_kib: 5120,
         }

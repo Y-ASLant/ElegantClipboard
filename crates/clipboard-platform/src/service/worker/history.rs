@@ -64,11 +64,18 @@ impl Worker {
             return self.fail_application_reset("WebDAV 正在同步，请完成后再重置");
         }
         if scope.settings {
-            if let Err(error) = self.history.reset_application_settings() {
-                return self.fail_application_reset(error.to_string());
+            if self.translation.busy() {
+                return self.fail_application_reset("正在翻译，请完成后再重置");
             }
+            let warning = match crate::credentials::reset(&self.translation.settings) {
+                Ok(warning) => warning,
+                Err(error) => return self.fail_application_reset(error.to_string()),
+            };
             self.webdav.reset();
             self.translation.reset();
+            if let Some(warning) = warning {
+                self.send_event(Event::BackgroundError(warning))?;
+            }
         }
         if scope.history {
             match self.history.clear_all_with_media(&self.images_dir) {

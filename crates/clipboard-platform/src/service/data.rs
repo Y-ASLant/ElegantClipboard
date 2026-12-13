@@ -1,4 +1,3 @@
-use super::DataSizeInfo;
 use anyhow::{Context, Result, bail};
 use clipboard_core::{
     backup::{RestoreReport, restore_backup},
@@ -8,6 +7,16 @@ use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataSizeInfo {
+    pub database_bytes: u64,
+    pub image_bytes: u64,
+    pub image_count: u64,
+    pub staged_bytes: u64,
+    pub staged_count: u64,
+    pub total_bytes: u64,
+}
 
 #[derive(Debug)]
 pub struct InstanceBusy;

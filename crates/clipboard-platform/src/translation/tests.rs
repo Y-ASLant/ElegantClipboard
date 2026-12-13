@@ -155,6 +155,72 @@ fn switching_llm_protocols_preserves_legacy_chat_and_isolates_credentials() -> a
 }
 
 #[test]
+fn migration_seals_provider_urls_and_keys_without_discarding_inactive_providers()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&db);
+    let fields = [
+        (
+            "translate_deeplx_endpoint",
+            "https://deeplx.example.org/token-in-path/translate",
+        ),
+        ("translate_google_api_key", "private-google"),
+        ("translate_baidu_app_id", "private-app-id"),
+        ("translate_baidu_secret_key", "private-baidu"),
+        (
+            "translate_openai_endpoint",
+            "https://chat.example.org/?token=private-chat",
+        ),
+        ("translate_openai_api_key", "private-openai"),
+        (
+            "translate_openai_responses_endpoint",
+            "https://responses.example.org/private-responses",
+        ),
+        (
+            "translate_openai_responses_api_key",
+            "private-responses-key",
+        ),
+        (
+            "translate_anthropic_endpoint",
+            "https://anthropic.example.org/private-anthropic",
+        ),
+        ("translate_anthropic_api_key", "private-anthropic-key"),
+        (
+            "translate_gemini_endpoint",
+            "https://gemini.example.org/private-gemini",
+        ),
+        ("translate_gemini_api_key", "private-gemini-key"),
+        (
+            "translate_proxy_url",
+            "http://alice:private-password@proxy.example.org",
+        ),
+    ];
+    repo.set_batch(&fields)?;
+    repo.set("translate_openai_model", "non-secret-model")?;
+    let migrated = TranslationConfig::load(&repo)?;
+    for (name, _) in fields {
+        assert!(repo.get(name)?.is_none());
+    }
+    assert_eq!(
+        repo.get("translate_openai_model")?.as_deref(),
+        Some("non-secret-model")
+    );
+    let mut reopened = TranslationConfig::load(&repo)?;
+    assert!(reopened == migrated);
+    assert_eq!(reopened.deeplx_endpoint, fields[0].1);
+    assert_eq!(reopened.baidu_secret_key, fields[3].1);
+    assert_eq!(reopened.proxy_url, fields[12].1);
+    reopened.openai.api_key = "a".repeat(8_192);
+    reopened.google_api_key.clear();
+    reopened.save(&repo)?;
+    assert!(TranslationConfig::load(&repo)? == reopened);
+    assert!(migrated.check_credentials(&repo).is_err());
+    assert!(repo.get("translate_openai_api_key")?.is_none());
+    Ok(())
+}
+
+#[test]
 fn gemini_model_cannot_rewrite_paths_or_silently_disagree_with_endpoint() {
     let mut config = TranslationConfig {
         provider: TranslationProvider::Llm(LlmProtocol::Gemini),

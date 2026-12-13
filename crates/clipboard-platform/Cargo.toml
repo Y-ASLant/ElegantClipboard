@@ -8,12 +8,17 @@ license.workspace = true
 anyhow.workspace = true
 clipboard-core = { path = "../clipboard-core" }
 
+argon2 = { version = "0.5.3", features = ["zeroize"] }
 async-channel.workspace = true
 base64.workspace = true
 blake3.workspace = true
+chacha20poly1305 = { version = "0.10.1", features = ["stream"] }
 chrono.workspace = true
 clipboard-rs.workspace = true
 directories.workspace = true
+getrandom = "0.4.3"
+hex = "0.4.3"
+http-auth = { version = "=0.1.10", features = ["http10"] }
 image.workspace = true
 md-5 = { version = "0.11.0", default-features = false }
 roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }
@@ -24,9 +29,15 @@ tempfile.workspace = true
 ureq = { workspace = true, features = ["socks-proxy"] }
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+rcgen = { version = "0.13.2", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win.workspace = true
+keyring = { version = "3.6.3", features = ["windows-native"] }
 parking_lot.workspace = true
 # #[implement] expands to ::windows_core paths for the OLE drag objects.
 windows-core = "0.101.0"
@@ -37,12 +48,14 @@ winreg = "0.56"
 windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 clipboard-rs = { workspace = true, features = ["wayland"] }
 x11rb = { workspace = true, features = ["xtest", "xinput", "shape", "xfixes", "res"] }
 xkeysym = "0.2.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNNotification"] }

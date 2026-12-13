@@ -32,8 +32,8 @@ mod worker;
 
 pub use crate::update::ReleaseInfo;
 pub use data::{
-    InstanceBusy, import_legacy_backup_data, resolve_data_directory, restore_backup_data,
-    show_existing_instance,
+    DataSizeInfo, InstanceBusy, import_legacy_backup_data, resolve_data_directory,
+    restore_backup_data, show_existing_instance,
 };
 pub use data_directory::{
     PendingImport, apply_pending_import, apply_pending_import_with_progress, apply_startup_jobs,
@@ -42,8 +42,8 @@ pub use data_directory::{
 };
 pub use lifecycle::Service;
 pub use protocol::{
-    CapturedClipboard, Command, CopyFormat, CopyMode, CopyPurpose, DataSizeInfo, Event,
-    FailureKind, LegacyMigrationReport, LegacyMigrationStatus, ResetApplicationScope, UpdateStatus,
+    CapturedClipboard, Command, CopyFormat, CopyMode, CopyPurpose, Event, FailureKind,
+    LegacyMigrationReport, LegacyMigrationStatus, ResetApplicationScope, UpdateStatus,
 };
 pub use translation::{TranslationCommand, TranslationEvent, TranslationSource};
 

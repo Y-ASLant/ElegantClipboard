@@ -194,6 +194,11 @@ enum ParkedAll {
     OffScreen(HistoryItems),
 }
 
+pub(crate) struct SourceAppFilter {
+    pub name: String,
+    pub icon: Option<String>,
+}
+
 /// View state kept independent of GPUI so asynchronous ordering can be tested.
 ///
 /// The full filtered order is addressable while only a window of metadata
@@ -206,6 +211,7 @@ pub struct HistoryState {
     pub loading: bool,
     filter: HistoryFilter,
     group_id: Option<i64>,
+    source_app: Option<SourceAppFilter>,
     parked_all: Option<ParkedAll>,
     // The return query still has to synchronize the worker's scope and order.
     // Until it replies, the restored rows may be parked again but not paged.
@@ -229,6 +235,7 @@ impl Default for HistoryState {
             loading: true,
             filter: HistoryFilter::All,
             group_id: None,
+            source_app: None,
             parked_all: None,
             restored_all: false,
             slots_generation: None,
@@ -273,6 +280,31 @@ impl HistoryState {
 
     pub fn group_id(&self) -> Option<i64> {
         self.group_id
+    }
+
+    pub(crate) fn source_app(&self) -> Option<&str> {
+        self.source_app.as_ref().map(|source| source.name.as_str())
+    }
+
+    pub(crate) fn source_app_icon(&self) -> Option<&str> {
+        self.source_app.as_ref()?.icon.as_deref()
+    }
+
+    pub(crate) fn set_source_app(
+        &mut self,
+        source: Option<SourceAppFilter>,
+    ) -> Option<HistoryReload> {
+        let changed = self.source_app() != source.as_ref().map(|app| app.name.as_str());
+        self.source_app = source;
+        changed.then(|| self.begin_search())
+    }
+
+    pub(crate) fn begin_timeline(&mut self) -> HistoryReload {
+        if self.source_app.take().is_some() {
+            self.invalidate_all_view();
+        }
+        self.set_category(ContentCategory::All)
+            .unwrap_or_else(|| self.begin_search())
     }
 
     pub(crate) fn parked_all_items(&self) -> Option<&HistoryItems> {
@@ -381,6 +413,7 @@ impl HistoryState {
     #[must_use = "arm a history query or the list stays loading"]
     pub fn reset_filters(&mut self) -> HistoryReload {
         self.group_id = None;
+        self.source_app = None;
         self.filter = HistoryFilter::All;
         self.begin_search()
     }

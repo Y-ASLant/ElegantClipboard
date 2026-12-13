@@ -1,5 +1,6 @@
 use super::{Event, Worker};
 use crate::{
+    credentials,
     service::{
         TranslationCommand, TranslationEvent, TranslationSource, capture::lock_capture_state,
         file_actions::plain_text_for_copy,
@@ -20,7 +21,8 @@ use std::{
 
 pub(in crate::service) struct TranslationWorker {
     config: Arc<TranslationConfig>,
-    settings: SettingsRepository,
+    pub(super) settings: SettingsRepository,
+    credentials_available: bool,
     running: Option<Running>,
     stop: Arc<AtomicBool>,
 }
@@ -41,17 +43,24 @@ impl TranslationWorker {
         config: TranslationConfig,
         settings: SettingsRepository,
         stop: Arc<AtomicBool>,
+        credentials_available: bool,
     ) -> Self {
         Self {
             config: Arc::new(config),
             settings,
+            credentials_available,
             running: None,
             stop,
         }
     }
 
+    pub(super) fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
     pub(super) fn reset(&mut self) {
         self.config = Arc::default();
+        self.credentials_available = true;
     }
 }
 
@@ -60,7 +69,8 @@ impl Worker {
         match command {
             TranslationCommand::Configure(config) => {
                 let result = (|| {
-                    ensure!(self.translation.running.is_none(), TranslationError::Busy);
+                    ensure!(!self.translation.busy(), TranslationError::Busy);
+                    ensure!(self.translation.credentials_available, credentials::BLOCKED);
                     config.save(&self.translation.settings)?;
                     self.translation.config = Arc::new((*config).clone());
                     Ok(config)
@@ -90,12 +100,18 @@ impl Worker {
         id: u64,
         source: TranslationSource,
     ) -> Result<(), TranslationError> {
-        if self.translation.running.is_some() {
+        if self.translation.busy() {
             return Err(TranslationError::Busy);
         }
         let config = &self.translation.config;
-        if !config.enabled && !matches!(source, TranslationSource::Test) {
+        if !self.translation.credentials_available
+            || (!config.enabled && !matches!(source, TranslationSource::Test))
+        {
             return Err(TranslationError::Disabled);
+        }
+        if let Err(error) = config.check_credentials(&self.translation.settings) {
+            let _ = self.send_event(Event::BackgroundError(format!("翻译已暂停：{error}")));
+            return Err(TranslationError::MissingCredentials);
         }
         let history = matches!(source, TranslationSource::History(_));
         let input = match source {

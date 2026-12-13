@@ -6,6 +6,7 @@ use super::{
     queue::{CaptureFeedback, CommandQueue},
     worker::{TranslationWorker, WebDavWorker, Worker},
 };
+use crate::credentials;
 use crate::instance::InstanceSignal;
 use crate::sequence::current_sequence;
 use crate::translation::TranslationConfig;
@@ -110,15 +111,29 @@ impl Service {
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let webdav_settings = SettingsRepository::new(&db);
-        let initial_webdav = WebDavConfig::load(&webdav_settings)?;
+        let (initial_webdav, webdav_available) = credentials::startup(
+            "WebDAV",
+            WebDavConfig::load(&webdav_settings),
+            &mut initial_data_warning,
+        );
         let initial_webdav_last_sync = webdav_settings.get(LAST_SYNC_KEY)?;
-        let webdav = WebDavWorker::new(initial_webdav.clone(), webdav_settings, stop.clone());
+        let webdav = WebDavWorker::new(
+            initial_webdav.clone(),
+            webdav_settings,
+            stop.clone(),
+            webdav_available,
+        );
         let translation_settings = SettingsRepository::new(&db);
-        let initial_translation = TranslationConfig::load(&translation_settings)?;
+        let (initial_translation, translation_available) = credentials::startup(
+            "翻译",
+            TranslationConfig::load(&translation_settings),
+            &mut initial_data_warning,
+        );
         let translation = TranslationWorker::new(
             initial_translation.clone(),
             translation_settings,
             stop.clone(),
+            translation_available,
         );
         let monitor_types = initial_preferences.monitor_types;
         let app_filter = initial_preferences.app_filter.clone();
@@ -169,6 +184,7 @@ impl Service {
                     favorite_only: false,
                     category: ContentCategory::All,
                     group_id: None,
+                    source_app: None,
                     limit: clipboard_core::HISTORY_PAGE_ROWS as i64,
                     offset: 0,
                     generation: 0,

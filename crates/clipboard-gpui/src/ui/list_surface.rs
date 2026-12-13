@@ -143,7 +143,7 @@ fn history_empty_state(
             "历史列表没有返回，可重试",
             "History did not load. You can retry.",
         )
-    } else if !view.search.read(cx).value().is_empty() {
+    } else if view.history.source_app().is_some() || !view.search.read(cx).value().is_empty() {
         (IconName::Search, "没有匹配的记录", "No matching items")
     } else if view.history.favorite_only() {
         (

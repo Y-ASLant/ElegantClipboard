@@ -9,6 +9,8 @@ gpui_kit::assets::icon_assets!(
         ArrowUpToLine,
         Pin,
         PinOff,
+        Funnel,
+        X,
         AlarmClock,
         Bold,
         Italic,

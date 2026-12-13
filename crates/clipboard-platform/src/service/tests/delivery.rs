@@ -158,6 +158,7 @@ fn buffered_captures_keep_filter_command_order_after_a_blocked_reply() -> Result
         favorite_only: false,
         category: ContentCategory::All,
         group_id: None,
+        source_app: None,
         limit: 1000,
         offset: 0,
         generation: 1,

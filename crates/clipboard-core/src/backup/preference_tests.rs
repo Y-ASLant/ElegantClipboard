@@ -179,7 +179,12 @@ fn exported_settings_exclude_unknown_and_obsolete_keys_without_mutating_source()
     history.db.write_connection().lock().execute_batch(
         "INSERT INTO settings (key, value) VALUES
          ('secret_token', 'private'), ('gpui_toolbar', 'obsolete'),
-         ('gpui_hostile_unknown', 'untrusted')",
+         ('gpui_hostile_unknown', 'untrusted'),
+         ('webdav_password', 'secret-from-an-unmigrated-profile');
+         PRAGMA secure_delete = OFF;
+         INSERT INTO settings (key, value)
+         VALUES ('translate_google_api_key', 'previously-cleared-secret' || hex(zeroblob(8192)));
+         DELETE FROM settings WHERE key = 'translate_google_api_key';",
     )?;
     let backup = dir.path().join("preferences.zip");
     history.export_backup(&backup)?;
@@ -189,6 +194,17 @@ fn exported_settings_exclude_unknown_and_obsolete_keys_without_mutating_source()
         &mut archive.by_name("clipboard.db")?,
         &mut File::create(&snapshot_path)?,
     )?;
+    let snapshot_bytes = std::fs::read(&snapshot_path)?;
+    for secret in [
+        "secret-from-an-unmigrated-profile",
+        "previously-cleared-secret",
+    ] {
+        assert!(
+            !snapshot_bytes
+                .windows(secret.len())
+                .any(|w| w == secret.as_bytes())
+        );
+    }
     let snapshot = Connection::open(snapshot_path)?;
     let unknown_count = |connection: &Connection| -> rusqlite::Result<i64> {
         connection.query_row(

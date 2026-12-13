@@ -5,7 +5,7 @@ use super::{
     LlmProtocol, TranslatedText, TranslationError, TranslationLanguage, TranslationProvider,
     automatic_languages, providers,
 };
-use crate::http_proxy::ProxyMode;
+use crate::{credentials::Profile, http_proxy::ProxyMode};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct LlmConfig {
@@ -94,68 +94,59 @@ impl TranslationConfig {
         } else {
             String::new()
         };
-        Ok(Self {
+        let mut secrets = Profile::Translation.load(repo)?;
+        let config = Self {
             enabled,
             record_translation: get_bool("translate_record_translation")?,
             provider,
             automatic,
             source_language: source_language.unwrap_or(TranslationLanguage::Auto),
             target_language: target_language.unwrap_or(TranslationLanguage::Chinese),
-            deeplx_endpoint: get("translate_deeplx_endpoint")?,
-            google_api_key: get("translate_google_api_key")?,
-            baidu_app_id: get("translate_baidu_app_id")?,
-            baidu_secret_key: get("translate_baidu_secret_key")?,
+            deeplx_endpoint: secrets.get("translate_deeplx_endpoint")?,
+            google_api_key: secrets.get("translate_google_api_key")?,
+            baidu_app_id: secrets.get("translate_baidu_app_id")?,
+            baidu_secret_key: secrets.get("translate_baidu_secret_key")?,
             openai: LlmConfig {
-                endpoint: get("translate_openai_endpoint")?,
-                api_key: get("translate_openai_api_key")?,
+                endpoint: secrets.get("translate_openai_endpoint")?,
+                api_key: secrets.get("translate_openai_api_key")?,
                 model: get("translate_openai_model")?,
             },
             openai_responses: LlmConfig {
-                endpoint: get("translate_openai_responses_endpoint")?,
-                api_key: get("translate_openai_responses_api_key")?,
+                endpoint: secrets.get("translate_openai_responses_endpoint")?,
+                api_key: secrets.get("translate_openai_responses_api_key")?,
                 model: get("translate_openai_responses_model")?,
             },
             anthropic: LlmConfig {
-                endpoint: get("translate_anthropic_endpoint")?,
-                api_key: get("translate_anthropic_api_key")?,
+                endpoint: secrets.get("translate_anthropic_endpoint")?,
+                api_key: secrets.get("translate_anthropic_api_key")?,
                 model: get("translate_anthropic_model")?,
             },
             gemini: LlmConfig {
-                endpoint: get("translate_gemini_endpoint")?,
-                api_key: get("translate_gemini_api_key")?,
+                endpoint: secrets.get("translate_gemini_endpoint")?,
+                api_key: secrets.get("translate_gemini_api_key")?,
                 model: get("translate_gemini_model")?,
             },
             proxy,
-            proxy_url: get("translate_proxy_url")?,
+            proxy_url: secrets.get("translate_proxy_url")?,
             selection_shortcut,
-        })
+        };
+        if secrets.legacy() {
+            Profile::Translation.save(repo, &config.credentials(), &[], &[])?;
+            repo.checkpoint()?;
+        }
+        Ok(config)
     }
 
-    pub(crate) fn save(&self, repo: &SettingsRepository) -> Result<()> {
-        if self.enabled {
-            self.manual_languages()?;
-            providers::validate(self)?;
-        }
-        let language_mode = if self.automatic { "auto" } else { "manual" };
-        let selection_shortcut = self.selection_shortcut.trim();
-        repo.set_batch(&[
-            ("plugin_translate_enabled", bool_key(self.enabled)),
-            ("translate_enabled", bool_key(self.enabled)),
-            (
-                "translate_record_translation",
-                bool_key(self.record_translation),
-            ),
-            ("translate_provider", self.provider.key()),
-            ("translate_language_mode", language_mode),
-            ("translate_source_language", self.source_language.code()),
-            ("translate_target_language", self.target_language.code()),
+    // Treat the entire endpoint as sensitive: DeepLX tokens can be path
+    // segments, and changing a provider URL redirects its API key.
+    fn credentials(&self) -> [(&'static str, &str); 13] {
+        [
             ("translate_deeplx_endpoint", self.deeplx_endpoint.trim()),
             ("translate_google_api_key", self.google_api_key.trim()),
             ("translate_baidu_app_id", self.baidu_app_id.trim()),
             ("translate_baidu_secret_key", self.baidu_secret_key.trim()),
             ("translate_openai_endpoint", self.openai.endpoint.trim()),
             ("translate_openai_api_key", self.openai.api_key.trim()),
-            ("translate_openai_model", self.openai.model.trim()),
             (
                 "translate_openai_responses_endpoint",
                 self.openai_responses.endpoint.trim(),
@@ -165,27 +156,57 @@ impl TranslationConfig {
                 self.openai_responses.api_key.trim(),
             ),
             (
-                "translate_openai_responses_model",
-                self.openai_responses.model.trim(),
-            ),
-            (
                 "translate_anthropic_endpoint",
                 self.anthropic.endpoint.trim(),
             ),
             ("translate_anthropic_api_key", self.anthropic.api_key.trim()),
-            ("translate_anthropic_model", self.anthropic.model.trim()),
             ("translate_gemini_endpoint", self.gemini.endpoint.trim()),
             ("translate_gemini_api_key", self.gemini.api_key.trim()),
-            ("translate_gemini_model", self.gemini.model.trim()),
-            ("translate_proxy_mode", self.proxy.key()),
             ("translate_proxy_url", self.proxy_url.trim()),
-            (
-                "translate_selection_enabled",
-                bool_key(!selection_shortcut.is_empty()),
-            ),
-            ("translate_selection_shortcut", selection_shortcut),
-        ])?;
-        Ok(())
+        ]
+    }
+
+    pub(crate) fn check_credentials(&self, repo: &SettingsRepository) -> Result<()> {
+        Profile::Translation.check(repo, &self.credentials())
+    }
+
+    pub(crate) fn save(&self, repo: &SettingsRepository) -> Result<()> {
+        if self.enabled {
+            self.manual_languages()?;
+            providers::validate(self)?;
+        }
+        let language_mode = if self.automatic { "auto" } else { "manual" };
+        let selection_shortcut = self.selection_shortcut.trim();
+        Profile::Translation.save(
+            repo,
+            &self.credentials(),
+            &[
+                ("plugin_translate_enabled", bool_key(self.enabled)),
+                ("translate_enabled", bool_key(self.enabled)),
+                (
+                    "translate_record_translation",
+                    bool_key(self.record_translation),
+                ),
+                ("translate_provider", self.provider.key()),
+                ("translate_language_mode", language_mode),
+                ("translate_source_language", self.source_language.code()),
+                ("translate_target_language", self.target_language.code()),
+                ("translate_openai_model", self.openai.model.trim()),
+                (
+                    "translate_openai_responses_model",
+                    self.openai_responses.model.trim(),
+                ),
+                ("translate_anthropic_model", self.anthropic.model.trim()),
+                ("translate_gemini_model", self.gemini.model.trim()),
+                ("translate_proxy_mode", self.proxy.key()),
+                (
+                    "translate_selection_enabled",
+                    bool_key(!selection_shortcut.is_empty()),
+                ),
+                ("translate_selection_shortcut", selection_shortcut),
+            ],
+            &[],
+        )
     }
 
     pub(crate) fn translate(&self, text: &str) -> Result<TranslatedText, TranslationError> {

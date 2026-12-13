@@ -1,7 +1,7 @@
 //! Isolated, reproducible history-query baseline; never opens the system clipboard.
 use anyhow::{Context, Result, ensure};
 use clipboard_core::{
-    ContentCategory, History, MAX_TEXT_BYTES,
+    History, HistoryScope, MAX_TEXT_BYTES,
     database::Database,
     preferences::{DedupStrategy, Preferences},
 };
@@ -116,8 +116,12 @@ fn main() -> Result<()> {
 }
 
 fn query(history: &History, search: &str, expected: usize) -> Result<usize> {
-    let items = history.list_filtered_in_group(search, 100, false, None, ContentCategory::All)?;
-    let count = history.count_filtered_in_group(search, false, None, ContentCategory::All)?;
+    let scope = HistoryScope {
+        search,
+        ..Default::default()
+    };
+    let items = history.list_page(scope, 100, 0)?;
+    let count = history.count_filtered(scope)?;
     ensure!(
         count == expected as i64,
         "query {search:?}: expected {expected}, got {count}"

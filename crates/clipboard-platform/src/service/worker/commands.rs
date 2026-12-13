@@ -5,7 +5,7 @@ use super::super::{
 use super::{Command, Event, Worker};
 use crate::{autostart, source_app};
 use anyhow::{Context, Result};
-use clipboard_core::preferences::Preferences;
+use clipboard_core::{HistoryScope, preferences::Preferences};
 use std::path::Path;
 
 impl Worker {
@@ -16,6 +16,7 @@ impl Worker {
                 favorite_only,
                 category,
                 group_id,
+                source_app,
                 limit,
                 offset,
                 generation,
@@ -24,6 +25,7 @@ impl Worker {
                     || favorite_only != self.favorite_only
                     || search != self.search
                     || group_id != self.group_id
+                    || source_app != self.source_app
                     || category != self.category
                 {
                     super::SnapshotReason::Scope
@@ -34,10 +36,30 @@ impl Worker {
                 self.favorite_only = favorite_only;
                 self.category = category;
                 self.group_id = group_id;
+                self.source_app = source_app;
                 self.limit = limit;
                 self.offset = offset;
                 self.generation = generation;
                 return self.send_snapshot(reason);
+            }
+            Command::HistorySources {
+                search,
+                favorite_only,
+                category,
+                group_id,
+                generation,
+            } => {
+                let result = self
+                    .history
+                    .sources(HistoryScope {
+                        search: &search,
+                        favorite_only,
+                        category,
+                        group_id,
+                        source_app: None,
+                    })
+                    .map_err(|error| error.to_string());
+                return self.send_event(Event::HistorySources { generation, result });
             }
             Command::Capture(text) => {
                 self.history.capture_with_media(&text, &self.images_dir)?;

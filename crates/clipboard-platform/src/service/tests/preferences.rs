@@ -195,6 +195,7 @@ fn pause_acknowledgement_is_ordered_and_does_not_change_history() -> Result<()> 
         favorite_only: false,
         category: ContentCategory::All,
         group_id: None,
+        source_app: None,
         limit: PAGE_SIZE,
         offset: 0,
         generation: 1,

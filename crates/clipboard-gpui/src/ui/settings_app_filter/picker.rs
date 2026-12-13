@@ -176,7 +176,7 @@ impl ListDelegate for RunningApps {
                         .w_full()
                         .min_w_0()
                         .gap_3()
-                        .child(rows::app_icon(
+                        .child(presentation::app_icon(
                             app.icon.as_deref(),
                             rems(if spacious { 2.25 } else { 1.75 }),
                         ))

@@ -239,6 +239,7 @@ pub(super) fn core_paste_variants(
         favorite_only: false,
         category: ContentCategory::All,
         group_id: None,
+        source_app: None,
         limit: 100,
         offset: 0,
         generation: 0,

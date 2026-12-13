@@ -173,6 +173,9 @@ impl History {
         let todo_keys = crate::todo_assets::referenced_keys(&tx)?;
         let data_dir = self.db.path().parent().context("数据库路径缺少父目录")?;
         tx.commit()?;
+        // SQLite's online backup also copies unused space, including bytes from
+        // deleted settings. Rebuild only the pruned snapshot before archiving.
+        snapshot.execute_batch("VACUUM")?;
         let total_items = verify_staged_database(&snapshot, "备份副本校验失败")?;
         crate::import::checkpoint_staged_database(&snapshot)?;
         drop(snapshot);

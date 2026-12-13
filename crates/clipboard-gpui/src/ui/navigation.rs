@@ -85,6 +85,7 @@ impl ClipboardView {
             if self.send(
                 Command::Query {
                     search: self.row_search.to_string(),
+                    source_app: self.history.source_app().map(str::to_owned),
                     limit: (end - start) as i64,
                     offset: start as i64,
                     favorite_only: self.history.favorite_only(),
@@ -112,6 +113,7 @@ impl ClipboardView {
         if !self.send(
             Command::Query {
                 search: self.history_search.to_string(),
+                source_app: self.history.source_app().map(str::to_owned),
                 limit: HISTORY_PAGE_ROWS as i64,
                 offset: 0,
                 favorite_only: self.history.favorite_only(),
@@ -141,6 +143,7 @@ impl ClipboardView {
         debounce: bool,
         cx: &mut Context<Self>,
     ) {
+        self.source_picker.close();
         let generation = reload.generation();
         self.history_search = self.effective_history_search(cx);
         if !self.history.loading {
@@ -278,7 +281,7 @@ impl ClipboardView {
         cx.notify();
     }
 
-    /// Leave the search and category filter for the full list of the current
+    /// Leave the search, source and category filters for the full list of the current
     /// group, then land on `id` once that list arrives so its neighbours show.
     pub(super) fn locate_in_timeline(
         &mut self,
@@ -296,10 +299,7 @@ impl ClipboardView {
         }
         self.located = Some(id);
         self.located_matches = self.history.items.known_ids().collect();
-        let reload = match self.history.set_category(ContentCategory::All) {
-            Some(reload) => reload,
-            None => self.history.begin_search(),
-        };
+        let reload = self.history.begin_timeline();
         self.scroll_to_top();
         self.locate_id = Some(id);
         self.arm_history_query(reload, false, cx);

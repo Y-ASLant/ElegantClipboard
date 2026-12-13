@@ -10,6 +10,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 
 | Task | How |
 | --- | --- |
+| Filter by source | Click an app icon or name on a card, or search for an app with the filter button next to the group selector. Click `×` to clear. Reopening history resets the source filter. |
 | Paste multiple entries | Merge the selection or start sequence paste. Press `Ctrl+Shift+G` to send the next entry in selection order. |
 | Drag out | Drag a selected card. Text entries merge in list order; images and files stay separate. Hold `Ctrl` when starting the drag to export each text entry as a `.txt` file. |
 | Process text | Right-click to change case, convert to camelCase, or slugify without editing the original. Enable translation to see results under the card. |
@@ -19,7 +20,10 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 
 - Pause capture from the tray or filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
 - **Back up before upgrading.** Importing a 1.2.10 ZIP or restoring a newer backup under **Settings → Storage** replaces history and media in the current save location and restarts the app.
-- WebDAV and translation are optional. Upload replaces the remote snapshot. Download merges it into local history. Online translation sends selected text to the chosen provider.
+- WebDAV requires HTTPS and automatically prefers Digest when the server offers both Digest and Basic authentication. Upload replaces the remote snapshot. Download merges it into local history.
+- Sync uses a separate end-to-end encryption passphrase. Portable settings are opt-in and exclude passwords, API keys, and proxy credentials.
+- **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients and rotate affected passwords and API keys. Import missing history, then delete legacy files in **Settings → Sync**. Clear old versions and trash on the server separately.
+- Translation is optional. Online translation sends selected text to the chosen provider.
 
 ## Platform differences
 

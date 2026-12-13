@@ -111,6 +111,35 @@ impl ContentCategory {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HistoryScope<'a> {
+    pub search: &'a str,
+    pub favorite_only: bool,
+    pub category: ContentCategory,
+    pub group_id: Option<i64>,
+    pub source_app: Option<&'a str>,
+}
+
+impl HistoryScope<'_> {
+    fn options(self) -> QueryOptions {
+        QueryOptions {
+            search: (!self.search.is_empty()).then(|| self.search.to_owned()),
+            favorite_only: self.favorite_only,
+            category_mask: self.category.mask(),
+            group_id: self.group_id,
+            source_app: self.source_app.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistorySource {
+    pub name: String,
+    pub icon: Option<String>,
+    pub count: i64,
+}
+
 pub struct History {
     repo: ClipboardRepository,
     db: Database,
@@ -340,18 +369,25 @@ impl History {
         group_id: Option<i64>,
         category: ContentCategory,
     ) -> Result<Vec<ClipboardItem>> {
-        self.list_page_in_group(search, limit, 0, favorite_only, group_id, category)
+        self.list_page(
+            HistoryScope {
+                search,
+                favorite_only,
+                category,
+                group_id,
+                source_app: None,
+            },
+            limit,
+            0,
+        )
     }
 
     /// Paged variant: `offset` applies only when `limit` is positive.
-    pub fn list_page_in_group(
+    pub fn list_page(
         &self,
-        search: &str,
+        scope: HistoryScope<'_>,
         limit: i64,
         offset: i64,
-        favorite_only: bool,
-        group_id: Option<i64>,
-        category: ContentCategory,
     ) -> Result<Vec<ClipboardItem>> {
         // `limit <= 0` is the whole filtered result. A positive limit stays
         // inside the old page bounds so existing callers keep a bounded query.
@@ -361,14 +397,10 @@ impl History {
             Some(limit.clamp(PAGE_SIZE, HISTORY_LIMIT))
         };
         Ok(self.repo.list(QueryOptions {
-            search: (!search.is_empty()).then(|| search.to_owned()),
-            category_mask: category.mask(),
-            favorite_only,
-            group_id,
             limit,
             offset: limit.map(|_| offset.max(0)),
             omit_text: true,
-            ..Default::default()
+            ..scope.options()
         })?)
     }
 
@@ -382,24 +414,24 @@ impl History {
         favorite_only: bool,
         group_id: Option<i64>,
     ) -> Result<i64> {
-        self.count_filtered_in_group(search, favorite_only, group_id, ContentCategory::All)
-    }
-
-    pub fn count_filtered_in_group(
-        &self,
-        search: &str,
-        favorite_only: bool,
-        group_id: Option<i64>,
-        category: ContentCategory,
-    ) -> Result<i64> {
-        Ok(self.repo.count(QueryOptions {
-            search: (!search.is_empty()).then(|| search.to_owned()),
-            category_mask: category.mask(),
+        self.count_filtered(HistoryScope {
+            search,
             favorite_only,
             group_id,
             ..Default::default()
-        })?)
+        })
     }
+
+    pub fn count_filtered(&self, scope: HistoryScope<'_>) -> Result<i64> {
+        Ok(self.repo.count(scope.options())?)
+    }
+
+    /// Enumerate alternatives on demand, independently of the selected application.
+    pub fn sources(&self, mut scope: HistoryScope<'_>) -> Result<Vec<HistorySource>> {
+        scope.source_app = None;
+        Ok(self.repo.sources(scope.options())?)
+    }
+
     /// Daily counts of retained history items across all groups from a local date onward.
     pub fn daily_counts(&self, start_date: &str) -> Result<Vec<(String, i64)>> {
         Ok(self.repo.daily_counts(start_date)?)

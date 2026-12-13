@@ -253,7 +253,11 @@ fn category_queries_filter_search_count_and_group() -> Result<()> {
     }
     let history = History::new(&db);
     assert_eq!(
-        history.count_filtered_in_group("needle", false, None, ContentCategory::Text)?,
+        history.count_filtered(HistoryScope {
+            search: "needle",
+            category: ContentCategory::Text,
+            ..Default::default()
+        })?,
         4
     );
     assert_eq!(
@@ -263,7 +267,10 @@ fn category_queries_filter_search_count_and_group() -> Result<()> {
         3
     );
     assert_eq!(
-        history.count_filtered_in_group("", false, None, ContentCategory::Image)?,
+        history.count_filtered(HistoryScope {
+            category: ContentCategory::Image,
+            ..Default::default()
+        })?,
         1
     );
     repo.insert(NewClipboardItem {
@@ -290,7 +297,10 @@ fn category_queries_filter_search_count_and_group() -> Result<()> {
         ..Default::default()
     })?;
     assert_eq!(
-        history.count_filtered_in_group("", false, None, ContentCategory::Image)?,
+        history.count_filtered(HistoryScope {
+            category: ContentCategory::Image,
+            ..Default::default()
+        })?,
         3
     );
     repo.insert(NewClipboardItem {
@@ -301,22 +311,36 @@ fn category_queries_filter_search_count_and_group() -> Result<()> {
         ..Default::default()
     })?;
     assert_eq!(
-        history.count_filtered_in_group("", false, None, ContentCategory::Url)?,
+        history.count_filtered(HistoryScope {
+            category: ContentCategory::Url,
+            ..Default::default()
+        })?,
         2
     );
     assert_eq!(
-        history.count_filtered_in_group("example.com", false, None, ContentCategory::Text)?,
+        history.count_filtered(HistoryScope {
+            search: "example.com",
+            category: ContentCategory::Text,
+            ..Default::default()
+        })?,
         1
     );
     history.toggle_favorite(ids[1])?;
     assert_eq!(
-        history.count_filtered_in_group("", true, None, ContentCategory::Text)?,
+        history.count_filtered(HistoryScope {
+            favorite_only: true,
+            category: ContentCategory::Text,
+            ..Default::default()
+        })?,
         1
     );
     let group = history.create_group("archive")?;
     history.move_to_group(ids[5], None, Some(group.id))?;
     assert_eq!(
-        history.count_filtered_in_group("", false, None, ContentCategory::Other)?,
+        history.count_filtered(HistoryScope {
+            category: ContentCategory::Other,
+            ..Default::default()
+        })?,
         6
     );
     assert_eq!(
@@ -330,6 +354,130 @@ fn category_queries_filter_search_count_and_group() -> Result<()> {
             .id,
         ids[5]
     );
+    Ok(())
+}
+
+#[test]
+fn history_sources_group_details_with_bare_names_and_match_literal_apps() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    let insert = |text: &str, source: &str, icon: Option<&str>| -> Result<i64> {
+        let id = history.capture(text)?.unwrap();
+        history.set_source_app(id, source, icon)?;
+        Ok(id)
+    };
+    let bare = insert("old label", "Chrome", Some("   "))?;
+    let detail = insert(
+        "detail",
+        "chrome ：https://example.com/：title",
+        Some("chrome.png"),
+    )?;
+    insert("shared prefix", "Chrome Beta：page", None)?;
+    let literal = insert("literal", "A%_：title", None)?;
+    insert("not literal", "Abc", None)?;
+    insert("empty name", "：title", None)?;
+    insert("unknown", "Unknown", None)?;
+    history.capture("legacy without metadata")?;
+
+    let scope = HistoryScope {
+        source_app: Some("CHROME"),
+        ..Default::default()
+    };
+    assert_eq!(
+        history.sources(scope)?,
+        [
+            HistorySource {
+                name: "Chrome".into(),
+                icon: Some("chrome.png".into()),
+                count: 2
+            },
+            HistorySource {
+                name: "A%_".into(),
+                icon: None,
+                count: 1
+            },
+            HistorySource {
+                name: "Abc".into(),
+                icon: None,
+                count: 1
+            },
+            HistorySource {
+                name: "Chrome Beta".into(),
+                icon: None,
+                count: 1
+            },
+        ]
+    );
+    assert_eq!(history.count("", false)?, 8);
+    assert_eq!(history.count_filtered(scope)?, 2);
+    let page = history.list_page(scope, PAGE_SIZE, 0)?;
+    assert_eq!(
+        page.iter().map(|item| item.id).collect::<Vec<_>>(),
+        [detail, bare]
+    );
+    assert_eq!(history.list_page(scope, PAGE_SIZE, 1)?[0].id, bare);
+
+    let wildcard = HistoryScope {
+        source_app: Some("A%_"),
+        ..scope
+    };
+    assert_eq!(history.count_filtered(wildcard)?, 1);
+    assert_eq!(history.list_page(wildcard, PAGE_SIZE, 0)?[0].id, literal);
+    Ok(())
+}
+
+#[test]
+fn history_sources_share_search_category_favorite_and_group_filters() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    let group_id = history.create_group("research")?.id;
+    let insert = |text: &str, app: &str, grouped: bool, favorite: bool| -> Result<i64> {
+        let id = history.capture(text)?.unwrap();
+        history.set_source_app(id, app, None)?;
+        if grouped {
+            history.move_to_group(id, None, Some(group_id))?;
+        }
+        if favorite {
+            history.toggle_favorite(id)?;
+        }
+        Ok(id)
+    };
+    let hit = insert("https://example.org/needle_one", "Editor：note", true, true)?;
+    insert("https://example.org/needle_two", "Browser", true, true)?;
+    insert("https://example.org/unrelated", "Editor", true, true)?;
+    insert("https://example.org/needle_other", "Editor", false, true)?;
+    insert("https://example.org/needle_plain", "Editor", true, false)?;
+    insert("needle_text", "Editor", true, true)?;
+
+    for search in ["needle", "_"] {
+        let scope = HistoryScope {
+            search,
+            category: ContentCategory::Url,
+            favorite_only: true,
+            group_id: Some(group_id),
+            source_app: Some("Editor"),
+        };
+        assert_eq!(
+            history.sources(scope)?,
+            [
+                HistorySource {
+                    name: "Browser".into(),
+                    icon: None,
+                    count: 1
+                },
+                HistorySource {
+                    name: "Editor".into(),
+                    icon: None,
+                    count: 1
+                },
+            ]
+        );
+        assert_eq!(history.count_filtered(scope)?, 1);
+        let page = history.list_page(scope, PAGE_SIZE, 0)?;
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].id, hit);
+        assert!(page[0].text_content.is_none());
+    }
     Ok(())
 }
 

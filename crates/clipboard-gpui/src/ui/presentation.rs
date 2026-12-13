@@ -1,4 +1,23 @@
 use super::*;
+
+pub(super) fn app_icon(path: Option<&str>, size: Rems) -> AnyElement {
+    let fallback = move || {
+        Icon::new(gpui_kit::assets::IconName::AppWindow)
+            .size(size)
+            .flex_none()
+            .into_any_element()
+    };
+    match path {
+        Some(path) => img(PathBuf::from(path))
+            .size(size)
+            .flex_none()
+            .object_fit(ObjectFit::Contain)
+            .with_fallback(fallback)
+            .into_any_element(),
+        None => fallback(),
+    }
+}
+
 pub(super) fn format_bytes(bytes: u64) -> String {
     const KIB: u64 = 1024;
     const MIB: u64 = KIB * 1024;

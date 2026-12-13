@@ -30,6 +30,7 @@ impl ClipboardView {
         self.drag_motion = DragMotionState::default();
         self.cancel_sequence(cx);
         self.close_hover_preview("todos", cx);
+        self.source_picker.close();
         self.close_history_confirmation(window, cx);
         self.group_move_id = None;
         if self.located.take().is_some() && !self.search.read(cx).value().is_empty() {

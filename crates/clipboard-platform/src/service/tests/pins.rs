@@ -22,6 +22,7 @@ fn favorite_pin_refresh_preserves_the_order_and_badges_of_the_all_return_page() 
         favorite_only: true,
         category: ContentCategory::All,
         group_id: None,
+        source_app: None,
         limit: PAGE_SIZE,
         offset: 0,
         generation: 1,

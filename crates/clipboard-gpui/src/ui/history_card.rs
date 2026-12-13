@@ -104,7 +104,7 @@ impl ClipboardView {
             is_pinned: item.pinned_in(self.history.favorite_only()),
             card_index: index,
             source_app_name: item.source_app_name.clone(),
-            source_app_icon: item.source_app_icon.clone(),
+            source_app_icon: item.source_app_icon.clone().map(SharedString::from),
             display: self.display.value,
             language: self.language,
             summary,
@@ -192,6 +192,8 @@ impl ClipboardView {
                 background,
                 border,
                 translated: inline_translation.is_some(),
+                source_filter: (!self.batch_mode && self.display.value.show_source_app)
+                    .then(|| cx.weak_entity()),
             },
             cx,
         );

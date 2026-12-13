@@ -1,4 +1,4 @@
-use super::{TranslationCommand, TranslationEvent};
+use super::{DataSizeInfo, TranslationCommand, TranslationEvent};
 use crate::source_app;
 use crate::update::ReleaseInfo;
 use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
@@ -101,8 +101,17 @@ pub enum Command {
         favorite_only: bool,
         category: ContentCategory,
         group_id: Option<i64>,
+        source_app: Option<String>,
         limit: i64,
         offset: i64,
+        generation: u64,
+    },
+    /// 来源列表的请求代次独立于当前历史分页。
+    HistorySources {
+        search: String,
+        favorite_only: bool,
+        category: ContentCategory,
+        group_id: Option<i64>,
         generation: u64,
     },
     PrepareExternalDrag {
@@ -478,6 +487,10 @@ pub enum Event {
         all_page: Option<(Vec<ClipboardItem>, i64)>,
         generation: u64,
     },
+    HistorySources {
+        generation: u64,
+        result: Result<Vec<clipboard_core::HistorySource>, String>,
+    },
     Status(String),
     Copied {
         id: i64,
@@ -621,14 +634,4 @@ pub struct LegacyMigrationReport {
     pub staged_bytes_removed: u64,
     pub staged_files_removed: u64,
     pub payloads_cleaned: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DataSizeInfo {
-    pub database_bytes: u64,
-    pub image_bytes: u64,
-    pub image_count: u64,
-    pub staged_bytes: u64,
-    pub staged_count: u64,
-    pub total_bytes: u64,
 }

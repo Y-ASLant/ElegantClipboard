@@ -13,6 +13,7 @@ use std::{
 pub(in crate::service) struct WebDavWorker {
     config: WebDavConfig,
     settings: SettingsRepository,
+    credentials_available: bool,
     job: Option<RunningJob>,
     next_upload: Option<Instant>,
     stop: Arc<AtomicBool>,
@@ -25,7 +26,14 @@ struct RunningJob {
 }
 
 fn next_upload(config: &WebDavConfig, now: Instant) -> Option<Instant> {
-    (config.enabled && config.auto_sync).then(|| now + Duration::from_secs(config.interval_secs))
+    (config.enabled
+        && config.auto_sync
+        && crate::webdav::validate_passphrase(
+            &config.encryption_passphrase,
+            &config.connection.password,
+        )
+        .is_ok())
+    .then(|| now + Duration::from_secs(config.interval_secs))
 }
 
 impl WebDavWorker {
@@ -33,11 +41,13 @@ impl WebDavWorker {
         config: WebDavConfig,
         settings: SettingsRepository,
         stop: Arc<AtomicBool>,
+        credentials_available: bool,
     ) -> Self {
         Self {
             next_upload: next_upload(&config, Instant::now()),
             config,
             settings,
+            credentials_available,
             job: None,
             stop,
         }
@@ -49,7 +59,13 @@ impl WebDavWorker {
 
     pub(super) fn reset(&mut self) {
         self.config = WebDavConfig::default();
+        self.credentials_available = true;
         self.next_upload = None;
+    }
+
+    fn require_credentials(&self) -> Result<()> {
+        ensure!(self.credentials_available, crate::credentials::BLOCKED);
+        Ok(())
     }
 
     fn device_id(&self) -> Result<String> {
@@ -66,6 +82,7 @@ impl Worker {
     pub(super) fn configure_webdav(&mut self, config: Box<WebDavConfig>) -> Result<()> {
         let result = (|| {
             ensure!(!self.webdav.busy(), "WebDAV 正在同步，请完成后再修改设置");
+            self.webdav.require_credentials()?;
             config.save(&self.webdav.settings)?;
             self.webdav.next_upload = next_upload(&config, Instant::now());
             self.webdav.config = (*config).clone();
@@ -79,22 +96,27 @@ impl Worker {
     pub(super) fn start_webdav(&mut self, action: WebDavAction, automatic: bool) -> Result<()> {
         let result = (|| {
             ensure!(!self.webdav.busy(), "WebDAV 正在同步");
+            self.webdav.require_credentials()?;
             let config = &self.webdav.config;
             ensure!(
-                action == WebDavAction::Test || config.enabled,
+                !matches!(action, WebDavAction::Upload | WebDavAction::Download) || config.enabled,
                 "WebDAV 同步未开启"
             );
+            config.check_credentials(&self.webdav.settings)?;
             let root = std::path::absolute(&self.data_dir)?;
+            let stage = || {
+                tempfile::Builder::new()
+                    .prefix(".webdav-download-")
+                    .tempdir_in(&root)
+            };
             let job = match action {
                 WebDavAction::Test => WebDavJob::Test,
                 WebDavAction::Upload => WebDavJob::Upload {
                     device: self.webdav.device_id()?,
                 },
-                WebDavAction::Download => WebDavJob::Download(
-                    tempfile::Builder::new()
-                        .prefix(".webdav-download-")
-                        .tempdir_in(&root)?,
-                ),
+                WebDavAction::Download => WebDavJob::Download(stage()?),
+                WebDavAction::ImportLegacy => WebDavJob::ImportLegacy(stage()?),
+                WebDavAction::CleanLegacy => WebDavJob::CleanLegacy,
             };
             let config = config.clone();
             let stop = self.webdav.stop.clone();
@@ -150,16 +172,24 @@ impl Worker {
                 )
             });
         let mut last_sync = None;
-        if job.action != WebDavAction::Test {
+        if matches!(&result, Ok(WebDavReport::Downloaded { report: Some(report) }) if report.items > 0)
+            && let Err(error) = self.send_groups().and_then(|_| self.snapshot())
+        {
+            self.send_event(Event::BackgroundError(format!(
+                "WebDAV 下载已合并，但刷新历史失败：{error:#}"
+            )))?;
+        }
+        if matches!(result, Ok(WebDavReport::LegacyCleaned { .. }))
+            && let Err(error) = self
+                .webdav
+                .config
+                .clear_legacy_warning(&self.webdav.settings)
+        {
+            result = Err(error.context("旧版文件已清理，但未保存清理状态"));
+        }
+        if matches!(job.action, WebDavAction::Upload | WebDavAction::Download) {
             self.webdav.next_upload = next_upload(&self.webdav.config, Instant::now());
             if result.is_ok() {
-                if matches!(&result, Ok(WebDavReport::Downloaded { report: Some(report) }) if report.items > 0)
-                    && let Err(error) = self.send_groups().and_then(|_| self.snapshot())
-                {
-                    self.send_event(Event::BackgroundError(format!(
-                        "WebDAV 下载已合并，但刷新历史失败：{error:#}"
-                    )))?;
-                }
                 let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
                 match self
                     .webdav
@@ -194,6 +224,8 @@ mod tests {
         };
         assert_eq!(next_upload(&config, now), None);
         config.enabled = true;
+        assert_eq!(next_upload(&config, now), None);
+        config.encryption_passphrase = "test-only vault passphrase".into();
         config.interval_secs = 180;
         assert_eq!(
             next_upload(&config, now),

@@ -251,8 +251,9 @@ impl ClipboardView {
         let save_as_pending = self.save_as_pending.is_some();
         let editor_unavailable = self.todo_editor_unavailable();
         let group_move_disabled = self.group_move_disabled();
-        // 完整列表里定位到自身没有意义，只在搜索或分类筛选的结果中提供。
+        // 完整列表里定位到自身没有意义，只在筛选结果中提供。
         let can_locate = (self.located.is_none() && !self.search.read(cx).value().is_empty())
+            || self.history.source_app().is_some()
             || self.history.favorite_only()
             || self.history.category() != ContentCategory::All;
         if batch_mode {

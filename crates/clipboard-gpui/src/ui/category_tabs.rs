@@ -112,9 +112,20 @@ impl ClipboardView {
             let (label, accessible) = Self::toolbar_tab_text(tabs[active], language);
             let owner = cx.weak_entity();
             let category = tr(self.language, "分类", "Category");
+            let full_label: SharedString = format!("{category}: {label}").into();
+            let title = if visual::toolbar_text_width(full_label.clone(), font_size, window, cx)
+                + px(visual::GROUP_SELECT_CHROME)
+                <= available
+            {
+                full_label
+            } else {
+                label.into()
+            };
             Button::new("history-category-menu")
                 .outline()
                 .w_full()
+                .min_w_0()
+                .px(px(visual::SPACE_2))
                 .h(px(visual::CONTROL_HEIGHT))
                 .dropdown_caret(true)
                 .accessibility_label(format!("{category}: {accessible}"))
@@ -124,7 +135,7 @@ impl ClipboardView {
                         .min_w_0()
                         .truncate()
                         .text_size(visual::FILTER_LABEL_SIZE)
-                        .child(format!("{category}: {label}")),
+                        .child(title),
                 )
                 .dropdown_menu(move |menu, _, _| {
                     let menu = menu.min_w(available).max_w(available);

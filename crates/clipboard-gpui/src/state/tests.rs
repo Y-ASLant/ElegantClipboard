@@ -272,6 +272,14 @@ fn group_tabs_and_search_compose_without_leaking_rows_or_selection() -> anyhow::
             text_content: Some(text.into()),
             content_hash: format!("filter-{index}"),
             semantic_hash: format!("filter-{index}"),
+            source_app_name: Some(
+                if kind == ContentType::Files {
+                    "Explorer"
+                } else {
+                    "Editor：title"
+                }
+                .into(),
+            ),
             ..Default::default()
         })?;
         if group.is_some() {
@@ -283,19 +291,15 @@ fn group_tabs_and_search_compose_without_leaking_rows_or_selection() -> anyhow::
         ids.push(id);
     }
     let query = |state: &mut HistoryState, search: &str, expected: &[i64]| -> anyhow::Result<()> {
-        let rows = history.list_filtered_in_group(
+        let scope = clipboard_core::HistoryScope {
             search,
-            0,
-            state.favorite_only(),
-            state.group_id(),
-            state.category(),
-        )?;
-        let count = history.count_filtered_in_group(
-            search,
-            state.favorite_only(),
-            state.group_id(),
-            state.category(),
-        )?;
+            favorite_only: state.favorite_only(),
+            group_id: state.group_id(),
+            category: state.category(),
+            source_app: state.source_app(),
+        };
+        let rows = history.list_page(scope, 0, 0)?;
+        let count = history.count_filtered(scope)?;
         let mut actual: Vec<_> = rows.iter().map(|item| item.id).collect();
         actual.sort_unstable();
         assert_eq!(actual, expected);
@@ -323,7 +327,16 @@ fn group_tabs_and_search_compose_without_leaking_rows_or_selection() -> anyhow::
     query(&mut state, "needle", &ids[2..3])?;
     super::settle(state.set_favorite_filter(true));
     query(&mut state, "needle", &ids[1..3])?;
+    let before_source = state.generation;
+    super::settle(state.set_source_app(Some(super::SourceAppFilter {
+        name: "Explorer".into(),
+        icon: None,
+    })));
+    assert!(!state.apply(Vec::new(), 0, 0, true, before_source));
+    query(&mut state, "needle", &ids[2..3])?;
     super::settle(state.set_group(None));
+    query(&mut state, "needle", &[])?;
+    super::settle(state.set_source_app(None));
     query(&mut state, "needle", &ids[..1])?;
     super::settle(state.set_group(Some(first)));
     super::settle(state.begin_search());
@@ -332,6 +345,11 @@ fn group_tabs_and_search_compose_without_leaking_rows_or_selection() -> anyhow::
     query(&mut state, "unmatched", &[])?;
     super::settle(state.set_category(ContentCategory::Text));
     query(&mut state, "unmatched", &ids[3..4])?;
+    super::settle(state.set_source_app(Some(super::SourceAppFilter {
+        name: "Explorer".into(),
+        icon: None,
+    })));
+    query(&mut state, "", &[])?;
     super::settle(state.reset_filters());
     query(&mut state, "", &ids[..1])?;
     Ok(())

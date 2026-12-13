@@ -82,6 +82,7 @@ mod shortcut_events;
 mod shortcut_labels;
 mod shortcut_registration;
 mod shortcuts;
+mod source_filter;
 mod startup;
 pub mod startup_import;
 mod storage;
@@ -338,6 +339,7 @@ struct ClipboardView {
     _key_intercept_events: Task<()>,
     exiting: Rc<Cell<bool>>,
     history: HistoryState,
+    source_picker: source_filter::SourcePicker,
     file_card_info: HashMap<i64, FileCardInfo>,
     file_card_checked: HashMap<i64, String>,
     groups: Vec<Group>,
