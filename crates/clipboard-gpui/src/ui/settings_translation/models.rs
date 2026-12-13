@@ -321,12 +321,9 @@ impl SettingsWindowView {
                         .into_any_element()
                 };
                 v_flex()
-                    .w_full()
                     .min_w_0()
                     .gap_1()
-                    .when(options.layout() == Axis::Horizontal, |v| {
-                        v.w_96().max_w_full()
-                    })
+                    .map(|v| field.size_control(v, options.layout()))
                     .child(control)
                     .when(
                         enabled && !loading && choices.is_none() && warning.is_none(),

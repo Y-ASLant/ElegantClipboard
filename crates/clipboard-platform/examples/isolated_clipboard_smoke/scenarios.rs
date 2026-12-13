@@ -224,8 +224,8 @@ pub(super) fn core_paste_variants(
         };
 
     // 备注持久化并参与搜索。
-    service.send(Command::Capture("note smoke".into()))?;
-    let note_id = wait_history("note smoke")?
+    service.send(Command::Capture("Note smoke".into()))?;
+    let note_id = wait_history("Note smoke")?
         .first()
         .context("缺少备注冒烟记录")?
         .id;
@@ -250,19 +250,24 @@ pub(super) fn core_paste_variants(
         "备注未参与搜索或未随快照返回"
     );
 
-    // 文本转换复制。
-    service.send(Command::Copy {
-        id: note_id,
-        mode: CopyMode::Transform(TextTransform::Uppercase),
-        purpose: CopyPurpose::Copy,
-    })?;
-    status()?;
-    assert_eq!(
-        clipboard
-            .get_text()
-            .map_err(|error| anyhow!("读回转换文本失败：{error}"))?,
-        "NOTE SMOKE"
-    );
+    // 每次转换都从历史原文开始，不使用上一次写回的文本。
+    for (transform, expected) in [
+        (TextTransform::Uppercase, "NOTE SMOKE"),
+        (TextTransform::InvertCase, "nOTE SMOKE"),
+    ] {
+        service.send(Command::Copy {
+            id: note_id,
+            mode: CopyMode::Transform(transform),
+            purpose: CopyPurpose::Copy,
+        })?;
+        status()?;
+        assert_eq!(
+            clipboard
+                .get_text()
+                .map_err(|error| anyhow!("读回转换文本失败：{error}"))?,
+            expected
+        );
+    }
 
     // 按格式复制：先捕一条富文本，再分别取 HTML 与 RTF。
     service.send(Command::CaptureRich {

@@ -359,6 +359,12 @@ impl ClipboardView {
                                                 TextTransform::Lowercase,
                                             ),
                                         ),
+                                        (
+                                            tr(language, "翻转大小写", "Invert case"),
+                                            HistoryMenuAction::PasteTransformed(
+                                                TextTransform::InvertCase,
+                                            ),
+                                        ),
                                     ],
                                 )
                             })

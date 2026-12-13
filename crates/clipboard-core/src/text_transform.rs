@@ -7,6 +7,7 @@ pub enum TextTransform {
     RemoveLineBreaks,
     Uppercase,
     Lowercase,
+    InvertCase,
 }
 
 impl TextTransform {
@@ -21,6 +22,17 @@ impl TextTransform {
                 .join(" "),
             Self::Uppercase => text.to_uppercase(),
             Self::Lowercase => text.to_lowercase(),
+            Self::InvertCase => {
+                let mut output = String::with_capacity(text.len());
+                for ch in text.chars() {
+                    if ch.is_uppercase() {
+                        output.extend(ch.to_lowercase());
+                    } else {
+                        output.extend(ch.to_uppercase());
+                    }
+                }
+                output
+            }
         }
     }
 }
@@ -35,5 +47,9 @@ mod tests {
         assert_eq!(RemoveLineBreaks.apply("a\r\nb\n\nc"), "a b c");
         assert_eq!(Uppercase.apply("Straße"), "STRASSE");
         assert_eq!(Lowercase.apply("ABC 中文"), "abc 中文");
+        assert_eq!(
+            InvertCase.apply("AbC Straße Éé\r\n中文 123!"),
+            "aBc sTRASSE éÉ\r\n中文 123!"
+        );
     }
 }

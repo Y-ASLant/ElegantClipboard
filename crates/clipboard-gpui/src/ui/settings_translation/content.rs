@@ -219,8 +219,7 @@ impl SettingsWindowView {
                 form_control(Input::new(&input), options.size())
                     .aria_label(label)
                     .disabled(options.is_disabled())
-                    .w_full()
-                    .when(options.layout() == Axis::Horizontal, |input| input.w_64())
+                    .map(|input| field.size_control(input, options.layout()))
                     .when(field.masked(), |input| {
                         input.content_type(InputContentType::Password)
                     })

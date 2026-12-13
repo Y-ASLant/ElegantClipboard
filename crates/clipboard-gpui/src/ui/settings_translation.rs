@@ -91,6 +91,16 @@ impl Field {
         }
     }
 
+    fn size_control<T: Styled>(self, control: T, layout: Axis) -> T {
+        match (layout, self) {
+            (Axis::Horizontal, Self::Endpoint(_) | Self::ApiKey(_) | Self::Model(_)) => {
+                control.w_96().max_w_full()
+            }
+            (Axis::Horizontal, _) => control.w_64(),
+            (Axis::Vertical, _) => control.w_full(),
+        }
+    }
+
     fn masked(self) -> bool {
         matches!(
             self,
