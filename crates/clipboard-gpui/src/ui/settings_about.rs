@@ -118,10 +118,10 @@ impl SettingsWindowView {
             owner.update(cx, |view, cx| view.open_onboarding(window, cx))
         }) {
             Ok(Ok(())) => window.remove_window(),
-            Ok(Err(message)) => ClipboardView::show_desktop_notice(message, cx),
+            Ok(Err(message)) => Notice::Error.show_desktop_notice(message, cx),
             Err(error) => {
                 tracing::warn!(%error, "Could not open the onboarding guide");
-                ClipboardView::show_desktop_notice(
+                Notice::Error.show_desktop_notice(
                     tr(self.language, "无法打开引导", "Could not open the guide"),
                     cx,
                 );

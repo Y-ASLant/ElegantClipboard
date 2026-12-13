@@ -108,6 +108,18 @@ impl Worker {
         self.send_event(Event::HotkeySaved(result))
     }
 
+    pub(super) fn handle_set_restore_clipboard(&mut self, enabled: bool) -> Result<()> {
+        let result = self
+            .preferences
+            .set_restore_clipboard(enabled)
+            .map(|()| enabled)
+            .map_err(|error| error.to_string());
+        if matches!(result, Ok(false)) {
+            self.clipboard_stash = None;
+        }
+        self.send_event(Event::RestoreClipboardSaved(result))
+    }
+
     pub(super) fn handle_set_paste_shortcuts(
         &mut self,
         shortcuts: Box<PasteShortcutConfig>,

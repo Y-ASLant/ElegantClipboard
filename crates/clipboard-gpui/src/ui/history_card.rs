@@ -1,6 +1,7 @@
 use super::file_cards::{FileCardAvailability, FileCardKind};
 use super::presentation::content_type_label;
 use super::*;
+use clipboard_core::preferences::CardActionBarPosition;
 
 #[derive(Default)]
 struct CardHover {
@@ -163,7 +164,7 @@ impl ClipboardView {
             )
         };
         let inline_translation = self.translation.inline_for(item);
-        let (action_width, bar) = self.render_row_action_bar(item, action_opacity > 0., window, cx);
+        let (width, bar) = self.render_row_action_bar(item, action_opacity > 0., window, cx);
         let actions = bar.map(|bar| {
             bar.id(("history-row-actions", id as usize))
                 .block_mouse_except_scroll()
@@ -175,21 +176,60 @@ impl ClipboardView {
                     cx.notify();
                 }))
                 .opacity(action_opacity)
-                .into_any_element()
         });
-        let surface = card.surface(
-            drag_visual::CardSurface::History {
-                background,
-                border,
-                translated: inline_translation.is_some(),
-                window,
-                action_width,
-                actions,
-                source_filter: (!self.batch_mode && self.display.value.show_source_app)
-                    .then(|| cx.weak_entity()),
-            },
-            cx,
-        );
+        let mut corner_title = None;
+        let (action_width, actions, overlay) = match card.display.action_bar_position {
+            CardActionBarPosition::Bottom => {
+                (width, actions.map(IntoElement::into_any_element), None)
+            }
+            CardActionBarPosition::TopRight => {
+                let overlay = actions.map(|bar| {
+                    let bar_width = width + px(visual::SPACE_1 + visual::BORDER_WIDTH * 2.);
+                    corner_title = Some(measured.fit_corner_bar(
+                        bar_width,
+                        crate::design_system::active_fonts(cx).card.size,
+                        card.is_image,
+                    ));
+                    let inset =
+                        px(visual::card_padding(card.display.card_density) - visual::SPACE_1);
+                    let right = if card.is_pinned {
+                        drag_visual::pin_marker_clearance(card.display.pin_marker_style, cx)
+                            .max(inset)
+                    } else {
+                        inset
+                    };
+                    bar.absolute()
+                        .top(inset)
+                        .right(right)
+                        .w(bar_width)
+                        .h(px(visual::CONTROL_HEIGHT_COMPACT))
+                        .px(px(visual::SPACE_1 * 0.5))
+                        .rounded(crate::card_radius::card_radius(cx))
+                        .bg(cx.theme().popover)
+                        .text_color(cx.theme().popover_foreground)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .shadow(visual::control_shadow())
+                });
+                (px(0.), None, overlay)
+            }
+        };
+        let surface = card
+            .surface(
+                drag_visual::CardSurface::History {
+                    background,
+                    border,
+                    translated: inline_translation.is_some(),
+                    window,
+                    action_width,
+                    actions,
+                    corner_title,
+                    source_filter: (!self.batch_mode && self.display.value.show_source_app)
+                        .then(|| cx.weak_entity()),
+                },
+                cx,
+            )
+            .children(overlay);
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
         let drag_enabled = !self.reorder_pending
             && !self.history.loading

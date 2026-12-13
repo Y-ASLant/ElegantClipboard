@@ -101,6 +101,7 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
         card_density: CardDensity::Compact,
         card_max_lines: 5,
         pin_marker_style: PinMarkerStyle::SideBars,
+        action_bar_position: CardActionBarPosition::TopRight,
         show_time: false,
         time_format: TimeFormat::Relative,
         show_char_count: false,
@@ -135,6 +136,7 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
         DisplayPreference {
             card_density: CardDensity::Compact,
             pin_marker_style: PinMarkerStyle::Swallowtail,
+            action_bar_position: CardActionBarPosition::Bottom,
             ..DisplayPreference::default()
         }
     );
@@ -318,6 +320,46 @@ fn audio_preferences_survive_restart_and_recover_invalid_values() -> Result<()> 
     assert_eq!(preferences.audio()?, audio);
     SettingsRepository::new(&db).set(AUDIO_KEY, "invalid")?;
     assert_eq!(preferences.audio()?, AudioPreference::default());
+    Ok(())
+}
+
+#[test]
+fn notifications_load_partial_settings_and_fall_back_on_invalid_data() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = Database::new(directory.path().join("clipboard.db"))?;
+    let settings = SettingsRepository::new(&db);
+    let preferences = Preferences::new(&db);
+    settings.set(
+        NOTIFICATIONS_KEY,
+        r#"{"copy":true,"errors":false,"position":"top_left","style":"compact"}"#,
+    )?;
+    assert_eq!(
+        preferences.snapshot()?.notifications,
+        NotificationPreference {
+            copy: true,
+            errors: false,
+            position: NotificationPosition::TopLeft,
+            style: NotificationStyle::Compact,
+            ..Default::default()
+        }
+    );
+    preferences.reset_application_settings()?;
+    assert_eq!(
+        preferences.notifications()?,
+        NotificationPreference::default()
+    );
+
+    for invalid in [
+        r#"{"copy":true,"duration_secs":4}"#,
+        r#"{"copy":true,"style":"unknown"}"#,
+        "invalid",
+    ] {
+        settings.set(NOTIFICATIONS_KEY, invalid)?;
+        assert_eq!(
+            preferences.notifications()?,
+            NotificationPreference::default()
+        );
+    }
     Ok(())
 }
 

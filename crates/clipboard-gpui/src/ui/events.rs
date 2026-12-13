@@ -115,8 +115,8 @@ impl ClipboardView {
                 id,
                 purpose,
                 clipboard_sequence,
-                message,
-            } => self.apply_copied(id, purpose, clipboard_sequence, message, window, cx),
+                warning,
+            } => self.apply_copied(id, purpose, clipboard_sequence, warning, window, cx),
             Event::Merged {
                 purpose,
                 clipboard_sequence,
@@ -305,6 +305,7 @@ impl ClipboardView {
             }
             Event::DisplaySaved(result) => self.apply_display_saved(result, window, cx),
             Event::AudioSaved(result) => self.apply_audio_saved(result),
+            Event::NotificationsSaved(result) => self.apply_notifications_saved(result, cx),
             Event::TodoPreferenceSaved(result) => {
                 self.apply_todo_preference_saved(result, window, cx)
             }
@@ -568,7 +569,6 @@ mod tests {
 
     #[test]
     fn partial_format_status_notifies_as_an_error_and_visible_favorites_stay_quiet() {
-        assert_eq!(status_feedback("部分原生格式未写回：CF_HTML"), Some(true));
         assert_eq!(
             status_feedback("部分原生格式未保存：Foo（太大）"),
             Some(true)

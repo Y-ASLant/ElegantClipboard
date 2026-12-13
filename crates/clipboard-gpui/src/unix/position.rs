@@ -17,17 +17,69 @@ fn position_native(window: &Window, mode: WindowPositionPreference) -> Result<bo
     use anyhow::Context;
     use x11rb::{
         connection::Connection,
-        protocol::{
-            randr::ConnectionExt as _,
-            xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt},
-        },
+        protocol::xproto::{ConfigureWindowAux, ConnectionExt},
     };
     let id = super::window::window_id(window)
         .context("Wayland 由合成器管理窗口位置；请使用保持位置 / Wayland controls window placement; use Keep position")? as u32;
     let (connection, screen) = x11rb::connect(None)?;
     let root = connection.setup().roots[screen].root;
-    let pointer = connection.query_pointer(root)?.reply()?;
     let geometry = connection.get_geometry(id)?.reply()?;
+    let PointerArea { cursor, work } = pointer_area(&connection, root)?;
+    let original = (i32::from(geometry.width), i32::from(geometry.height));
+    let (width, height) = crate::popup_geometry::fit_window_size(work, original.0, original.1);
+    let resized = (width, height) != original;
+    // FollowCursor / ScreenCenter 与 Windows 共用 placement；FixedPosition 已提前返回。
+    let (x, y) = crate::popup_geometry::placement(mode, cursor, work, width, height);
+    let mut aux = ConfigureWindowAux::new().x(x).y(y);
+    if resized {
+        aux = aux.width(width as u32).height(height as u32);
+    }
+    connection.configure_window(id, &aux)?.check()?;
+    connection.flush()?;
+    Ok(resized)
+}
+
+#[cfg(target_os = "linux")]
+struct PointerArea {
+    cursor: (i32, i32),
+    work: (i32, i32, i32, i32),
+}
+
+/// An X screen can span multiple monitors. GPUI reports its size in logical
+/// pixels; RandR and the current desktop's work area use root-window pixels.
+#[cfg(target_os = "linux")]
+pub(crate) fn popup_monitor(
+    display: &dyn gpui_kit::PlatformDisplay,
+) -> Result<(gpui_kit::Bounds<gpui_kit::Pixels>, f32)> {
+    use anyhow::Context;
+    use gpui_kit::{Bounds, point, px, size};
+    use x11rb::connection::Connection;
+
+    let (connection, _) = x11rb::connect(None)?;
+    let screen = connection
+        .setup()
+        .roots
+        .get(u64::from(display.id()) as usize)
+        .context("无法取得 X11 屏幕")?;
+    let (left, top, right, bottom) = pointer_area(&connection, screen.root)?.work;
+    let scale = f32::from(screen.width_in_pixels) / f32::from(display.bounds().size.width);
+    let logical = |value: i32| px(value as f32 / scale);
+    let bounds = Bounds::new(
+        point(logical(left), logical(top)),
+        size(logical(right - left), logical(bottom - top)),
+    );
+    Ok((bounds, scale))
+}
+
+#[cfg(target_os = "linux")]
+fn pointer_area(connection: &impl x11rb::connection::Connection, root: u32) -> Result<PointerArea> {
+    use anyhow::Context;
+    use x11rb::protocol::{
+        randr::ConnectionExt as _,
+        xproto::{AtomEnum, ConnectionExt},
+    };
+
+    let pointer = connection.query_pointer(root)?.reply()?;
     let monitors = connection.randr_get_monitors(root, true)?.reply()?;
     let cursor = (i32::from(pointer.root_x), i32::from(pointer.root_y));
     let monitor = monitors
@@ -70,19 +122,10 @@ fn position_native(window: &Window, mode: WindowPositionPreference) -> Result<bo
         right = right.min((x as i32).saturating_add(width as i32));
         bottom = bottom.min((y as i32).saturating_add(height as i32));
     }
-    let original = (i32::from(geometry.width), i32::from(geometry.height));
-    let work = (left, top, right, bottom);
-    let (width, height) = crate::popup_geometry::fit_window_size(work, original.0, original.1);
-    let resized = (width, height) != original;
-    // FollowCursor / ScreenCenter 与 Windows 共用 placement；FixedPosition 已提前返回。
-    let (x, y) = crate::popup_geometry::placement(mode, cursor, work, width, height);
-    let mut aux = ConfigureWindowAux::new().x(x).y(y);
-    if resized {
-        aux = aux.width(width as u32).height(height as u32);
-    }
-    connection.configure_window(id, &aux)?.check()?;
-    connection.flush()?;
-    Ok(resized)
+    Ok(PointerArea {
+        cursor,
+        work: (left, top, right, bottom),
+    })
 }
 
 #[cfg(target_os = "macos")]

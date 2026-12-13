@@ -3,7 +3,7 @@ use super::settings_common::{choice_tabs, owner_state};
 use super::settings_fields::{multi_toggle, segments, settings_field, settings_form};
 use super::settings_kit::tiles_item;
 use super::*;
-use clipboard_core::preferences::{CardCornerPreference, PinMarkerStyle};
+use clipboard_core::preferences::{CardActionBarPosition, CardCornerPreference, PinMarkerStyle};
 use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
 
@@ -324,7 +324,9 @@ impl SettingsWindowView {
         let pending = state.display.pending;
         let preview_lines = self.preview_lines.control();
         let preview_label = ("卡片预览行数", "Card preview lines");
+        let position_label = ("操作栏位置", "Action bar position");
         let owner = self.owner.clone();
+        let position_owner = owner.clone();
         vec![
             tiles_item(
                 &[
@@ -415,14 +417,61 @@ impl SettingsWindowView {
                     }
                 },
             ),
-            tiles_item(&[preview_label.0, preview_label.1], move |options, _, _| {
-                let label = tr(language, preview_label.0, preview_label.1);
-                settings_form(options).child(
-                    settings_field()
-                        .label(label)
-                        .child(preview_lines(options, label)),
-                )
-            })
+            tiles_item(
+                &[
+                    preview_label.0,
+                    preview_label.1,
+                    position_label.0,
+                    position_label.1,
+                    "悬停操作栏",
+                    "Hover actions",
+                    "底部",
+                    "Bottom",
+                    "右上角",
+                    "Top right",
+                ],
+                move |options, _, cx| {
+                    let label = tr(language, preview_label.0, preview_label.1);
+                    let owner = position_owner.clone();
+                    settings_form(options)
+                        .child(
+                            settings_field()
+                                .label(label)
+                                .child(preview_lines(options, label)),
+                        )
+                        .child(
+                            settings_field()
+                                .label(tr(language, position_label.0, position_label.1))
+                                .child(segments(
+                                    "settings-card-action-position",
+                                    [
+                                        (
+                                            CardActionBarPosition::Bottom,
+                                            tr(language, "底部", "Bottom"),
+                                        ),
+                                        (
+                                            CardActionBarPosition::TopRight,
+                                            tr(language, "右上角", "Top right"),
+                                        ),
+                                    ],
+                                    display.action_bar_position,
+                                    pending || options.is_disabled(),
+                                    cx,
+                                    move |action_bar_position, cx| {
+                                        let _ = owner.update(cx, |owner, cx| {
+                                            owner.save_display(
+                                                DisplayPreference {
+                                                    action_bar_position,
+                                                    ..owner.display.value
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )),
+                        )
+                },
+            )
             .disabled(pending),
             tiles_item(
                 &["时间格式", "Time format", "来源显示", "Source display"],

@@ -9,7 +9,7 @@ pub(super) async fn present(
     let Some((main, existing)) = cx.update(|cx| {
         let view = owner.read(cx);
         if let Some(message) = view.main_hide_blocker(cx) {
-            ClipboardView::show_desktop_notice(message, cx);
+            Notice::Error.show_desktop_notice(message, cx);
             return None;
         }
         Some((view.main_window, view.settings_window))

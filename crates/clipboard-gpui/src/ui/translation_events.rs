@@ -271,7 +271,7 @@ impl ClipboardView {
                     }
                 }
             }
-            Err(error) => Self::show_desktop_notice(error.to_string(), cx),
+            Err(error) => Notice::Error.show_desktop_notice(error.to_string(), cx),
         }
         cx.notify();
     }
@@ -315,7 +315,7 @@ impl ClipboardView {
                 translated,
             }))
         {
-            Self::show_desktop_notice(error.to_string(), cx);
+            Notice::Error.show_desktop_notice(error.to_string(), cx);
         }
     }
 
@@ -342,7 +342,7 @@ impl ClipboardView {
                         self.translation.revision = self.translation.revision.wrapping_add(1);
                         self.translation.settings_error = None;
                         self.translation.test_error = None;
-                        Self::show_desktop_notice(
+                        Notice::Activity.show_desktop_notice(
                             tr(
                                 self.language,
                                 "翻译设置已保存",
@@ -412,7 +412,7 @@ impl ClipboardView {
                 } else if destination == TranslationDestination::Test {
                     self.translation.test_error = result.err();
                     if self.translation.test_error.is_none() {
-                        Self::show_desktop_notice(
+                        Notice::Activity.show_desktop_notice(
                             tr(self.language, "翻译测试成功", "Translation test succeeded"),
                             cx,
                         );
@@ -429,15 +429,14 @@ impl ClipboardView {
                         Err(error) => TranslationStatus::Failed(error),
                     };
                 } else if let Err(error) = result {
-                    Self::show_desktop_notice(translation_error(self.language, error), cx);
+                    Notice::Error.show_desktop_notice(translation_error(self.language, error), cx);
                 }
             }
-            TranslationEvent::Copied(result) => Self::show_desktop_notice(
-                result
-                    .err()
-                    .unwrap_or_else(|| tr(self.language, "已复制文本", "Text copied").into()),
-                cx,
-            ),
+            TranslationEvent::Copied(result) => match result {
+                Ok(()) => Notice::Copy
+                    .show_desktop_notice(tr(self.language, "已复制文本", "Text copied"), cx),
+                Err(error) => Notice::Error.show_desktop_notice(error, cx),
+            },
         }
         true
     }

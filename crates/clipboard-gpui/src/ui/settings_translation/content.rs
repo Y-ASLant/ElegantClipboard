@@ -1,6 +1,6 @@
-use super::super::settings_common::{form_control, owner_state, settings_description};
+use super::super::settings_common::{form_control, owner_state};
 use super::super::settings_fields::{
-    add_setting_keywords, segments, settings_actions, settings_field, settings_form,
+    add_setting_keywords, responsive_row, segments, settings_field, settings_form,
     settings_primary_button,
 };
 use super::super::translation_events::{TranslationUi, translation_error};
@@ -8,11 +8,20 @@ use super::super::*;
 use super::{Field, TranslationForm, proxy_label};
 use clipboard_platform::translation::{TranslationProvider, selection_supported};
 use clipboard_platform::{TranslationSource, http_proxy::ProxyMode};
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{
     input::InputContentType,
     select::Select,
     setting::{SettingField, SettingItem},
 };
+
+fn translation_row() -> Div {
+    h_flex()
+        .min_w_0()
+        .gap(px(visual::SPACE_2))
+        .text_sm()
+        .whitespace_nowrap()
+}
 
 impl SettingsWindowView {
     pub(in crate::ui) fn settings_translation_toggle_items(
@@ -220,9 +229,14 @@ impl SettingsWindowView {
                     .aria_label(label)
                     .disabled(options.is_disabled())
                     .map(|input| field.size_control(input, options.layout()))
+                    .when(
+                        matches!(field, Field::Endpoint(_) | Field::DeepLxEndpoint),
+                        |input| input.content_type(InputContentType::Url),
+                    )
                     .when(field.masked(), |input| {
                         input.content_type(InputContentType::Password)
                     })
+                    .when(field.is_api_key(), |input| input.mask_toggle())
             }),
         )
         .disabled(saving)
@@ -258,7 +272,9 @@ impl SettingsWindowView {
         } else {
             None
         };
-        let shortcut = self.translation.selection_shortcut.clone();
+        let shortcut = SharedString::from(self.translation.selection_shortcut.as_str());
+        let full_title = label(title.0, title.1);
+        let short_title = label("快捷键", "Shortcut");
         let record_label = if listening {
             label("取消录制", "Cancel recording")
         } else {
@@ -268,69 +284,104 @@ impl SettingsWindowView {
         let unset = label("未设置", "Not set");
         let panel = self.shortcut_listen_renderer("translation-shortcut-recorder", language, cx);
         let settings = cx.weak_entity();
-        self.setting(
-            title,
-            SettingField::render(move |options, _, cx| {
-                let record = settings.clone();
-                let clear = settings.clone();
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .flex_wrap()
-                            .child(shortcut_binding_display(&shortcut, unset))
-                            .child(
-                                ButtonGroup::new("translation-shortcut-actions")
-                                    .small()
-                                    .disabled(options.is_disabled())
-                                    .child(
-                                        Button::new("translation-shortcut-record")
-                                            .outline()
-                                            .label(record_label)
-                                            .on_click(move |_, window, cx| {
-                                                let _ = record.update(cx, |view, cx| {
-                                                    if view.translation_shortcut_listening() {
-                                                        view.cancel_shortcut_edit(cx);
-                                                    } else {
-                                                        view.shortcut_editing =
-                                                            Some(ShortcutTarget::Translation);
-                                                        view.start_shortcut_recording(window, cx);
-                                                    }
-                                                });
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new("translation-shortcut-clear")
-                                            .ghost()
-                                            .label(clear_label)
-                                            .disabled(shortcut.trim().is_empty())
-                                            .on_click(move |_, _, cx| {
-                                                let _ = clear.update(cx, |view, cx| {
-                                                    view.translation.selection_shortcut.clear();
-                                                    if view.shortcut_editing
-                                                        == Some(ShortcutTarget::Translation)
-                                                    {
-                                                        view.cancel_shortcut_edit(cx);
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }),
-                                    ),
-                            ),
-                    )
-                    .when(listening, |body| body.child(panel(cx)))
-                    .when_some(shortcut_error.clone(), |body, error| {
-                        body.child(
-                            Alert::error("translation-shortcut-error", error)
-                                .small()
-                                .whitespace_normal(),
-                        )
+        SettingItem::render(move |options, window, cx| {
+            let record = settings.clone();
+            let clear = settings.clone();
+            let empty = shortcut.trim().is_empty();
+            let rem = window.rem_size();
+            // Reserve space for the current Kbd before expanding the title and buttons.
+            let binding_width = if empty {
+                visual::toolbar_text_width(unset.into(), rem * 0.875, window, cx)
+            } else {
+                visual::toolbar_text_width(shortcut.clone(), rem * 0.75, window, cx) + rem * 0.5
+            };
+            let full_width = binding_width
+                + px(2. * visual::SPACE_2)
+                + rem
+                    * match language {
+                        LanguagePreference::Chinese => 16.,
+                        LanguagePreference::English => 26.,
+                    };
+            let (row, compact) = responsive_row(
+                "translation-shortcut-row",
+                translation_row(),
+                full_width,
+                window,
+                cx,
+            );
+            let action = |id: &'static str, caption: &'static str, icon: Icon| {
+                form_control(Button::new(id), options.size())
+                    .accessibility_label(caption)
+                    .when(compact, |button| {
+                        button
+                            .w(px(visual::CONTROL_HEIGHT))
+                            .icon(icon)
+                            .tooltip(caption)
                     })
-            }),
-        )
-        .layout(Axis::Vertical)
+                    .when(!compact, |button| button.label(caption))
+            };
+            let record_icon = if listening {
+                KitIcon::X
+            } else {
+                KitIcon::Keyboard
+            };
+            let buttons = ButtonGroup::new("translation-shortcut-actions")
+                .ml_auto()
+                .flex_none()
+                .outline()
+                .disabled(options.is_disabled())
+                .child(
+                    action(
+                        "translation-shortcut-record",
+                        record_label,
+                        Icon::new(record_icon),
+                    )
+                    .on_click(move |_, window, cx| {
+                        let _ = record.update(cx, |view, cx| {
+                            if view.translation_shortcut_listening() {
+                                view.cancel_shortcut_edit(cx);
+                            } else {
+                                view.shortcut_editing = Some(ShortcutTarget::Translation);
+                                view.start_shortcut_recording(window, cx);
+                            }
+                        });
+                    }),
+                )
+                .child(
+                    action(
+                        "translation-shortcut-clear",
+                        clear_label,
+                        Icon::new(IconName::Delete),
+                    )
+                    .disabled(empty)
+                    .on_click(move |_, _, cx| {
+                        let _ = clear.update(cx, |view, cx| {
+                            view.translation.selection_shortcut.clear();
+                            if view.shortcut_editing == Some(ShortcutTarget::Translation) {
+                                view.cancel_shortcut_edit(cx);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                );
+            v_flex()
+                .w_full()
+                .gap(px(visual::SPACE_2))
+                .child(
+                    row.child(if compact { short_title } else { full_title })
+                        .child(shortcut_binding_display(&shortcut, unset))
+                        .child(buttons),
+                )
+                .when(listening, |body| body.child(panel(cx)))
+                .when_some(shortcut_error.clone(), |body, error| {
+                    body.child(
+                        Alert::error("translation-shortcut-error", error)
+                            .small()
+                            .whitespace_normal(),
+                    )
+                })
+        })
+        .keywords([title.0, title.1])
         .disabled(saving)
     }
 
@@ -340,7 +391,8 @@ impl SettingsWindowView {
         shortcuts_pending: bool,
         cx: &Context<Self>,
     ) -> SettingItem {
-        let label = |zh, en| tr(self.language, zh, en);
+        let language = self.language;
+        let label = |zh, en| tr(language, zh, en);
         let busy = state.busy();
         let dirty = self.translation.dirty(&state.config, cx);
         let listening = self.translation_shortcut_listening();
@@ -353,11 +405,11 @@ impl SettingsWindowView {
             )
         });
         let status = if state.saving {
-            Some(label("正在保存翻译设置…", "Saving translation settings…"))
+            Some(label("保存中…", "Saving…"))
         } else if busy {
-            Some(label("正在翻译…", "Translating…"))
+            Some(label("翻译中…", "Translating…"))
         } else if dirty {
-            Some(label("未保存", "Unsaved changes"))
+            Some(label("未保存", "Unsaved"))
         } else {
             None
         };
@@ -366,17 +418,58 @@ impl SettingsWindowView {
             "Send “Hello” to the translation provider",
         );
         let save_label = label("保存翻译设置", "Save translation settings");
+        let short_save = label("保存", "Save");
         let test_label = label("测试翻译", "Test translation");
         let settings = cx.weak_entity();
-        SettingItem::render(move |options, _, cx| {
+        SettingItem::render(move |options, window, cx| {
             let save = settings.clone();
             let test = settings.clone();
+            let full_width = window.rem_size()
+                * match language {
+                    LanguagePreference::Chinese => 18.,
+                    LanguagePreference::English => 28.,
+                };
+            let (row, compact) = responsive_row(
+                "translation-action-row",
+                translation_row(),
+                full_width,
+                window,
+                cx,
+            );
             v_flex()
                 .w_full()
-                .gap_2()
-                .when_some(status, |body, status| {
-                    body.child(settings_description(status, cx))
-                })
+                .gap(px(visual::SPACE_2))
+                .child(
+                    row.child(
+                        form_control(Button::new("translation-test").outline(), options.size())
+                            .label(test_label)
+                            .tooltip(test_hint)
+                            .disabled(busy || dirty || listening)
+                            .on_click(move |_, _, cx| {
+                                let _ = test.update(cx, |view, cx| view.test_translation_form(cx));
+                            }),
+                    )
+                    .when_some(status, |row, status| {
+                        row.child(div().text_color(cx.theme().muted_foreground).child(status))
+                    })
+                    .child(
+                        form_control(
+                            settings_primary_button(
+                                "translation-save",
+                                busy || shortcuts_pending || !dirty || listening,
+                                cx,
+                            ),
+                            options.size(),
+                        )
+                        .ml_auto()
+                        .accessibility_label(save_label)
+                        .label(if compact { short_save } else { save_label })
+                        .when(compact, |button| button.tooltip(save_label))
+                        .on_click(move |_, _, cx| {
+                            let _ = save.update(cx, |view, cx| view.save_translation_form(cx));
+                        }),
+                    ),
+                )
                 .when_some(save_error.clone(), |body, error| {
                     body.child(
                         Alert::error("translation-save-error", error)
@@ -391,35 +484,6 @@ impl SettingsWindowView {
                             .whitespace_normal(),
                     )
                 })
-                .child(
-                    settings_actions()
-                        .w_full()
-                        .child(
-                            form_control(Button::new("translation-test").outline(), options.size())
-                                .label(test_label)
-                                .tooltip(test_hint)
-                                .disabled(busy || dirty || listening)
-                                .on_click(move |_, _, cx| {
-                                    let _ =
-                                        test.update(cx, |view, cx| view.test_translation_form(cx));
-                                }),
-                        )
-                        .child(
-                            form_control(
-                                settings_primary_button(
-                                    "translation-save",
-                                    busy || shortcuts_pending || !dirty || listening,
-                                    cx,
-                                ),
-                                options.size(),
-                            )
-                            .ml_auto()
-                            .label(save_label)
-                            .on_click(move |_, _, cx| {
-                                let _ = save.update(cx, |view, cx| view.save_translation_form(cx));
-                            }),
-                        ),
-                )
         })
         .keywords([
             "保存翻译设置",

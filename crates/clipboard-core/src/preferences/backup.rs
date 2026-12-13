@@ -17,9 +17,15 @@ pub(crate) const WEBDAV_KEYS: &[&str] = &[
     DISPLAY_KEY,
     FONT_KEY,
     AUDIO_KEY,
+    NOTIFICATIONS_KEY,
     TODO_KEY,
     WINDOW_EFFECT_KEY,
 ];
+
+pub(crate) fn valid_webdav_value(key: &str, value: &str) -> bool {
+    key != NOTIFICATIONS_KEY
+        || serde_json::from_str::<NotificationPreference>(value).is_ok_and(|pref| pref.valid())
+}
 
 // Only consumed preferences belong in portable backups.
 // A gpui_ prefix alone does not authorize an obsolete or unknown key.
@@ -54,6 +60,7 @@ const BACKUP_KEYS: &[&str] = &[
     APP_FILTER_KEY,
     ONBOARDING_COMPLETED_KEY,
     AUDIO_KEY,
+    NOTIFICATIONS_KEY,
     TODO_KEY,
     WINDOW_EFFECT_KEY,
     RETENTION_KEY,

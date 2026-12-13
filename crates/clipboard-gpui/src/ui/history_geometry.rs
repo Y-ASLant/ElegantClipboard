@@ -97,6 +97,41 @@ pub(super) struct MeasuredRow {
     pub inline_height: Pixels,
 }
 
+/// Only the visible title reflows on hover. The list keeps its measured row height.
+pub(super) struct TitleLayout {
+    pub top: Pixels,
+    pub right: Pixels,
+    pub lines: u8,
+}
+
+impl MeasuredRow {
+    pub(super) fn fit_corner_bar(
+        &self,
+        bar_width: Pixels,
+        font: Pixels,
+        image: bool,
+    ) -> TitleLayout {
+        let right = bar_width + px(visual::SPACE_1);
+        if image && self.width < right + font * 4. {
+            // A thumbnail already provides vertical room for at least one line below the bar.
+            let top = px(visual::CONTROL_HEIGHT_COMPACT - visual::SPACE_1 / 2.);
+            let covered =
+                (f32::from(top) / (f32::from(font) * visual::COPY_LINE_HEIGHT)).ceil() as u8;
+            TitleLayout {
+                top,
+                right: px(0.),
+                lines: self.lines.saturating_sub(covered).max(1),
+            }
+        } else {
+            TitleLayout {
+                top: px(0.),
+                right,
+                lines: self.lines,
+            }
+        }
+    }
+}
+
 /// Snapshot replies can arrive outside render. Use this window's shaping cache,
 /// and keep measurements only for rows whose metadata is still resident.
 pub(super) struct HistoryLayout {
@@ -323,6 +358,27 @@ mod tests {
         assert_eq!(body_height(1, px(14.), thumbnail, true), thumbnail);
         assert!((body_height(3, px(14.), thumbnail, true) - 4. * line).abs() < 0.001);
         assert!((body_height(3, px(14.), thumbnail, false) - 3. * line).abs() < 0.001);
+    }
+
+    #[test]
+    fn narrow_image_title_fits_below_the_corner_actions_without_growing_the_card() {
+        let font = px(18.);
+        let bar_width = px(106.);
+        let thumbnail = visual::thumbnail_size(CardDensity::Compact);
+        let mut row = super::MeasuredRow {
+            width: px(120.),
+            lines: 1,
+            ..Default::default()
+        };
+        let narrow = row.fit_corner_bar(bar_width, font, true);
+        let bar_bottom = px(visual::CONTROL_HEIGHT_COMPACT - visual::SPACE_1);
+        assert!(narrow.top >= bar_bottom);
+        assert!(narrow.top + font * visual::COPY_LINE_HEIGHT <= px(thumbnail.1));
+        assert_eq!(narrow.lines, 1);
+        row.width = px(300.);
+        let wide = row.fit_corner_bar(bar_width, font, true);
+        assert_eq!(wide.top, px(0.));
+        assert!(wide.right >= bar_width);
     }
 
     #[test]

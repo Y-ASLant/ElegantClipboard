@@ -249,6 +249,7 @@ pub(super) enum CardSurface<'a> {
         window: &'a Window,
         action_width: Pixels,
         actions: Option<AnyElement>,
+        corner_title: Option<history_geometry::TitleLayout>,
         source_filter: Option<WeakEntity<ClipboardView>>,
     },
     Drag(Option<&'static str>),
@@ -327,14 +328,14 @@ impl HistoryCardSnapshot {
             })
     }
 
-    fn content_text(&self, cx: &App) -> Div {
+    fn content_text(&self, lines: u8, cx: &App) -> Div {
         let font = &crate::design_system::active_fonts(cx).card;
         let text = div()
             .min_w_0()
             .font_family(font.family.clone())
             .text_size(font.size)
             .line_height(relative(visual::COPY_LINE_HEIGHT))
-            .line_clamp(self.display.card_max_lines as usize)
+            .line_clamp(usize::from(lines))
             .text_ellipsis()
             .text_color(if self.file_warning {
                 cx.theme().danger
@@ -396,17 +397,31 @@ impl HistoryCardSnapshot {
         let pin = self
             .is_pinned
             .then(|| PinMarker::new(self.display.pin_marker_style, cx));
-        let body = div().min_w_0().overflow_hidden().flex().items_start();
+        let title = match &surface {
+            CardSurface::History {
+                corner_title: Some(layout),
+                ..
+            } => div()
+                .min_w_0()
+                .pt(layout.top)
+                .pr(layout.right)
+                .child(self.content_text(layout.lines, cx)),
+            _ => self.content_text(self.display.card_max_lines, cx),
+        };
+        let body = div()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .flex()
+            .items_start();
         // The summary stays on its own row. Beside a thumbnail it wraps mid-token
         // ("今天 20" / "24 · 文件") once the source name takes the remaining width.
         let body = if media_layout {
             body.gap(px(visual::SPACE_3))
                 .child(self.media_visual(preview, cx))
-                .child(self.content_text(cx).flex_1().overflow_hidden())
+                .child(title.flex_1().overflow_hidden())
         } else {
-            body.flex_1()
-                .min_h_0()
-                .child(self.content_text(cx).flex_1())
+            body.flex_1().child(title.flex_1())
         };
         div()
             .h_full()

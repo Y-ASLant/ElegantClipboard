@@ -29,7 +29,7 @@ impl ContentEditorWindow {
         }) {
             if image.bytes.len() > clipboard_core::MAX_IMAGE_BYTES {
                 input.update(cx, |state, cx| state.apply_paste(request, None, cx));
-                ClipboardView::show_desktop_notice(
+                Notice::Error.show_desktop_notice(
                     tr(
                         self.language,
                         "图片超过 50 MiB，未插入",
@@ -108,7 +108,7 @@ impl ContentEditorWindow {
         match inserted {
             Ok(skipped) => {
                 if skipped > 0 {
-                    ClipboardView::show_desktop_notice(
+                    Notice::Error.show_desktop_notice(
                         tr(
                             self.language,
                             "已插入图片，其余文件不受支持",
@@ -121,7 +121,7 @@ impl ContentEditorWindow {
                     self.save(window, cx);
                 }
             }
-            Err(error) => ClipboardView::show_desktop_notice(
+            Err(error) => Notice::Error.show_desktop_notice(
                 format!(
                     "{}: {error:#}",
                     tr(self.language, "未插入图片", "Image not inserted")
@@ -152,7 +152,7 @@ impl ContentEditorWindow {
                 Ok(Ok(Some(paths))) => {
                     let state = input.read(cx);
                     if state.revision() != target.0 || state.selection() != &target.1 {
-                        ClipboardView::show_desktop_notice(
+                        Notice::Error.show_desktop_notice(
                             tr(
                                 this.language,
                                 "编辑位置已变化，请重新选择图片",
@@ -165,14 +165,14 @@ impl ContentEditorWindow {
                     this.drop_files(&ExternalPaths(paths.into_iter().collect()), window, cx);
                 }
                 Ok(Ok(None)) => {}
-                Ok(Err(error)) => ClipboardView::show_desktop_notice(
+                Ok(Err(error)) => Notice::Error.show_desktop_notice(
                     format!(
                         "{}: {error}",
                         tr(this.language, "无法选择图片", "Could not select images")
                     ),
                     cx,
                 ),
-                Err(_) => ClipboardView::show_desktop_notice(
+                Err(_) => Notice::Error.show_desktop_notice(
                     tr(
                         this.language,
                         "图片选择已中断",

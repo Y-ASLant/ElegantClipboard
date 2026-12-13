@@ -38,26 +38,42 @@ pub(super) fn show_due_reminders(
     language: LanguagePreference,
     cx: &App,
 ) {
-    cx.background_executor()
-        .spawn(async move {
-            let title = tr(language, "待办提醒", "TODO reminder");
-            for reminder in reminders {
-                let excerpt = markdown_excerpt(&reminder.text);
-                let message = if excerpt.is_empty() {
-                    Cow::Borrowed(tr(
-                        language,
-                        "待办已到提醒时间",
-                        "A TODO is due for a reminder",
-                    ))
-                } else {
-                    truncate_excerpt(excerpt, 100)
-                };
-                if let Err(error) = clipboard_platform::notification::show(title, &message) {
-                    tracing::warn!(id = reminder.id, %error, "Could not show TODO reminder");
-                }
+    let settings = cx.global::<desktop_notice::DesktopNotices>().0;
+    if !settings.enabled || !settings.reminders {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let mut reminders = reminders.into_iter().peekable();
+        while let Some(reminder) = reminders.next() {
+            let excerpt = markdown_excerpt(&reminder.text);
+            let message = if excerpt.is_empty() {
+                Cow::Borrowed(tr(
+                    language,
+                    "待办已到提醒时间",
+                    "A TODO is due for a reminder",
+                ))
+            } else {
+                truncate_excerpt(excerpt, 100)
+            };
+            let settings = cx.update(|cx| {
+                Notice::Reminder(language).show_desktop_notice(message, cx);
+                cx.global::<desktop_notice::DesktopNotices>().0
+            });
+            if !settings.enabled || !settings.reminders {
+                break;
             }
-        })
-        .detach();
+            // A custom desktop popup replaces its predecessor. Give each
+            // reminder in the same batch a full turn on screen.
+            if reminders.peek().is_some()
+                && settings.style != clipboard_core::preferences::NotificationStyle::System
+            {
+                cx.background_executor()
+                    .timer(Duration::from_secs(settings.duration_secs.into()))
+                    .await;
+            }
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

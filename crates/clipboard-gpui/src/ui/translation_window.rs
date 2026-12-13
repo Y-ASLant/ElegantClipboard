@@ -347,7 +347,7 @@ impl ClipboardView {
         }
         let Some(handle) = handle else {
             self.translation.document = None;
-            Self::show_desktop_notice(
+            Notice::Error.show_desktop_notice(
                 tr(
                     self.language,
                     "无法打开翻译窗口",

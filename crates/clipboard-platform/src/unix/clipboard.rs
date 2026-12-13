@@ -152,18 +152,15 @@ impl Worker {
         let clipboard_sequence =
             write_verified(&self.clipboard, contents, &mut state.ignored_sequence)?;
         drop(state);
-        let message = match mode {
-            CopyMode::Html => "HTML 已复制",
-            CopyMode::Rtf => "RTF 已复制",
-            CopyMode::Transform(_) => "转换后的文本已复制",
-            _ if rich => "富文本已复制",
-            _ => "内容已复制",
-        };
+        let warning = (mode == CopyMode::Original
+            && matches!(item.content_type.as_str(), "html" | "rtf")
+            && !rich)
+            .then(|| "富文本格式未写回，已按纯文本复制".into());
         self.send_event(Event::Copied {
             id,
             purpose,
             clipboard_sequence,
-            message: message.into(),
+            warning,
         })?;
         self.remember_paste_stash(purpose.request_id(), clipboard_sequence, stash);
         Ok(())

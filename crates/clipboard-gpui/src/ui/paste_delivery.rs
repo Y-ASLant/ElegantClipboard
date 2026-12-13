@@ -102,15 +102,7 @@ impl ClipboardView {
                                 ) {
                                     sound::play(Sound::Paste);
                                 }
-                                this.set_feedback_message(
-                                    tr(
-                                        this.language,
-                                        "已发送粘贴快捷键，请检查目标应用",
-                                        "Paste shortcut sent; check the target app.",
-                                    )
-                                    .into(),
-                                );
-                                this.is_error = false;
+                                this.paste_delivered(request_id, cx);
                                 this.send(
                                     Command::RestoreStashedClipboard {
                                         request_id,
@@ -122,7 +114,6 @@ impl ClipboardView {
                                 {
                                     this.send(Command::BumpToTop(id), cx);
                                 }
-                                this.sequence_paste_delivered(request_id, cx);
                             }
                             Err(error) => {
                                 this.interrupt_paste_except(None);

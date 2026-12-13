@@ -1,7 +1,10 @@
 use super::*;
 use clipboard_core::{
     MAX_TEXT_BYTES,
-    preferences::{HotkeyPreference, ThemePreference},
+    preferences::{
+        HotkeyPreference, NotificationPosition, NotificationPreference, NotificationStyle,
+        ThemePreference,
+    },
 };
 
 #[test]
@@ -146,6 +149,42 @@ fn paste_shortcuts_save_atomically_and_reject_window_hotkey_conflicts() -> Resul
     drop(service);
     let (reopened, _) = Service::start(Some(directory.path().to_owned()), false)?;
     assert_eq!(reopened.initial_preferences.paste_shortcuts, shortcuts);
+    Ok(())
+}
+
+#[test]
+fn notifications_reject_invalid_durations_and_keep_the_last_save_on_restart() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let start = || Service::start(Some(directory.path().to_owned()), false);
+    let (service, events) = start()?;
+    next_snapshot(&events, 0);
+    let saved = NotificationPreference {
+        copy: true,
+        paste: false,
+        reminders: false,
+        style: NotificationStyle::Compact,
+        position: NotificationPosition::BottomCenter,
+        duration_secs: 5,
+        ..Default::default()
+    };
+    service.send(Command::SetNotifications(saved))?;
+    assert!(matches!(
+        next_event(&events),
+        Event::NotificationsSaved(Ok(actual)) if actual == saved
+    ));
+    for duration_secs in [0, 1, 4, 6, u8::MAX] {
+        service.send(Command::SetNotifications(NotificationPreference {
+            duration_secs,
+            ..Default::default()
+        }))?;
+        assert!(matches!(
+            next_event(&events),
+            Event::NotificationsSaved(Err(_))
+        ));
+    }
+    drop(service);
+    let (reopened, _) = start()?;
+    assert_eq!(reopened.initial_preferences.notifications, saved);
     Ok(())
 }
 

@@ -125,7 +125,7 @@ impl ClipboardView {
         }
     }
 
-    /// Inline in the metadata row, never over the title or the thumbnail.
+    /// Return the button strip's width even when hidden so the footer stays stable.
     pub(super) fn render_row_action_bar(
         &self,
         item: &DbClipboardItem,

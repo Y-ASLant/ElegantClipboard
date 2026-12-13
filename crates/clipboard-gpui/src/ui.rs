@@ -4,6 +4,8 @@ mod content;
 mod content_editor;
 mod copy_flash;
 mod data_import;
+mod desktop_notice;
+mod desktop_popup;
 mod diagnostics_events;
 mod drag;
 mod drag_visual;
@@ -68,6 +70,7 @@ mod settings_general;
 mod settings_hover;
 mod settings_kit;
 mod settings_layout;
+mod settings_notifications;
 mod settings_positioning;
 mod settings_quick_paste;
 mod settings_retention;
@@ -111,6 +114,7 @@ mod window_show;
 
 pub use startup::run;
 
+use desktop_notice::Notice;
 use file_cards::{FileCardInfo, image_file_dimensions, image_file_record, single_file_image_path};
 use navigation::{history_top_row, show_history_scroll_to_top};
 use presentation::{
@@ -494,6 +498,8 @@ struct ClipboardView {
     display: PendingPref<DisplayPreference>,
     todo_preference: PendingPref<TodoPreference>,
     audio: PendingPref<AudioPreference>,
+    notifications: PendingPref<clipboard_core::preferences::NotificationPreference>,
+    notification_error: Option<String>,
     retention: PendingPref<clipboard_core::retention::RetentionPolicy>,
     retention_saved: bool,
     diagnostics_enabled: PendingPref<bool>,
@@ -551,6 +557,7 @@ enum SettingsPage {
     General,
     Shortcuts,
     Translation,
+    Notifications,
     Appearance,
     List,
     Capture,
@@ -628,12 +635,4 @@ enum Overlay {
     GroupMove,
     GroupEditor,
     BatchMode,
-}
-
-/// 音效设置的通道：复制与粘贴音效共用同一套界面，仅 id、
-/// 字段与试听音不同。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SoundChannel {
-    Copy,
-    Paste,
 }

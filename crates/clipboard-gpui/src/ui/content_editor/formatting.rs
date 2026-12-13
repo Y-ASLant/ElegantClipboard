@@ -52,7 +52,7 @@ fn on_format<E>(
 ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
     on_edit(input, move |editor, cx| {
         if let Err(error) = editor.run(command.clone(), cx) {
-            ClipboardView::show_desktop_notice(
+            Notice::Error.show_desktop_notice(
                 format!(
                     "{}: {error:?}",
                     tr(language, "无法更改格式", "Could not change formatting")

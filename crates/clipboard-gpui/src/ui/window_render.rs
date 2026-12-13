@@ -35,25 +35,12 @@ impl ClipboardView {
         if !std::mem::take(&mut self.feedback_pending) || self.message.is_empty() {
             return;
         }
-        Self::show_desktop_notice(self.message.clone(), cx);
-    }
-
-    /// Desktop toast only. Never mount a notification inside a clipboard window.
-    pub(super) fn show_desktop_notice(message: impl Into<String>, cx: &App) {
-        let message = message.into();
-        if message.is_empty() {
-            return;
-        }
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(error) =
-                    clipboard_platform::notification::show("ElegantClipboard", &message)
-                {
-                    // 系统禁用通知或投递失败时不递归通知。
-                    tracing::error!(error = %format_args!("{error:#}"), "Sending system notification failed");
-                }
-            })
-            .detach();
+        let notice = if self.is_error {
+            Notice::Error
+        } else {
+            Notice::Activity
+        };
+        notice.show_desktop_notice(self.message.as_str(), cx);
     }
 
     pub(super) fn render_search_status(&self, window: &Window, cx: &Context<Self>) -> Div {

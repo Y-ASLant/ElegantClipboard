@@ -279,13 +279,13 @@ impl ClipboardView {
         }
         // 只是点回原应用时目标失效即可，不必每次都弹通知。
         if lost_paste {
-            self.set_feedback_message(
+            Notice::Paste.show_desktop_notice(
                 tr(
                     self.language,
                     "已离开历史窗口；如需自动粘贴，请从目标应用重新唤出",
                     "The history window lost focus. Open it again from the target app to paste automatically.",
-                )
-                .into(),
+                ),
+                cx,
             );
             self.is_error = false;
         }

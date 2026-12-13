@@ -5,6 +5,12 @@ use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
 use gpui_kit::component::switch::Switch;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SoundChannel {
+    Copy,
+    Paste,
+}
+
 impl SoundChannel {
     fn labels(self) -> [SettingLabel; 3] {
         match self {
@@ -92,120 +98,103 @@ impl SettingsWindowView {
         vec![
             SettingItem::render(move |options, _, cx| {
                 paired_columns(channels.map(|channel| {
-                        let owner = owner.clone();
-                        let enabled = channel.enabled(audio);
-                        let [enabled_label, _, preview_label] = channel.labels();
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .h_full()
-                            .gap_2()
-                            .v_flex()
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(Icon::new(channel.icon()).small().flex_shrink_0())
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .text_sm()
-                                            .font_medium()
-                                            .child(channel.title(language)),
+                    let enabled = channel.enabled(audio);
+                    let disabled = pending || options.is_disabled();
+                    let [enabled_label, _, preview_label] = channel.labels();
+                    let play = owner.clone();
+                    let preview = form_control(
+                        Button::new(("audio-preview", channel as usize)),
+                        gpui_kit::component::Size::Small,
+                    )
+                    .ghost()
+                    .flex_shrink_0()
+                    .icon(IconName::Play)
+                    .label(tr(language, "试听", "Preview"))
+                    .accessibility_label(tr(language, preview_label.0, preview_label.1))
+                    .disabled(disabled || !enabled)
+                    .on_click(move |_, _, cx| {
+                        if !sound::play(channel.sound()) {
+                            let _ = play.update(cx, |owner, cx| {
+                                owner.set_feedback_message(
+                                    tr(
+                                        owner.language,
+                                        "音频设备不可用，无法试听",
+                                        "Audio device unavailable; preview could not play",
                                     )
-                                    .child(
-                                        Switch::new(SharedString::from(format!(
-                                            "audio-enabled-{}",
-                                            channel as u8
-                                        )))
-                                        .with_size(options.size())
-                                        .accessibility_label(tr(
-                                            language,
-                                            enabled_label.0,
-                                            enabled_label.1,
-                                        ))
-                                        .checked(enabled)
-                                        .disabled(pending || options.is_disabled())
-                                        .on_change({
-                                            let owner = owner.clone();
-                                            move |&checked, _, cx| {
-                                                let _ = owner.update(cx, |owner, cx| {
-                                                    let mut next = owner.audio.value;
-                                                    channel.set_enabled(&mut next, checked);
-                                                    owner.save_audio(next, cx);
-                                                });
-                                            }
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        segments(
-                                            match channel {
-                                                SoundChannel::Copy => "audio-timing-copy",
-                                                SoundChannel::Paste => "audio-timing-paste",
-                                            },
-                                            [
-                                                (SoundTiming::Immediate, tr(language, "立即", "Immediate")),
-                                                (SoundTiming::AfterSuccess, tr(language, "成功后", "After success")),
-                                            ],
-                                            channel.timing(audio),
-                                            pending || options.is_disabled() || !enabled,
-                                            cx,
-                                            {
-                                                let owner = owner.clone();
-                                                move |timing, cx| {
-                                                    let _ = owner.update(cx, |owner, cx| {
-                                                        let mut next = owner.audio.value;
-                                                        channel.set_timing(&mut next, timing);
-                                                        owner.save_audio(next, cx);
-                                                    });
-                                                }
-                                            },
-                                        )
-                                        .flex_1(),
-                                    )
-                                    .child(
-                                form_control(
-                                    Button::new(("audio-preview", channel as usize)),
-                                    gpui_kit::component::Size::Small,
+                                    .into(),
+                                );
+                                owner.is_error = true;
+                                cx.notify();
+                            });
+                        }
+                    });
+                    let toggle = owner.clone();
+                    let switch = Switch::new(SharedString::from(format!(
+                        "audio-enabled-{}",
+                        channel as u8
+                    )))
+                    .with_size(options.size())
+                    .accessibility_label(tr(language, enabled_label.0, enabled_label.1))
+                    .checked(enabled)
+                    .disabled(disabled)
+                    .on_change(move |&checked, _, cx| {
+                        let _ = toggle.update(cx, |owner, cx| {
+                            let mut next = owner.audio.value;
+                            channel.set_enabled(&mut next, checked);
+                            owner.save_audio(next, cx);
+                        });
+                    });
+                    let owner = owner.clone();
+                    let timing = segments(
+                        match channel {
+                            SoundChannel::Copy => "audio-timing-copy",
+                            SoundChannel::Paste => "audio-timing-paste",
+                        },
+                        [
+                            (SoundTiming::Immediate, tr(language, "立即", "Immediate")),
+                            (
+                                SoundTiming::AfterSuccess,
+                                tr(language, "成功后", "After success"),
+                            ),
+                        ],
+                        channel.timing(audio),
+                        disabled || !enabled,
+                        cx,
+                        move |timing, cx| {
+                            let _ = owner.update(cx, |owner, cx| {
+                                let mut next = owner.audio.value;
+                                channel.set_timing(&mut next, timing);
+                                owner.save_audio(next, cx);
+                            });
+                        },
+                    );
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap_2()
+                                .child(Icon::new(channel.icon()).small().flex_shrink_0())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .text_sm()
+                                        .font_medium()
+                                        .child(channel.title(language)),
                                 )
-                                .ghost()
-                                .flex_shrink_0()
-                                .icon(IconName::Play)
-                                .label(tr(language, "试听", "Preview"))
-                                .accessibility_label(tr(language, preview_label.0, preview_label.1))
-                                .disabled(pending || options.is_disabled() || !enabled)
-                                .on_click({
-                                    let play = owner.clone();
-                                    move |_, _, cx| {
-                                        if !sound::play(channel.sound()) {
-                                            let _ = play.update(cx, |owner, cx| {
-                                                owner.set_feedback_message(
-                                                    tr(
-                                                        owner.language,
-                                                        "音频设备不可用，无法试听",
-                                                        "Audio device unavailable; preview could not play",
-                                                    )
-                                                    .into(),
-                                                );
-                                                owner.is_error = true;
-                                                cx.notify();
-                                            });
-                                        }
-                                    }
-                                }),
-                            ))
+                                .child(preview)
+                                .child(switch),
+                        )
+                        .child(timing)
                 }))
             })
             .keywords(
-                channels.into_iter()
+                channels
+                    .into_iter()
                     .flat_map(SoundChannel::labels)
                     .flat_map(|(zh, en)| [zh, en]),
             ),

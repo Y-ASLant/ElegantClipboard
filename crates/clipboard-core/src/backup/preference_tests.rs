@@ -61,6 +61,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
             card_density: CardDensity::Spacious,
             card_max_lines: 5,
             pin_marker_style: PinMarkerStyle::FoldedCorner,
+            action_bar_position: CardActionBarPosition::TopRight,
             show_time: false,
             time_format: TimeFormat::Relative,
             show_char_count: false,
@@ -74,6 +75,17 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
             copy_timing: SoundTiming::AfterSuccess,
             paste_enabled: true,
             paste_timing: SoundTiming::AfterSuccess,
+        },
+        notifications: NotificationPreference {
+            enabled: false,
+            copy: true,
+            paste: false,
+            activity: false,
+            errors: false,
+            reminders: false,
+            style: NotificationStyle::Detailed,
+            position: NotificationPosition::TopCenter,
+            duration_secs: 5,
         },
         todo: TodoPreference {
             enabled: false,
@@ -142,6 +154,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     preferences.set_hover_preview(expected.hover_preview)?;
     preferences.set_display(expected.display)?;
     preferences.set_audio(expected.audio)?;
+    preferences.set_notifications(expected.notifications)?;
     preferences.set_todo_preference(expected.todo)?;
     history.save_retention(expected.retention, true, &dir.path().join("images"))?;
     preferences.set_monitor_types(expected.monitor_types)?;

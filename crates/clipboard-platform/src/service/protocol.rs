@@ -1,7 +1,6 @@
 use super::{DataSizeInfo, TranslationCommand, TranslationEvent};
-use crate::source_app;
-use crate::update::ReleaseInfo;
 use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
+use crate::{source_app, update::ReleaseInfo};
 use anyhow::Result;
 use clipboard_core::{
     ContentCategory, DeletionOutcome, NativeFormatCapture, PreviewContent, TextTransform, Todo,
@@ -11,9 +10,9 @@ use clipboard_core::{
     preferences::{
         AppFilterPreference, AudioPreference, CaptureFormatPreference, CardCornerPreference,
         CornerRadiusPreference, DedupStrategy, DisplayPreference, FontPreference, HotkeyPreference,
-        HoverPreviewPreference, LanguagePreference, MonitorTypesPreference, PasteDeliveryMode,
-        PasteKeyPreference, PasteShortcutConfig, ThemeColor, ThemePreference, TodoPreference,
-        WindowEffectPreference, WindowPositionPreference, WindowSizePreference,
+        HoverPreviewPreference, LanguagePreference, MonitorTypesPreference, NotificationPreference,
+        PasteDeliveryMode, PasteKeyPreference, PasteShortcutConfig, ThemeColor, ThemePreference,
+        TodoPreference, WindowEffectPreference, WindowPositionPreference, WindowSizePreference,
     },
     retention::RetentionPolicy,
 };
@@ -232,6 +231,7 @@ pub enum Command {
     SetHoverPreview(HoverPreviewPreference),
     SetDisplay(DisplayPreference),
     SetAudio(AudioPreference),
+    SetNotifications(NotificationPreference),
     SetTodoPreference(TodoPreference),
     SetRetention {
         policy: RetentionPolicy,
@@ -496,7 +496,7 @@ pub enum Event {
         id: i64,
         purpose: CopyPurpose,
         clipboard_sequence: u32,
-        message: String,
+        warning: Option<String>,
     },
     Merged {
         purpose: CopyPurpose,
@@ -569,6 +569,7 @@ pub enum Event {
     HoverPreviewSaved(Result<HoverPreviewPreference, String>),
     DisplaySaved(Result<DisplayPreference, String>),
     AudioSaved(Result<AudioPreference, String>),
+    NotificationsSaved(Result<NotificationPreference, String>),
     TodoPreferenceSaved(Result<TodoPreference, String>),
     RetentionSaved(Result<(RetentionPolicy, DeletionOutcome), String>),
     MonitorTypesSaved(Result<MonitorTypesPreference, String>),

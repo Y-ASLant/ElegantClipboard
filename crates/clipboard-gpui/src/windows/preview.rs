@@ -10,14 +10,14 @@ use windows::Win32::{
             DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
         },
         Gdi::{
-            ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            ClientToScreen, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
             MonitorFromWindow,
         },
     },
     System::Threading::GetCurrentThreadId,
     UI::{
         Controls::MARGINS,
-        HiDpi::GetDpiForWindow,
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GetClientRect, GetWindowLongPtrW,
@@ -36,6 +36,15 @@ pub(crate) struct PreviewGeometry {
     pub work_area: Bounds<Pixels>,
     pub scale_factor: f32,
     pub display_id: DisplayId,
+}
+
+/// GPUI normalizes visible bounds with the target monitor's effective DPI.
+/// A hidden, not-yet-positioned popup may still be on another monitor.
+pub(crate) fn display_scale(display_id: DisplayId) -> Result<f32> {
+    let monitor = HMONITOR(u64::from(display_id) as *mut _);
+    let (mut x, mut y) = (0, 0);
+    unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) }?;
+    Ok(x as f32 / 96.)
 }
 
 pub(crate) fn geometry(window: &Window) -> Result<PreviewGeometry> {

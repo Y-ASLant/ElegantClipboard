@@ -3,7 +3,7 @@ use crate::{
     ContentCategory, History,
     captured_formats::validate_captured_formats,
     parse_file_paths_for_display,
-    preferences::WEBDAV_KEYS,
+    preferences::{WEBDAV_KEYS, valid_webdav_value},
     webdav::{SyncArchive, SyncImportReport, SyncSelection},
 };
 use anyhow::{Context, Result};
@@ -123,7 +123,9 @@ fn merge_settings(tx: &Transaction<'_>, settings: &BTreeMap<String, String>) -> 
          WHERE value IS NOT excluded.value",
     )?;
     for &key in WEBDAV_KEYS {
-        if let Some(value) = settings.get(key) {
+        if let Some(value) = settings.get(key)
+            && valid_webdav_value(key, value)
+        {
             changed |= upsert.execute(params![key, value])? != 0;
         }
     }

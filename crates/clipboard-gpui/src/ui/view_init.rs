@@ -17,6 +17,8 @@ impl ClipboardView {
             service.data_dir.as_path().into(),
         ));
         let language = service.initial_preferences.language;
+        let notifications = service.initial_preferences.notifications;
+        cx.set_global(desktop_notice::DesktopNotices::new(notifications, language));
         let window_position = service.initial_preferences.window_position;
         let hover_preference = service.initial_preferences.hover_preview;
         let search = cx.new(|cx| {
@@ -278,6 +280,7 @@ impl ClipboardView {
         Self::schedule_feedback(cx);
         cx.on_release(|this, cx| {
             this.suspend_onboarding(cx);
+            desktop_popup::dismiss(cx);
             if let Some(preview) = this.drag_preview_window.take() {
                 cx.defer(move |cx| {
                     let _ = preview.update(cx, |_, window, _| window.remove_window());
@@ -499,6 +502,8 @@ impl ClipboardView {
             retention_saved,
             retention: PendingPref::new(retention),
             audio: PendingPref::new(audio),
+            notifications: PendingPref::new(notifications),
+            notification_error: None,
             diagnostics_enabled: PendingPref::new(diagnostics_enabled),
             diagnostics: startup.diagnostics.clone(),
             run_as_admin: PendingPref::new(run_as_admin),

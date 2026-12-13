@@ -342,6 +342,33 @@ impl ClipboardView {
         true
     }
 
+    pub(super) fn apply_notifications_saved(
+        &mut self,
+        result: Result<clipboard_core::preferences::NotificationPreference, String>,
+        cx: &mut App,
+    ) -> bool {
+        self.notification_error = match self.notifications.acknowledge(result) {
+            Ok(()) => {
+                desktop_popup::dismiss(cx);
+                cx.set_global(desktop_notice::DesktopNotices::new(
+                    self.notifications.value,
+                    self.language,
+                ));
+                None
+            }
+            // Save failures must remain visible even if notifications are off.
+            Err(error) => Some(format!(
+                "{}: {error}",
+                tr(
+                    self.language,
+                    "保存通知设置失败",
+                    "Failed to save notification settings"
+                )
+            )),
+        };
+        true
+    }
+
     pub(super) fn apply_audio_saved(&mut self, result: Result<AudioPreference, String>) -> bool {
         self.acknowledge_save(
             result,

@@ -56,7 +56,7 @@ impl ClipboardView {
     }
 
     pub(super) fn notify_webdav_data_lock(language: LanguagePreference, cx: &App) {
-        Self::show_desktop_notice(
+        Notice::Error.show_desktop_notice(
             tr(
                 language,
                 "WebDAV 同步进行中，请稍后再更改本地数据。",
@@ -220,7 +220,7 @@ impl ClipboardView {
             )
             .to_owned(),
         };
-        Self::show_desktop_notice(message, cx);
+        Notice::Activity.show_desktop_notice(message, cx);
         true
     }
 }

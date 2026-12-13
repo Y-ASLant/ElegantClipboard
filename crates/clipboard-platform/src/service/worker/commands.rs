@@ -411,6 +411,13 @@ impl Worker {
             Command::SetAudio(preference) => {
                 return self.save_setting(preference, Preferences::set_audio, Event::AudioSaved);
             }
+            Command::SetNotifications(preference) => {
+                return self.save_setting(
+                    preference,
+                    Preferences::set_notifications,
+                    Event::NotificationsSaved,
+                );
+            }
             Command::SetTodoPreference(preference) => {
                 return self.save_setting(
                     preference,
@@ -457,15 +464,7 @@ impl Worker {
                 );
             }
             Command::SetRestoreClipboard(enabled) => {
-                let result = self
-                    .preferences
-                    .set_restore_clipboard(enabled)
-                    .map(|()| enabled)
-                    .map_err(|error| error.to_string());
-                if matches!(result, Ok(false)) {
-                    self.clipboard_stash = None;
-                }
-                return self.send_event(Event::RestoreClipboardSaved(result));
+                return self.handle_set_restore_clipboard(enabled);
             }
             Command::SetSequenceHotkey(shortcut) => {
                 return self.handle_set_sequence_hotkey(shortcut);

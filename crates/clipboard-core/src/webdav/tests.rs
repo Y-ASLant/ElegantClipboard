@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     ContentCategory, History,
     database::{ClipboardRepository, Database, NewClipboardItem, SettingsRepository},
+    preferences::{NotificationPreference, NotificationStyle, Preferences},
 };
 use anyhow::Result;
 use rusqlite::params;
@@ -264,6 +265,43 @@ fn passes_only_portable_settings_and_reports_actual_changes() -> Result<()> {
     let report = history.merge_webdav(empty)?;
     assert_eq!(report.items, 0);
     assert!(!report.settings_changed);
+    Ok(())
+}
+
+#[test]
+fn webdav_syncs_notifications_without_overwriting_them_with_invalid_settings() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = Database::new(directory.path().join("clipboard.db"))?;
+    let history = History::new(&db);
+    let preferences = Preferences::new(&db);
+    let saved = NotificationPreference {
+        enabled: false,
+        style: NotificationStyle::Detailed,
+        duration_secs: 2,
+        ..Default::default()
+    };
+    preferences.set_notifications(saved)?;
+    let archive = SyncArchive::snapshot(
+        db.path(),
+        &SyncSelection {
+            settings: true,
+            ..Default::default()
+        },
+    )?;
+    preferences.reset_application_settings()?;
+    assert!(
+        history
+            .merge_webdav(round_trip(&archive)?)?
+            .settings_changed
+    );
+    assert_eq!(preferences.notifications()?, saved);
+
+    let mut invalid = SyncArchive::default();
+    invalid
+        .settings
+        .insert("gpui_notifications".into(), r#"{"duration_secs":4}"#.into());
+    assert!(!history.merge_webdav(invalid)?.settings_changed);
+    assert_eq!(preferences.notifications()?, saved);
     Ok(())
 }
 

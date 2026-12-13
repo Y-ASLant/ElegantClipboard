@@ -16,6 +16,7 @@ const SECTIONS: [(SettingLabel, &[SettingsPage]); 3] = [
             SettingsPage::General,
             SettingsPage::Shortcuts,
             SettingsPage::Translation,
+            SettingsPage::Notifications,
         ],
     ),
     (
@@ -39,6 +40,7 @@ impl SettingsPage {
             Self::General => ("常规", "General"),
             Self::Shortcuts => ("快捷键", "Shortcuts"),
             Self::Translation => ("翻译", "Translation"),
+            Self::Notifications => ("通知", "Notifications"),
             Self::Appearance => ("外观", "Appearance"),
             Self::List => ("列表", "List"),
             Self::Capture => ("采集", "Capture"),
@@ -53,6 +55,7 @@ impl SettingsPage {
             Self::General => KitIcon::Settings,
             Self::Shortcuts => KitIcon::Keyboard,
             Self::Translation => KitIcon::Languages,
+            Self::Notifications => KitIcon::Bell,
             Self::Appearance => KitIcon::Palette,
             Self::List => KitIcon::List,
             Self::Capture => KitIcon::Clipboard,
@@ -154,11 +157,6 @@ impl SettingsWindowView {
                     self.settings_startup_items(cx),
                 ),
                 group(
-                    ("反馈音", "Feedback sounds"),
-                    &["音效", "Audio", "复制音效", "粘贴音效"],
-                    self.settings_audio_items(cx),
-                ),
-                group(
                     ("诊断", "Diagnostics"),
                     &[],
                     self.settings_diagnostics_items(cx),
@@ -205,6 +203,24 @@ impl SettingsWindowView {
                     self.settings_translation_shortcut_items(cx),
                 ),
                 group(("操作", "Actions"), &[], actions),
+            ]),
+            SettingsPage::Notifications => page_view.groups([
+                build_group(None, &["全局通知", "Notifications"], self.settings_notification_items(cx)),
+                group(
+                    ("通知类型", "Notify me about"),
+                    &[],
+                    self.settings_notification_events(cx),
+                ),
+                group(
+                    ("显示方式", "Appearance"),
+                    &[],
+                    self.settings_notification_appearance(cx),
+                ),
+                group(
+                    ("反馈音", "Feedback sounds"),
+                    &["音效", "声音", "Audio", "复制音效", "粘贴音效"],
+                    self.settings_audio_items(cx),
+                ),
             ]),
             SettingsPage::Appearance => page_view.groups([
                 group(

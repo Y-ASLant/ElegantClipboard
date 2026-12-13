@@ -6,7 +6,7 @@ impl ClipboardView {
         id: i64,
         purpose: CopyPurpose,
         clipboard_sequence: u32,
-        message: String,
+        warning: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -20,12 +20,9 @@ impl ClipboardView {
         } else {
             None
         };
-        // 完整成功由卡片动效或随后的投递结果表达。「请按 Ctrl+V」会在自动回贴时误导用户。
-        if copy_feedback_is_partial(&message) {
-            self.set_feedback_message(localize_service_message(self.language, message));
-            self.is_error = true;
-        } else {
-            self.is_error = false;
+        self.is_error = warning.is_some();
+        if let Some((notice, message)) = copy_notice(purpose, warning, self.language) {
+            notice.show_desktop_notice(message, cx);
         }
         if sound::enabled(self.audio.value, Sound::Copy, SoundTiming::AfterSuccess) {
             sound::play(Sound::Copy);
@@ -130,11 +127,14 @@ impl ClipboardView {
                 cx,
             );
         } else {
-            self.set_feedback_message(if self.language == LanguagePreference::English {
-                format!("Merged and copied {item_count} items")
-            } else {
-                format!("已合并 {item_count} 条记录并复制")
-            });
+            Notice::Copy.show_desktop_notice(
+                if self.language == LanguagePreference::English {
+                    format!("Merged and copied {item_count} items")
+                } else {
+                    format!("已合并 {item_count} 条记录并复制")
+                },
+                cx,
+            );
             self.is_error = false;
         }
         true
@@ -258,22 +258,44 @@ impl ClipboardView {
     }
 }
 
-fn copy_feedback_is_partial(message: &str) -> bool {
-    message.contains("未写回") || message.contains("按纯文本复制")
+// Copying for automatic paste is an intermediate step, not a second success.
+fn copy_notice(
+    purpose: CopyPurpose,
+    warning: Option<String>,
+    language: LanguagePreference,
+) -> Option<(Notice, std::borrow::Cow<'static, str>)> {
+    if let Some(warning) = warning {
+        return Some((
+            Notice::Error,
+            localize_service_message(language, warning).into(),
+        ));
+    }
+    (purpose == CopyPurpose::Copy).then(|| {
+        (
+            Notice::Copy,
+            tr(language, "已复制到剪贴板", "Copied to clipboard").into(),
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::copy_feedback_is_partial;
+    use super::{CopyPurpose, LanguagePreference, Notice, copy_notice};
 
     #[test]
-    fn only_a_degraded_copy_notifies_before_paste_delivery() {
-        assert!(copy_feedback_is_partial("富文本格式未写回，已按纯文本复制"));
-        assert!(!copy_feedback_is_partial(
-            "已复制，可切换到目标应用按 Ctrl+V 粘贴"
+    fn paste_waits_for_delivery_but_a_partial_write_always_reports_the_warning() {
+        let paste = CopyPurpose::Paste { request_id: 7 };
+        let language = LanguagePreference::English;
+        assert!(copy_notice(paste, None, language).is_none());
+        assert!(matches!(
+            copy_notice(CopyPurpose::Copy, None, language),
+            Some((Notice::Copy, _))
         ));
-        assert!(!copy_feedback_is_partial(
-            "纯文本已复制，可切换到目标应用按 Ctrl+V 粘贴"
-        ));
+        for purpose in [paste, CopyPurpose::Copy] {
+            let warning = "部分原生格式未写回：CF_HTML";
+            let (kind, text) = copy_notice(purpose, Some(warning.into()), language).unwrap();
+            assert_eq!(kind, Notice::Error);
+            assert!(text.contains("CF_HTML"));
+        }
     }
 }

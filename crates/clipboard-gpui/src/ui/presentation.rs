@@ -424,45 +424,9 @@ pub(super) fn localize_service_message(language: LanguagePreference, message: St
         "已打开数据目录" => "Data folder opened".into(),
         "已添加到收藏" => "Added to favorites".into(),
         "已取消收藏" => "Removed from favorites".into(),
-        "路径已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Paths copied; switch to the target app and press Ctrl+V".into()
-        }
-        "纯文本已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Plain text copied; switch to the target app and press Ctrl+V".into()
-        }
-        "图片文件已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Image file copied; switch to the target app and press Ctrl+V".into()
-        }
-        "图片已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Image copied; switch to the target app and press Ctrl+V".into()
-        }
-        "文件路径已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Files copied; switch to the target app and press Ctrl+V".into()
-        }
-        "富文本已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Rich text copied; switch to the target app and press Ctrl+V".into()
-        }
         "富文本格式未写回，已按纯文本复制" => {
             "Rich-text formatting could not be restored; copied as plain text".into()
         }
-        "已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Copied; switch to the target app and press Ctrl+V".into()
-        }
-        "HTML 已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "HTML copied; switch to the target app and press Ctrl+V".into()
-        }
-        "RTF 已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "RTF copied; switch to the target app and press Ctrl+V".into()
-        }
-        "转换后的文本已复制，可切换到目标应用按 Ctrl+V 粘贴" => {
-            "Transformed text copied; switch to the target app and press Ctrl+V".into()
-        }
-        // Unix 复制路径的短形式消息（不带「可切换…」后缀）。
-        "内容已复制" => "Content copied".into(),
-        "富文本已复制" => "Rich text copied".into(),
-        "HTML 已复制" => "HTML copied".into(),
-        "RTF 已复制" => "RTF copied".into(),
-        "转换后的文本已复制" => "Transformed text copied".into(),
         "恢复原剪贴板失败" => "Failed to restore the previous clipboard".into(),
         _ if message.starts_with("恢复原剪贴板失败：") => message.replacen(
             "恢复原剪贴板失败：",

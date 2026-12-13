@@ -101,18 +101,15 @@ impl Field {
         }
     }
 
-    fn masked(self) -> bool {
+    fn is_api_key(self) -> bool {
         matches!(
             self,
-            // Custom endpoints may embed access tokens in a path or query.
-            Self::DeepLxEndpoint
-                | Self::Endpoint(_)
-                | Self::GoogleApiKey
-                | Self::BaiduAppId
-                | Self::BaiduSecretKey
-                | Self::ApiKey(_)
-                | Self::ProxyUrl
+            Self::GoogleApiKey | Self::BaiduSecretKey | Self::ApiKey(_)
         )
+    }
+
+    fn masked(self) -> bool {
+        self.is_api_key() || matches!(self, Self::BaiduAppId | Self::ProxyUrl)
     }
 }
 
@@ -356,7 +353,7 @@ impl TranslationForm {
         cx.subscribe_in(
             select,
             window,
-            move |this, _, event: &SelectEvent<SearchableVec<ChoiceItem>>, _, cx| {
+            move |this, _, event: &SelectEvent<SearchableVec<ChoiceItem>>, window, cx| {
                 let SelectEvent::Confirm(value) = event;
                 let Some(value) = value else {
                     return;
@@ -364,10 +361,23 @@ impl TranslationForm {
                 if owner_state(&this.owner, cx).is_some_and(|owner| owner.translation.saving) {
                     return;
                 }
+                let provider = this.translation.provider;
                 apply(&mut this.translation, value);
+                if provider != this.translation.provider {
+                    this.translation.hide_api_keys(window, cx);
+                }
                 cx.notify();
             },
         )
+    }
+
+    // Provider drafts outlive their controls. Never reopen a previously revealed key.
+    fn hide_api_keys(&self, window: &mut Window, cx: &mut App) {
+        for (&field, (input, _)) in &self.inputs {
+            if field.is_api_key() && !input.read(cx).presentation().is_masked() {
+                input.update(cx, |input, cx| input.set_masked(true, window, cx));
+            }
+        }
     }
 
     /// 草稿或语言变化后把三个选择器对齐到草稿值；`rebuild` 时重建条目以跟随语言。
@@ -421,6 +431,7 @@ impl TranslationForm {
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
     ) {
+        self.hide_api_keys(window, cx);
         self.revision = revision;
         self.enabled = config.enabled;
         self.automatic = config.automatic;

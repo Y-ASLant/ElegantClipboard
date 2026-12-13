@@ -46,7 +46,7 @@ impl ClipboardView {
                 }
                 native_window::raise_front(window);
                 native_window::activate_for_input(window);
-                ClipboardView::show_desktop_notice(message, cx);
+                Notice::Error.show_desktop_notice(message, cx);
             });
         });
     }
@@ -87,7 +87,7 @@ impl ClipboardView {
             return true;
         }
         if let Some(message) = self.editor_draft_blocker(cx) {
-            Self::show_desktop_notice(message, cx);
+            Notice::Error.show_desktop_notice(message, cx);
             return false;
         }
         self.close_editor(window, cx)
