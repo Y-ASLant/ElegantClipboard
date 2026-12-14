@@ -82,6 +82,43 @@ fn legacy_config_is_sealed_and_stays_disabled_until_explicit_opt_in() -> Result<
 }
 
 #[test]
+fn downgrade_saves_cannot_reactivate_sealed_accounts_or_leave_plaintext() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&db);
+    let mut dav = webdav();
+    dav.enabled = false;
+    dav.auto_sync = false;
+    dav.save(&repo)?;
+    let translation = TranslationConfig {
+        google_api_key: "sealed-key".into(),
+        ..TranslationConfig::default()
+    };
+    translation.save(&repo)?;
+    repo.set_batch(&[
+        ("plugin_webdav_enabled", "true"),
+        ("webdav_enabled", "true"),
+        ("webdav_auto_sync", "true"),
+        ("webdav_sync_settings", "true"),
+        ("webdav_url", "https://other.example.org/"),
+        ("webdav_password", "other-password"),
+        ("plugin_translate_enabled", "true"),
+        ("translate_enabled", "true"),
+        ("translate_google_api_key", "other-key"),
+    ])?;
+
+    dav.legacy_warning = true;
+    for _ in 0..2 {
+        assert!(WebDavConfig::load(&repo)? == dav);
+        assert!(TranslationConfig::load(&repo)? == translation);
+    }
+    for key in ["webdav_url", "webdav_password", "translate_google_api_key"] {
+        assert!(repo.get(key)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn locked_vault_preserves_migration_input_and_blocks_cached_credentials() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Database::new(dir.path().join("settings.db"))?;

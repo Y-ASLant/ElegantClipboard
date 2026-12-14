@@ -8,9 +8,12 @@ ElegantClipboard · Windows x64
 使用
 - 在目标应用按 Alt+C，输入关键词搜索，按方向键选择、Enter 粘贴。从托盘唤出时只能复制。
 - 在“设置 → 快捷键”修改唤出键。托盘可暂停记录、开关快捷键监听或退出程序。
+- 如需复制成功提醒，在“设置 → 通知”中开启。复制和粘贴音效可单独设置。
 
 备份与迁移
 - 在“设置 → 存储”导出备份。导入 1.2.10 ZIP 或恢复新版备份会替换当前历史与媒体并重启，请先备份。
 - 普通文件只保存原路径，备份不含文件实体。请单独备份原文件。
+- 用过旧版 WebDAV 同步时，先停用所有旧客户端，轮换相关密码和 API Key。旧版远端明文不会自动清理。
+- 迁移指南：https://github.com/Y-ASLant/ElegantClipboard/blob/gpui/docs/README.md#旧版同步迁移
 
 下载与更新：https://github.com/Y-ASLant/ElegantClipboard/releases

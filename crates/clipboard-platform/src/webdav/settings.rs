@@ -103,7 +103,7 @@ impl WebDavConfig {
                 max_file_kib: number("webdav_max_file_size_kb", default.selection.max_file_kib)?,
             },
         };
-        if !secrets.has_record() && (secrets.legacy() || has_legacy_options(repo)?) {
+        if secrets.legacy() || (!secrets.has_record() && has_legacy_options(repo)?) {
             // Old versions defaulted settings sync to true. Migration must
             // never implicitly opt a user into the new upload protocol.
             config.enabled = false;

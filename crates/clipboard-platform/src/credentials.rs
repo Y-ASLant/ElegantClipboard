@@ -45,6 +45,9 @@ pub(crate) struct Secrets<'a> {
 impl Secrets<'_> {
     pub(crate) fn get(&mut self, name: &str) -> Result<String> {
         if let Some(saved) = &mut self.saved {
+            // A downgrade can write plaintext and new enable flags alongside
+            // the sealed profile. Detect that save, but never mix credentials.
+            self.legacy = self.legacy || self.repo.get(name)?.is_some();
             return Ok(saved.remove(name).unwrap_or_default());
         }
         // A legacy value is only a migration input, never a fallback for a
@@ -168,13 +171,10 @@ impl Profile {
     /// Reauthenticate before using cached credentials, including automatic
     /// uploads and connection tests. A failed read must not send a request.
     pub(crate) fn check(self, repo: &SettingsRepository, fields: &[(&str, &str)]) -> Result<()> {
-        let mut saved = self.load(repo)?;
-        if !saved.has_record() {
-            ensure!(fields.iter().all(|(_, value)| value.is_empty()), BLOCKED);
-            return Ok(());
-        }
+        let saved = self.load(repo)?.saved;
         for &(name, value) in fields {
-            ensure!(saved.get(name)? == value, BLOCKED);
+            let stored = saved.as_ref().and_then(|fields| fields.get(name));
+            ensure!(stored.map_or("", String::as_str) == value, BLOCKED);
         }
         Ok(())
     }

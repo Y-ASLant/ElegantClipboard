@@ -119,13 +119,19 @@ jobs:
         if: runner.os == 'Linux'
         shell: pwsh
         run: ./scripts/run-ci-command.ps1 -LogName tests -Program dbus-run-session -CommandArgs @('--', 'xvfb-run', '-a', 'cargo', 'test', '--workspace', '--locked')
-      - name: X11 event ownership, resource release and panel stacking
+      - name: X11 event ownership, resource release, panel stacking and notification motion
         if: runner.os == 'Linux'
         timeout-minutes: 2
         env:
           ELEGANT_X11_TEST_SERVER: private-xvfb
         shell: pwsh
-        run: ./scripts/run-ci-command.ps1 -LogName x11-ownership -Program dbus-run-session -CommandArgs @('--', 'xvfb-run', '-a', 'cargo', 'test', '-p', 'clipboard-platform', '-p', 'ElegantClipboard', '--locked', '--', '--ignored', 'x11_consumers_keep_events_separate_and_release_owned_resources', 'x11_panel_show_preserves_other_window_states')
+        run: |
+          ./scripts/run-ci-command.ps1 -LogName x11-ownership -Program dbus-run-session -CommandArgs @(
+            '--', 'xvfb-run', '-a', 'cargo', 'test', '-p', 'clipboard-platform', '-p', 'ElegantClipboard', '--locked', '--', '--ignored',
+            'x11_consumers_keep_events_separate_and_release_owned_resources',
+            'x11_panel_show_preserves_other_window_states',
+            'x11_notification_motion_is_absolute_and_does_not_remap'
+          )
       - name: macOS tests
         if: runner.os == 'macOS'
         shell: pwsh

@@ -185,7 +185,7 @@ fn merge_items(
     let mut inserted = 0;
     for item in items {
         let group = if let Some(name) = item_groups.get(&item.id) {
-            let name = name.as_str();
+            let name = History::checked_group_name(name)?;
             Some(match local_groups.get(name) {
                 Some(&id) => id,
                 None => {

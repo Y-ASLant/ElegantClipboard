@@ -40,10 +40,22 @@ impl SourcePicker {
             let rows = list.delegate_mut();
             rows.loading = false;
             rows.failed = result.is_err();
-            rows.apps = result.unwrap_or_default();
+            // A capture can reorder the counts while the user is choosing an app.
+            // Keep Enter on the same app, or clear the cursor if it disappeared.
+            let previous = std::mem::replace(&mut rows.apps, result.unwrap_or_default());
+            let selected = rows
+                .cursor
+                .and_then(|cursor| rows.visible.get(cursor.row))
+                .map(|&i| previous[i].name.as_str());
             rows.filter();
-            let first = (!rows.visible.is_empty()).then_some(IndexPath::new(0));
-            list.set_selected_index(first, window, cx);
+            let row = match selected {
+                Some(name) => rows
+                    .visible
+                    .iter()
+                    .position(|&i| rows.apps[i].name.eq_ignore_ascii_case(name)),
+                None => (!rows.visible.is_empty()).then_some(0),
+            };
+            list.set_selected_index(row.map(IndexPath::new), window, cx);
             cx.notify();
         });
         true
@@ -241,7 +253,8 @@ impl ClipboardView {
         self.source_picker.generation += 1;
         if !self.send(
             Command::HistorySources {
-                search: self.history_search.to_string(),
+                // Choosing an app exits timeline location and resumes the typed search.
+                search: self.search.read(cx).value().to_string(),
                 favorite_only: self.history.favorite_only(),
                 category: self.history.category(),
                 group_id: self.history.group_id(),

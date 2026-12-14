@@ -369,7 +369,7 @@ fn history_sources_group_details_with_bare_names_and_match_literal_apps() -> Res
     let bare = insert("old label", "Chrome", Some("   "))?;
     let detail = insert(
         "detail",
-        "chrome ：https://example.com/：title",
+        "chrome \u{202f}：https://example.com/：title",
         Some("chrome.png"),
     )?;
     insert("shared prefix", "Chrome Beta：page", None)?;

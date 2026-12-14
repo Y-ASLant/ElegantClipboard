@@ -58,6 +58,34 @@ pub(super) struct DavClient<'a> {
     auth: RefCell<Auth>,
 }
 
+// Keep the file type, URL and strong validator from a single inspection.
+// In particular, never refresh a manifest's validator after parsing its contents.
+pub(super) struct LegacyFile<'a> {
+    client: &'a DavClient<'a>,
+    url: Url,
+    etag: http::HeaderValue,
+}
+
+impl LegacyFile<'_> {
+    pub(super) fn download(&self) -> Result<Body> {
+        let get = || request("GET", &self.url).header(http::header::IF_MATCH, &self.etag);
+        let response = self.client.send(get, io::empty(), None)?;
+        match response.status() {
+            http::StatusCode::OK => Ok(response.into_body()),
+            status => Err(status_error("GET", status)),
+        }
+    }
+
+    pub(super) fn delete(self) -> Result<bool> {
+        let delete = || request("DELETE", &self.url).header(http::header::IF_MATCH, &self.etag);
+        match self.client.send(delete, io::empty(), None)?.status() {
+            http::StatusCode::OK | http::StatusCode::NO_CONTENT => Ok(true),
+            http::StatusCode::NOT_FOUND => Ok(false),
+            status => Err(status_error("DELETE", status)),
+        }
+    }
+}
+
 impl<'a> DavClient<'a> {
     pub(super) fn new(connection: &'a WebDavConnection) -> Result<Self> {
         let base = server_url(&connection.url)?;
@@ -178,7 +206,7 @@ impl<'a> DavClient<'a> {
         }
     }
 
-    pub(super) fn delete_file(&self, path: &[&str]) -> Result<bool> {
+    pub(super) fn legacy_file(&self, path: &[&str]) -> Result<Option<LegacyFile<'_>>> {
         let legacy_file = match path {
             [LEGACY_ARCHIVE | LEGACY_INDEX] => true,
             [LEGACY_MEDIA, name] => name
@@ -191,19 +219,18 @@ impl<'a> DavClient<'a> {
         // WebDAV DELETE is recursive for collections. Bind the deletion to the
         // exact regular file we inspected; a bare DELETE could race a replacement.
         let etag = match self.probe(&url)? {
-            None => return Ok(false),
+            None => return Ok(None),
             Some(Resource::File(Some(etag))) => etag,
             Some(Resource::File(None)) => {
                 anyhow::bail!("Cannot safely remove a WebDAV file without a strong ETag")
             }
             Some(Resource::Collection) => anyhow::bail!("Refusing to delete a WebDAV collection"),
         };
-        let delete = || request("DELETE", &url).header(http::header::IF_MATCH, &etag);
-        match self.send(delete, io::empty(), None)?.status() {
-            http::StatusCode::OK | http::StatusCode::NO_CONTENT => Ok(true),
-            http::StatusCode::NOT_FOUND => Ok(false),
-            status => Err(status_error("DELETE", status)),
-        }
+        Ok(Some(LegacyFile {
+            client: self,
+            url,
+            etag,
+        }))
     }
 
     pub(super) fn upload(

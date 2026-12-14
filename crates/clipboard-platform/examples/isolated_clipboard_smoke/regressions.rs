@@ -1,15 +1,12 @@
 //! 仅由已切换到独立窗口站的主程序调用，不读取或写入交互桌面剪贴板。
-use anyhow::{Context, Result, anyhow, bail};
-use clipboard_core::{History, database::ClipboardItem};
+use super::scenarios::{wait_copied, wait_for, wait_item, wait_snapshot_by_preview};
+use anyhow::{Context, Result, anyhow};
+use clipboard_core::History;
 use clipboard_platform::{Command, CopyMode, CopyPurpose, Event, Service};
 use clipboard_rs::{
     Clipboard, ClipboardContent, ClipboardContext, RustImageData, common::RustImage,
 };
-use std::{
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::path::Path;
 
 pub(super) const NATIVE_FORMAT_NAME: &str = "ElegantClipboard Regression Native";
 
@@ -19,24 +16,6 @@ pub(super) fn run(
     clipboard: &ClipboardContext,
     data_dir: &Path,
 ) -> Result<()> {
-    let history = || History::open(data_dir.join("clipboard.db"));
-    let wait_item = |predicate: &dyn Fn(&ClipboardItem) -> bool| -> Result<ClipboardItem> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            if let Some(item) = history()?
-                .list("", 1000, false)?
-                .into_iter()
-                .find(predicate)
-            {
-                return Ok(item);
-            }
-            if Instant::now() >= deadline {
-                bail!("等待跨平台回归样本入库超时");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
-
     // 无效字节偏移不应使 watcher 持锁 panic；同一次复制仍可保留其纯文本。
     let header = "Version:1.0\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\n";
     let start = header.len();
@@ -50,11 +29,11 @@ pub(super) fn run(
             ClipboardContent::Other("HTML Format".into(), malformed.into_bytes()),
         ])
         .map_err(|error| anyhow!("写入隔离 HTML 边界样本失败：{error}"))?;
-    wait_item(&|item| item.preview.as_deref() == Some("offset boundary fallback"))?;
+    wait_snapshot_by_preview(events, "offset boundary fallback")?;
     clipboard
         .set_text("watcher survived invalid HTML".into())
         .map_err(|error| anyhow!("写入隔离监听存活样本失败：{error}"))?;
-    wait_item(&|item| item.preview.as_deref() == Some("watcher survived invalid HTML"))?;
+    wait_snapshot_by_preview(events, "watcher survived invalid HTML")?;
     println!("invalid HTML boundary and watcher recovery ok");
 
     let png = encoded_image(2, 2)?;
@@ -68,7 +47,7 @@ pub(super) fn run(
             ),
         ])
         .map_err(|error| anyhow!("写入隔离单图 HTML 失败：{error}"))?;
-    let item = wait_item(&|item| {
+    let item = wait_item(events, "单图 HTML", |item| {
         item.content_type == "image" && item.image_width == Some(2) && item.image_height == Some(2)
     })?;
     let path = item.image_path.as_deref().context("图片未保存为像素附件")?;
@@ -79,7 +58,7 @@ pub(super) fn run(
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
-    copied(events, CopyPurpose::Copy)?;
+    wait_copied(events, item.id, CopyPurpose::Copy)?;
     let dib: Vec<u8> = clipboard_win::get_clipboard(clipboard_win::formats::RawData(8))
         .map_err(|error| anyhow!("读回隔离 DIB 失败：{error}"))?;
     assert_eq!(i32::from_le_bytes(dib[4..8].try_into()?), 1);
@@ -94,19 +73,19 @@ pub(super) fn run(
             ClipboardContent::Other(native.into(), b"original structured payload".to_vec()),
         ])
         .map_err(|error| anyhow!("写入隔离原生格式失败：{error}"))?;
-    let item = wait_item(&|item| item.preview.as_deref() == Some(text))?;
+    let id = wait_snapshot_by_preview(events, text)?;
     assert!(
-        history()?
-            .native_formats_for_copy(item.id)?
+        History::open(data_dir.join("clipboard.db"))?
+            .native_formats_for_copy(id)?
             .iter()
             .any(|(name, _)| name == native)
     );
     service.send(Command::Copy {
-        id: item.id,
+        id,
         mode: CopyMode::PlainText,
         purpose: CopyPurpose::Copy,
     })?;
-    copied(events, CopyPurpose::Copy)?;
+    wait_copied(events, id, CopyPurpose::Copy)?;
     assert!(
         !clipboard
             .available_formats()
@@ -115,11 +94,11 @@ pub(super) fn run(
             .any(|name| name == native)
     );
     service.send(Command::Copy {
-        id: item.id,
+        id,
         mode: CopyMode::Transform(clipboard_core::TextTransform::Uppercase),
         purpose: CopyPurpose::Copy,
     })?;
-    copied(events, CopyPurpose::Copy)?;
+    wait_copied(events, id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
         text.to_uppercase()
@@ -135,34 +114,34 @@ pub(super) fn run(
 
     // 失败请求的快照不能由后一次纯文本粘贴取走；外部新复制也不能被恢复覆盖。
     service.send(Command::SetRestoreClipboard(true))?;
-    wait_event(events, &|event| {
-        matches!(event, Event::RestoreClipboardSaved(Ok(true)))
+    wait_for(events, "启用剪贴板恢复", |event| {
+        matches!(event, Event::RestoreClipboardSaved(Ok(true))).then_some(())
     })?;
     clipboard
         .set_text("original stash".into())
         .map_err(|error| anyhow!("{error}"))?;
     service.send(Command::Copy {
-        id: item.id,
+        id,
         mode: CopyMode::Original,
         purpose: CopyPurpose::Paste { request_id: 8001 },
     })?;
-    copied(events, CopyPurpose::Paste { request_id: 8001 })?;
+    wait_copied(events, id, CopyPurpose::Paste { request_id: 8001 })?;
     service.send(Command::CancelPaste { request_id: 8001 })?;
     clipboard
         .set_text("new user copy".into())
         .map_err(|error| anyhow!("{error}"))?;
     service.send(Command::Copy {
-        id: item.id,
+        id,
         mode: CopyMode::PlainText,
         purpose: CopyPurpose::Paste { request_id: 8002 },
     })?;
-    let sequence = copied(events, CopyPurpose::Paste { request_id: 8002 })?;
+    let sequence = wait_copied(events, id, CopyPurpose::Paste { request_id: 8002 })?;
     service.send(Command::RestoreStashedClipboard {
         request_id: 8002,
         clipboard_sequence: sequence,
     })?;
-    wait_event(events, &|event| {
-        matches!(event, Event::ClipboardRestored(Ok(false)))
+    wait_for(events, "跳过失效的剪贴板恢复", |event| {
+        matches!(event, Event::ClipboardRestored(Ok(false))).then_some(())
     })?;
     assert_eq!(
         clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
@@ -174,17 +153,17 @@ pub(super) fn run(
         .set_text("matching request stash".into())
         .map_err(|error| anyhow!("{error}"))?;
     service.send(Command::Copy {
-        id: item.id,
+        id,
         mode: CopyMode::Original,
         purpose: CopyPurpose::Paste { request_id: 8003 },
     })?;
-    let sequence = copied(events, CopyPurpose::Paste { request_id: 8003 })?;
+    let sequence = wait_copied(events, id, CopyPurpose::Paste { request_id: 8003 })?;
     service.send(Command::RestoreStashedClipboard {
         request_id: 8003,
         clipboard_sequence: sequence,
     })?;
-    wait_event(events, &|event| {
-        matches!(event, Event::ClipboardRestored(Ok(true)))
+    wait_for(events, "恢复剪贴板", |event| {
+        matches!(event, Event::ClipboardRestored(Ok(true))).then_some(())
     })?;
     assert_eq!(
         clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
@@ -193,11 +172,11 @@ pub(super) fn run(
     println!("matching clipboard restoration ok");
 
     service.send(Command::Copy {
-        id: item.id,
+        id,
         mode: CopyMode::Original,
         purpose: CopyPurpose::Paste { request_id: 8004 },
     })?;
-    let sequence = copied(events, CopyPurpose::Paste { request_id: 8004 })?;
+    let sequence = wait_copied(events, id, CopyPurpose::Paste { request_id: 8004 })?;
     clipboard
         .set_text("external content stays".into())
         .map_err(|error| anyhow!("{error}"))?;
@@ -205,8 +184,8 @@ pub(super) fn run(
         request_id: 8004,
         clipboard_sequence: sequence,
     })?;
-    wait_event(events, &|event| {
-        matches!(event, Event::ClipboardRestored(Ok(false)))
+    wait_for(events, "跳过失效的剪贴板恢复", |event| {
+        matches!(event, Event::ClipboardRestored(Ok(false))).then_some(())
     })?;
     assert_eq!(
         clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
@@ -214,8 +193,8 @@ pub(super) fn run(
     );
     println!("external clipboard content survives restoration request ok");
     service.send(Command::SetRestoreClipboard(false))?;
-    wait_event(events, &|event| {
-        matches!(event, Event::RestoreClipboardSaved(Ok(false)))
+    wait_for(events, "停用剪贴板恢复", |event| {
+        matches!(event, Event::RestoreClipboardSaved(Ok(false))).then_some(())
     })?;
     Ok(())
 }
@@ -225,41 +204,4 @@ fn encoded_image(width: u32, height: u32) -> Result<Vec<u8>> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image.write_to(&mut bytes, image::ImageFormat::Png)?;
     Ok(bytes.into_inner())
-}
-
-fn copied(events: &async_channel::Receiver<Event>, expected_purpose: CopyPurpose) -> Result<u32> {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match events.try_recv() {
-            Ok(Event::Copied {
-                purpose,
-                clipboard_sequence,
-                ..
-            }) if purpose == expected_purpose => return Ok(clipboard_sequence),
-            Ok(Event::CommandFailed { message, .. } | Event::Error(message)) => bail!("{message}"),
-            _ => {}
-        }
-        thread::sleep(Duration::from_millis(10));
-        if Instant::now() >= deadline {
-            bail!("等待隔离复制回执超时");
-        }
-    }
-}
-
-fn wait_event(
-    events: &async_channel::Receiver<Event>,
-    matches: &dyn Fn(&Event) -> bool,
-) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match events.try_recv() {
-            Ok(event) if matches(&event) => return Ok(()),
-            Ok(Event::CommandFailed { message, .. } | Event::Error(message)) => bail!("{message}"),
-            _ => {}
-        }
-        if Instant::now() >= deadline {
-            bail!("等待隔离回归回执超时");
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
 }

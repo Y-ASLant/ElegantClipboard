@@ -295,8 +295,11 @@ impl HistoryState {
         source: Option<SourceAppFilter>,
     ) -> Option<HistoryReload> {
         let changed = self.source_app() != source.as_ref().map(|app| app.name.as_str());
+        // A failed first page leaves the previous filter's rows on screen.
+        let retry =
+            !self.loading && !self.restored_all && self.slots_generation != Some(self.generation);
         self.source_app = source;
-        changed.then(|| self.begin_search())
+        (changed || retry).then(|| self.begin_search())
     }
 
     pub(crate) fn begin_timeline(&mut self) -> HistoryReload {

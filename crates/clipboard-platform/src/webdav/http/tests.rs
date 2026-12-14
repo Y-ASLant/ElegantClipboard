@@ -19,6 +19,7 @@ struct Exchange<'a> {
     headers: String,
     body: &'a str,
     create_body: Option<&'a [u8]>,
+    if_match: bool,
     check_auth: fn(&str, Option<&str>),
 }
 
@@ -29,6 +30,7 @@ fn exchange<'a>(request: &'a str, response: &'a str) -> Exchange<'a> {
         headers: String::new(),
         body: "",
         create_body: None,
+        if_match: request.starts_with("DELETE "),
         check_auth: |_, header| assert!(header.is_none()),
     }
 }
@@ -105,7 +107,7 @@ fn serve(script: Vec<Exchange<'static>>) -> (WebDavConnection, thread::JoinHandl
             if expected.request.starts_with("PROPFIND ") {
                 assert!(headers.contains("depth: 0\r\n"));
             }
-            if expected.request.starts_with("DELETE ") {
+            if expected.if_match {
                 assert!(headers.contains("if-match: \"v1\"\r\n"));
             }
             let length: u64 = headers
@@ -354,14 +356,57 @@ fn deletes_only_the_validated_legacy_file_and_rejects_replacement_races() {
         &[LEGACY_MEDIA, "../zip"],
         &["vault"],
     ] {
-        assert!(client.delete_file(path).is_err());
+        assert!(client.legacy_file(path).is_err());
     }
-    let remove = || client.delete_file(&[LEGACY_ARCHIVE]);
+    let remove = || match client.legacy_file(&[LEGACY_ARCHIVE])? {
+        Some(file) => file.delete(),
+        None => Ok(false),
+    };
     assert!(remove().is_err());
     assert!(!remove().unwrap());
     assert!(remove().is_err());
     assert!(!remove().unwrap());
     assert!(remove().unwrap());
+    worker.join().unwrap();
+}
+
+#[test]
+fn cleanup_stops_if_a_manifest_changes_before_the_read() {
+    let (mut connection, worker) = serve(vec![
+        Exchange {
+            body: FILE,
+            ..exchange(
+                "PROPFIND /dav/base%20path/clipboard_sync.zip HTTP/1.1",
+                "207 Multi-Status",
+            )
+        },
+        Exchange {
+            if_match: true,
+            ..exchange(
+                "GET /dav/base%20path/clipboard_sync.zip HTTP/1.1",
+                "412 Precondition Failed",
+            )
+        },
+    ]);
+    connection.remote_dir.clear();
+    let error = crate::webdav::legacy::clean(
+        &client(&connection),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("HTTP 412"));
+    worker.join().unwrap();
+}
+
+#[test]
+fn invalid_legacy_index_never_echoes_plaintext_values() {
+    let (mut connection, worker) = serve(vec![Exchange {
+        body: r#"["private-path-containing-a-token"]"#,
+        ..exchange("GET /dav/base%20path/media_map.json HTTP/1.1", "200 OK")
+    }]);
+    connection.remote_dir.clear();
+    let error = crate::webdav::legacy::read_index(&client(&connection)).unwrap_err();
+    assert!(!format!("{error:#}").contains("private-path-containing-a-token"));
     worker.join().unwrap();
 }
 

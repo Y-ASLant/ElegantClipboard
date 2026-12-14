@@ -93,77 +93,8 @@ fn main() -> anyhow::Result<()> {
     let (service, events) = Service::start(Some(directory.path().to_owned()), true)?;
     thread::sleep(Duration::from_millis(500));
 
-    let snapshot = |kind: &str| -> anyhow::Result<i64> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        let mut notices = 0;
-        loop {
-            match events.try_recv() {
-                Ok(Event::ClipboardCaptured) => notices += 1,
-                Ok(Event::Snapshot { items, .. }) => {
-                    if let Some(item) = items.iter().find(|item| item.content_type == kind) {
-                        if kind == "text" {
-                            assert_eq!(notices, 1, "expected a monitored copy notification");
-                        }
-                        return Ok(item.id);
-                    }
-                }
-                Ok(Event::Error(message)) => bail!("{message}"),
-                _ => {}
-            }
-            if Instant::now() >= deadline {
-                bail!("等待 {kind} 采集超时");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
-    let status = |expected_purpose: CopyPurpose| -> anyhow::Result<u32> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            match events.try_recv() {
-                Ok(Event::Copied {
-                    purpose,
-                    clipboard_sequence,
-                    ..
-                }) => {
-                    assert_eq!(purpose, expected_purpose);
-                    return Ok(clipboard_sequence);
-                }
-                Ok(Event::CommandFailed { message, .. }) => bail!("复制命令失败：{message}"),
-                Ok(Event::Error(message)) => bail!("{message}"),
-                _ => {}
-            }
-            if Instant::now() >= deadline {
-                bail!("等待复制确认超时");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
-    let merged_status = |expected_count: usize| -> anyhow::Result<u32> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            match events.try_recv() {
-                Ok(Event::Merged {
-                    purpose,
-                    clipboard_sequence,
-                    item_count,
-                    ..
-                }) => {
-                    assert_eq!(purpose, CopyPurpose::Copy);
-                    assert_eq!(item_count, expected_count);
-                    return Ok(clipboard_sequence);
-                }
-                Ok(Event::CommandFailed { message, .. }) => {
-                    bail!("合并复制命令失败：{message}")
-                }
-                Ok(Event::Error(message)) => bail!("{message}"),
-                _ => {}
-            }
-            if Instant::now() >= deadline {
-                bail!("等待合并复制确认超时");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
+    let snapshot =
+        |kind: &str| wait_item(&events, kind, |item| item.content_type == kind).map(|item| item.id);
 
     // Privacy probes write only to the private window station created above.
     let private_text = format!("private-history-{}", std::process::id());
@@ -177,61 +108,42 @@ fn main() -> anyhow::Result<()> {
                 ClipboardContent::Other(format.into(), payload),
             ])
             .map_err(|error| anyhow!("写入隔离隐私样本失败：{error}"))?;
-        // A following query is also a worker barrier; the watcher needs one interval.
-        thread::sleep(Duration::from_millis(200));
-        service.send(Command::Query {
-            search: private_text.clone(),
-            favorite_only: false,
-            category: clipboard_core::ContentCategory::All,
-            group_id: None,
-            source_app: None,
-            limit: clipboard_core::PAGE_SIZE,
-            offset: 0,
-            generation: 90,
-        })?;
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            if let Ok(Event::Snapshot {
-                items,
-                generation: 90,
-                ..
-            }) = events.try_recv()
-            {
-                assert!(
-                    items.is_empty(),
-                    "private clipboard content entered history"
-                );
-                break;
-            }
-            if Instant::now() >= deadline {
-                bail!("等待隐私标记验证超时");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
+        // Keep the marker in place beyond the 300 ms transient filter, so
+        // the next sample cannot mask a missing privacy check.
+        thread::sleep(Duration::from_millis(500));
+        assert!(
+            query(&service, &events, &private_text, 90)?.is_empty(),
+            "private clipboard content entered history"
+        );
     }
-    service.send(Command::Query {
-        search: String::new(),
-        favorite_only: false,
-        category: clipboard_core::ContentCategory::All,
-        group_id: None,
-        source_app: None,
-        limit: clipboard_core::PAGE_SIZE,
-        offset: 0,
-        generation: 91,
-    })?;
+    query(&service, &events, "", 91)?;
     println!("clipboard privacy exclusions ok");
 
     let text = format!("isolated-text-{}", std::process::id());
     clipboard
         .set_text(text.clone())
         .map_err(|error| anyhow!("写入测试文本失败：{error}"))?;
-    let text_id = snapshot("text")?;
+    let mut notices = 0;
+    let text_id = wait_for(&events, "外部文本采集", |event| match event {
+        Event::ClipboardCaptured => {
+            notices += 1;
+            None
+        }
+        Event::Snapshot { items, .. } => items
+            .iter()
+            .find(|item| {
+                item.content_type == "text" && item.preview.as_deref() == Some(text.as_str())
+            })
+            .map(|item| item.id),
+        _ => None,
+    })?;
+    assert_eq!(notices, 1, "expected a monitored copy notification");
     service.send(Command::Copy {
         id: text_id,
         mode: CopyMode::Original,
         purpose: CopyPurpose::Paste { request_id: 1 },
     })?;
-    let copied_sequence = status(CopyPurpose::Paste { request_id: 1 })?;
+    let copied_sequence = wait_copied(&events, text_id, CopyPurpose::Paste { request_id: 1 })?;
     assert_ne!(copied_sequence, 0);
     assert_eq!(unsafe { GetClipboardSequenceNumber() }, copied_sequence);
     assert_eq!(
@@ -258,30 +170,24 @@ fn main() -> anyhow::Result<()> {
         id: rich_id,
         generation: 1,
     })?;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match events.try_recv() {
-            Ok(Event::Preview { result, .. }) => {
-                assert_eq!(
-                    result.map_err(|error| anyhow!(error))?,
-                    PreviewContent::Html("<b>rich smoke</b>".into())
-                );
-                break;
-            }
-            Ok(Event::Error(message)) => bail!("{message}"),
-            _ => {}
-        }
-        if Instant::now() >= deadline {
-            bail!("等待富文本预览超时");
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+    let preview = wait_for(&events, "富文本预览", |event| match event {
+        Event::Preview {
+            id,
+            generation: 1,
+            result,
+        } if id == rich_id => Some(result),
+        _ => None,
+    })?;
+    assert_eq!(
+        preview.map_err(anyhow::Error::msg)?,
+        PreviewContent::Html(html.into())
+    );
     service.send(Command::Copy {
         id: rich_id,
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
-    status(CopyPurpose::Copy)?;
+    wait_copied(&events, rich_id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard
             .get_text()
@@ -313,7 +219,7 @@ fn main() -> anyhow::Result<()> {
         mode: CopyMode::PlainText,
         purpose: CopyPurpose::Copy,
     })?;
-    status(CopyPurpose::Copy)?;
+    wait_copied(&events, rich_id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard
             .get_text()
@@ -333,25 +239,9 @@ fn main() -> anyhow::Result<()> {
             ClipboardContent::Text("observed rich snapshot".into()),
         ])
         .map_err(|error| anyhow!("写入监听富文本样本失败：{error}"))?;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match events.try_recv() {
-            Ok(Event::Snapshot { items, .. })
-                if items.iter().any(|item| {
-                    item.content_type == "html"
-                        && item.preview.as_deref() == Some("observed rich snapshot")
-                }) =>
-            {
-                break;
-            }
-            Ok(Event::BackgroundError(message) | Event::Error(message)) => bail!("{message}"),
-            _ => {}
-        }
-        if Instant::now() >= deadline {
-            bail!("等待多格式监听采集超时");
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_item(&events, "多格式监听采集", |item| {
+        item.content_type == "html" && item.preview.as_deref() == Some("observed rich snapshot")
+    })?;
     let history = clipboard_core::History::open(directory.path().join("clipboard.db"))?;
     let rows = history.list("observed rich snapshot", 100, false)?;
     let observed = history.item(rows.first().context("缺少监听富文本记录")?.id)?;
@@ -382,7 +272,7 @@ fn main() -> anyhow::Result<()> {
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
-    status(CopyPurpose::Copy)?;
+    wait_copied(&events, malformed_id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard
             .get_buffer("Rich Text Format")
@@ -404,7 +294,7 @@ fn main() -> anyhow::Result<()> {
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
-    status(CopyPurpose::Copy)?;
+    wait_copied(&events, image_id, CopyPurpose::Copy)?;
     let image = clipboard
         .get_image()
         .map_err(|error| anyhow!("读回图片失败：{error}"))?;
@@ -423,7 +313,7 @@ fn main() -> anyhow::Result<()> {
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
-    status(CopyPurpose::Copy)?;
+    wait_copied(&events, file_id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard
             .get_files()
@@ -437,7 +327,7 @@ fn main() -> anyhow::Result<()> {
         mode: CopyMode::Paths,
         purpose: CopyPurpose::Copy,
     })?;
-    status(CopyPurpose::Copy)?;
+    wait_copied(&events, file_id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard
             .get_text()
@@ -451,7 +341,18 @@ fn main() -> anyhow::Result<()> {
         ids: vec![text_id, rich_id, file_id],
         purpose: CopyPurpose::Copy,
     })?;
-    let merged_sequence = merged_status(3)?;
+    let merged_sequence = wait_for(&events, "合并复制", |event| match event {
+        Event::Merged {
+            purpose,
+            clipboard_sequence,
+            item_count,
+        } => {
+            assert_eq!(purpose, CopyPurpose::Copy);
+            assert_eq!(item_count, 3);
+            Some(clipboard_sequence)
+        }
+        _ => None,
+    })?;
     assert_ne!(merged_sequence, 0);
     assert_eq!(unsafe { GetClipboardSequenceNumber() }, merged_sequence);
     assert_eq!(
@@ -492,7 +393,7 @@ fn main() -> anyhow::Result<()> {
     println!("native format fidelity roundtrip ok");
     transient_filtering(&events, &clipboard, directory.path())?;
     println!("transient window filtering ok");
-    core_paste_variants(&service, &events, &clipboard, directory.path())?;
+    core_paste_variants(&service, &events, &clipboard)?;
     println!("dedup/transform/format/note variants ok");
     regressions::run(&service, &events, &clipboard, directory.path())?;
     println!("cross-platform regression roundtrips ok");
@@ -504,9 +405,11 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(windows)]
 mod regressions;
-/// 原生格式保真与瞬时过滤场景（拆分自本文件，保持 500 行限制）。
 #[cfg(windows)]
 mod scenarios;
 
 #[cfg(windows)]
-use scenarios::{core_paste_variants, native_format_roundtrip, transient_filtering};
+use scenarios::{
+    core_paste_variants, native_format_roundtrip, query, transient_filtering, wait_copied,
+    wait_for, wait_item,
+};

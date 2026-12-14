@@ -236,6 +236,27 @@ fn parked_all_never_crosses_search_group_category_or_reset() {
 }
 
 #[test]
+fn reselecting_a_source_retries_a_failed_switch_without_reloading_valid_rows() {
+    let mut state = HistoryState::default();
+    state.apply(vec![paging_item(1)], 1, 0, false, 0);
+    let editor = || {
+        Some(SourceAppFilter {
+            name: "Editor".into(),
+            icon: None,
+        })
+    };
+    let failed = state.set_source_app(editor()).unwrap().generation();
+    assert!(state.set_source_app(editor()).is_none());
+    assert!(state.fail_query(failed));
+    let retry = state.set_source_app(editor()).unwrap().generation();
+    assert!(!state.apply(vec![paging_item(1)], 1, 0, false, failed));
+    assert!(state.apply(vec![paging_item(2)], 1, 0, false, retry));
+    assert_eq!(state.selected, Some(2));
+    assert!(state.set_source_app(editor()).is_none());
+    assert!(state.can_page());
+}
+
+#[test]
 fn locating_a_filtered_favorite_never_restores_the_source_only_timeline() {
     let mut state = HistoryState::default();
     super::settle(state.set_group(Some(3)));

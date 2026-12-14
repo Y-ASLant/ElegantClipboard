@@ -95,7 +95,7 @@ impl TranslationConfig {
             String::new()
         };
         let mut secrets = Profile::Translation.load(repo)?;
-        let config = Self {
+        let mut config = Self {
             enabled,
             record_translation: get_bool("translate_record_translation")?,
             provider,
@@ -131,7 +131,18 @@ impl TranslationConfig {
             selection_shortcut,
         };
         if secrets.legacy() {
-            Profile::Translation.save(repo, &config.credentials(), &[], &[])?;
+            // A legacy save made after migration may select a different
+            // provider. Do not use its enable flags with the sealed account.
+            let public: &[(&str, &str)] = if secrets.has_record() {
+                config.enabled = false;
+                &[
+                    ("plugin_translate_enabled", "false"),
+                    ("translate_enabled", "false"),
+                ]
+            } else {
+                &[]
+            };
+            Profile::Translation.save(repo, &config.credentials(), public, &[])?;
             repo.checkpoint()?;
         }
         Ok(config)

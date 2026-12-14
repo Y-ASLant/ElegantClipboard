@@ -228,7 +228,13 @@ pub fn run(
                 KeyBinding::new("delete", DeleteSelected, Some("HistoryList")),
                 KeyBinding::new("escape", DismissOrHide, Some("ClipboardApp")),
                 KeyBinding::new("ctrl-f", FocusSearch, Some("ClipboardApp")),
-                KeyBinding::new("down", FocusFirstHistoryItem, Some("HistorySearch > Input")),
+                // The source picker embeds a searchable Kit List in the search suffix.
+                // `>` also matches its nested Input; leave navigation to that list.
+                KeyBinding::new(
+                    "down",
+                    FocusFirstHistoryItem,
+                    Some("HistorySearch > Input && !List"),
+                ),
                 KeyBinding::new("down", NextTodo, Some("TodoList")),
                 KeyBinding::new("up", PreviousTodo, Some("TodoList")),
                 KeyBinding::new("enter", EditSelectedTodo, Some("TodoList")),

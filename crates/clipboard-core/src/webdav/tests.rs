@@ -188,6 +188,28 @@ fn imports_by_group_name_and_scoped_hash_without_mutating_existing_items() -> Re
 }
 
 #[test]
+fn item_groups_follow_the_same_name_rules_as_empty_and_local_groups() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    let work = history.create_group("Work")?;
+    let incoming = |name: &str| -> Result<SyncArchive> {
+        let mut archive = SyncArchive::read(zip_fixture(&[("items.json", LEGACY_ITEMS)])?)?;
+        archive.item_groups.insert(42, name.into());
+        Ok(archive)
+    };
+    assert_eq!(history.merge_webdav(incoming(" Work ")?)?.items, 1);
+    for invalid in ["   ", &"a".repeat(41)] {
+        let mut archive = incoming(invalid)?;
+        archive.empty_groups.push("Must roll back".into());
+        assert!(history.merge_webdav(archive).is_err());
+    }
+    let groups = history.groups()?;
+    assert_eq!(groups.len(), 1);
+    assert_eq!((groups[0].id, groups[0].item_count), (work.id, 1));
+    Ok(())
+}
+
+#[test]
 fn passes_only_portable_settings_and_reports_actual_changes() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let db = Database::new(directory.path().join("clipboard.db"))?;

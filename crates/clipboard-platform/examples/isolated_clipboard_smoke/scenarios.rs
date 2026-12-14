@@ -1,6 +1,10 @@
-//! 原生格式保真往返与瞬时内容过滤两个冒烟场景（由 isolated_clipboard_smoke 调用）。
+//! 隔离窗口站内的采集、复制和去重验证。
 
-use anyhow::{anyhow, bail};
+use anyhow::{Result, anyhow, bail};
+use async_channel::{Receiver, TryRecvError};
+use clipboard_core::{
+    ContentCategory, TextTransform, database::ClipboardItem, preferences::DedupStrategy,
+};
 use clipboard_platform::{Command, CopyMode, CopyPurpose, Event, Service};
 use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
 use std::{
@@ -10,39 +14,105 @@ use std::{
 
 pub(super) const NATIVE_FORMAT_NAME: &str = "ElegantClipboard QA Native Format";
 
-/// 等待一条 preview 文本匹配的 Snapshot 出现，返回其 id。
-pub(super) fn wait_snapshot_by_preview(
-    events: &async_channel::Receiver<Event>,
-    preview: &str,
-) -> anyhow::Result<i64> {
+pub(super) fn wait_for<T>(
+    events: &Receiver<Event>,
+    operation: &str,
+    mut select: impl FnMut(Event) -> Option<T>,
+) -> Result<T> {
     let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
+    while Instant::now() < deadline {
         match events.try_recv() {
-            Ok(Event::Snapshot { items, .. }) => {
-                if let Some(item) = items
-                    .iter()
-                    .find(|item| item.preview.as_deref() == Some(preview))
-                {
-                    return Ok(item.id);
+            Ok(
+                Event::CommandFailed { message, .. }
+                | Event::BackgroundError(message)
+                | Event::Error(message)
+                | Event::NoteSaved(Err(message))
+                | Event::DedupStrategySaved(Err(message))
+                | Event::RestoreClipboardSaved(Err(message))
+                | Event::ClipboardRestored(Err(message)),
+            ) => bail!("{operation}：{message}"),
+            Ok(event) => {
+                if let Some(value) = select(event) {
+                    return Ok(value);
                 }
             }
-            Ok(Event::BackgroundError(message) | Event::Error(message)) => bail!("{message}"),
-            _ => {}
+            Err(TryRecvError::Closed) => bail!("{operation}：事件通道已关闭"),
+            Err(TryRecvError::Empty) => thread::sleep(Duration::from_millis(10)),
         }
-        if Instant::now() >= deadline {
-            bail!("等待 {preview} 采集超时");
-        }
-        thread::sleep(Duration::from_millis(10));
     }
+    bail!("等待{operation}超时")
+}
+
+// 记录插入后还要写来源与原生格式，只有工作线程发出快照后才能检查附件。
+pub(super) fn wait_item(
+    events: &Receiver<Event>,
+    sample: &str,
+    predicate: impl Fn(&ClipboardItem) -> bool,
+) -> Result<ClipboardItem> {
+    wait_for(events, sample, |event| match event {
+        Event::Snapshot { items, .. } => items.into_iter().find(&predicate),
+        _ => None,
+    })
+}
+
+pub(super) fn wait_snapshot_by_preview(events: &Receiver<Event>, preview: &str) -> Result<i64> {
+    Ok(wait_item(events, preview, |item| {
+        item.preview.as_deref() == Some(preview)
+    })?
+    .id)
+}
+
+pub(super) fn wait_copied(events: &Receiver<Event>, id: i64, purpose: CopyPurpose) -> Result<u32> {
+    wait_for(events, "复制回执", |event| {
+        let Event::Copied {
+            id: actual,
+            purpose: received,
+            clipboard_sequence,
+            warning,
+        } = event
+        else {
+            return None;
+        };
+        assert_eq!((actual, received), (id, purpose));
+        assert_eq!(warning, None);
+        Some(clipboard_sequence)
+    })
+}
+
+pub(super) fn query(
+    service: &Service,
+    events: &Receiver<Event>,
+    search: &str,
+    generation: u64,
+) -> Result<Vec<ClipboardItem>> {
+    service.send(Command::Query {
+        search: search.into(),
+        favorite_only: false,
+        category: ContentCategory::All,
+        group_id: None,
+        source_app: None,
+        limit: clipboard_core::PAGE_SIZE,
+        offset: 0,
+        generation,
+    })?;
+    wait_for(events, "查询结果", |event| match event {
+        Event::Snapshot {
+            items,
+            generation: reply,
+            structural: false,
+            ..
+        } if generation == reply => Some(items),
+        _ => None,
+    })
 }
 
 /// 原生格式保真往返：带自定义注册格式的采集 → Copy 写回 → 枚举可见且字节一致。
 pub(super) fn native_format_roundtrip(
     service: &Service,
-    events: &async_channel::Receiver<Event>,
+    events: &Receiver<Event>,
     clipboard: &ClipboardContext,
     directory: &std::path::Path,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let native_payload: Vec<u8> = (0..512u32).map(|value| (value % 251) as u8).collect();
     let native_name = NATIVE_FORMAT_NAME;
     let native_text = format!("native-fidelity-{}", std::process::id());
@@ -68,19 +138,16 @@ pub(super) fn native_format_roundtrip(
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
-    wait_copied(events)?;
+    wait_copied(events, native_id, CopyPurpose::Copy)?;
     assert_eq!(
         clipboard
             .get_text()
             .map_err(|error| anyhow!("读回原生样本文本失败：{error}"))?,
         native_text
     );
-    let roundtripped = clipboard_format_list().and_then(|formats| {
-        formats
-            .contains(&native_name.to_owned())
-            .then(|| clipboard.get_buffer(native_name).ok())
-            .flatten()
-    });
+    let roundtripped = clipboard_format_list()
+        .filter(|formats| formats.iter().any(|name| name == native_name))
+        .and_then(|_| clipboard.get_buffer(native_name).ok());
     assert_eq!(
         roundtripped.as_deref(),
         Some(native_payload.as_slice()),
@@ -91,10 +158,10 @@ pub(super) fn native_format_roundtrip(
 
 /// 瞬时内容：150ms 内覆盖写 → 仅最终内容入库。
 pub(super) fn transient_filtering(
-    events: &async_channel::Receiver<Event>,
+    events: &Receiver<Event>,
     clipboard: &ClipboardContext,
     directory: &std::path::Path,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let prefix = format!("transient-{}-", std::process::id());
     clipboard
         .set_text(format!("{prefix}first"))
@@ -122,22 +189,6 @@ pub(super) fn transient_filtering(
     Ok(())
 }
 
-fn wait_copied(events: &async_channel::Receiver<Event>) -> anyhow::Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match events.try_recv() {
-            Ok(Event::Copied { .. }) => return Ok(()),
-            Ok(Event::CommandFailed { message, .. }) => bail!("复制命令失败：{message}"),
-            Ok(Event::Error(message)) => bail!("{message}"),
-            _ => {}
-        }
-        if Instant::now() >= deadline {
-            bail!("等待复制确认超时");
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 /// 用 EnumClipboardFormats 列出当前剪贴板全部格式名（独立短会话）。
 fn clipboard_format_list() -> Option<Vec<String>> {
     let clipboard = clipboard_win::Clipboard::new_attempts(10).ok()?;
@@ -159,97 +210,26 @@ fn clipboard_format_list() -> Option<Vec<String>> {
 /// 决策 0003 的四个变体：去重策略切换、文本转换复制、按格式复制、条目备注。
 pub(super) fn core_paste_variants(
     service: &Service,
-    events: &async_channel::Receiver<Event>,
+    events: &Receiver<Event>,
     clipboard: &ClipboardContext,
-    data_dir: &std::path::Path,
-) -> anyhow::Result<()> {
-    use anyhow::Context;
-    use clipboard_core::ContentCategory;
-    use clipboard_core::TextTransform;
-    use clipboard_core::database::ClipboardItem as DbSnapshotItem;
-    use clipboard_core::preferences::DedupStrategy;
-
-    let history = || clipboard_core::History::open(data_dir.join("clipboard.db"));
-    let wait_history = |search: &str| -> anyhow::Result<Vec<DbSnapshotItem>> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            let rows = history()?.list(search, 100, false)?;
-            if !rows.is_empty() {
-                return Ok(rows);
-            }
-            if Instant::now() >= deadline {
-                bail!("等待历史记录超时：{search}");
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    };
-    let status = || -> anyhow::Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            match events.try_recv() {
-                Ok(Event::Copied { .. })
-                | Ok(Event::Status(_))
-                | Ok(Event::NoteSaved(_))
-                | Ok(Event::DedupStrategySaved(_))
-                | Ok(Event::RestoreClipboardSaved(_))
-                | Ok(Event::ClipboardRestored(_)) => return Ok(()),
-                Ok(Event::CommandFailed { message, .. }) => bail!("命令失败：{message}"),
-                Ok(Event::Error(message)) => bail!("{message}"),
-                Ok(_) => {}
-                Err(_) => {}
-            }
-            if Instant::now() >= deadline {
-                bail!("等待命令确认超时");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    };
-    let wait_for_snapshot =
-        |predicate: &dyn Fn(&[DbSnapshotItem]) -> bool| -> anyhow::Result<bool> {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            loop {
-                match events.try_recv() {
-                    Ok(Event::Snapshot { items, .. }) if predicate(&items) => return Ok(true),
-                    Ok(Event::BackgroundError(message)) | Ok(Event::Error(message)) => {
-                        bail!("{message}")
-                    }
-                    Ok(_) => {}
-                    Err(_) => {}
-                }
-                if Instant::now() >= deadline {
-                    return Ok(false);
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-        };
-
+) -> Result<()> {
     // 备注持久化并参与搜索。
     service.send(Command::Capture("Note smoke".into()))?;
-    let note_id = wait_history("Note smoke")?
-        .first()
-        .context("缺少备注冒烟记录")?
-        .id;
+    let note_id = wait_snapshot_by_preview(events, "Note smoke")?;
     service.send(Command::SetNote {
         id: note_id,
         note: "smoke 备注".into(),
     })?;
-    status()?;
-    service.send(Command::Query {
-        search: "smoke 备注".into(),
-        favorite_only: false,
-        category: ContentCategory::All,
-        group_id: None,
-        source_app: None,
-        limit: 100,
-        offset: 0,
-        generation: 0,
+    let saved = wait_for(events, "保存备注", |event| match event {
+        Event::NoteSaved(Ok(id)) => Some(id),
+        _ => None,
     })?;
-    assert!(
-        wait_for_snapshot(&|items| items
-            .iter()
-            .any(|item| item.id == note_id && item.note.as_deref() == Some("smoke 备注")))?,
-        "备注未参与搜索或未随快照返回"
-    );
+    assert_eq!(saved, note_id);
+    let matches = query(service, events, "smoke 备注", 92)?;
+    assert_eq!(matches.len(), 1, "备注搜索应只返回目标记录");
+    assert_eq!(matches[0].id, note_id);
+    assert_eq!(matches[0].note.as_deref(), Some("smoke 备注"));
+    query(service, events, "", 93)?;
 
     // 每次转换都从历史原文开始，不使用上一次写回的文本。
     for (transform, expected) in [
@@ -264,7 +244,7 @@ pub(super) fn core_paste_variants(
             mode: CopyMode::Transform(transform),
             purpose: CopyPurpose::Copy,
         })?;
-        status()?;
+        wait_copied(events, note_id, CopyPurpose::Copy)?;
         assert_eq!(
             clipboard
                 .get_text()
@@ -279,16 +259,13 @@ pub(super) fn core_paste_variants(
         rtf: Some(b"{\\rtf1 format smoke}".as_slice().to_vec()),
         text: Some("format smoke".into()),
     })?;
-    let rich_id = wait_history("format smoke")?
-        .first()
-        .context("缺少按格式冒烟记录")?
-        .id;
+    let rich_id = wait_snapshot_by_preview(events, "format smoke")?;
     service.send(Command::Copy {
         id: rich_id,
         mode: CopyMode::Html,
         purpose: CopyPurpose::Copy,
     })?;
-    status()?;
+    wait_copied(events, rich_id, CopyPurpose::Copy)?;
     assert!(
         clipboard
             .get_html()
@@ -300,7 +277,7 @@ pub(super) fn core_paste_variants(
         mode: CopyMode::Rtf,
         purpose: CopyPurpose::Copy,
     })?;
-    status()?;
+    wait_copied(events, rich_id, CopyPurpose::Copy)?;
     let rtf_actual = clipboard
         .get_buffer("Rich Text Format")
         .map_err(|error| anyhow!("读回 RTF 失败：{error}"))?;
@@ -313,26 +290,26 @@ pub(super) fn core_paste_variants(
     );
 
     // 去重策略：always_new 下同文本产生新条目；切回后合并。
-    service.send(Command::SetDedupStrategy(DedupStrategy::AlwaysNew))?;
-    status()?;
+    let set_strategy = |strategy| -> Result<()> {
+        service.send(Command::SetDedupStrategy(strategy))?;
+        let saved = wait_for(events, "保存去重策略", |event| match event {
+            Event::DedupStrategySaved(Ok(value)) => Some(value),
+            _ => None,
+        })?;
+        assert_eq!(saved, strategy);
+        Ok(())
+    };
+    set_strategy(DedupStrategy::AlwaysNew)?;
     service.send(Command::Capture("dedup smoke".into()))?;
-    wait_history("dedup smoke")?;
     service.send(Command::Capture("dedup smoke".into()))?;
-    let mut dedup_count = 0;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        dedup_count = history()?.list("dedup smoke", 100, false)?.len();
-        if dedup_count >= 2 {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(dedup_count, 2, "always_new 应各存一条");
-    service.send(Command::SetDedupStrategy(DedupStrategy::MoveToTop))?;
-    status()?;
+    let before = query(service, events, "dedup smoke", 94)?;
+    assert_eq!(before.len(), 2, "always_new 应各存一条");
+    set_strategy(DedupStrategy::MoveToTop)?;
     service.send(Command::Capture("dedup smoke".into()))?;
-    thread::sleep(Duration::from_millis(200));
-    let merged_count = history()?.list("dedup smoke", 100, false)?.len();
-    assert_eq!(merged_count, 2, "move_to_top 不应新增第三条");
+    let after = query(service, events, "dedup smoke", 95)?;
+    assert_eq!(after.len(), 2, "move_to_top 不应新增第三条");
+    assert_eq!(after[0].id, before[0].id);
+    assert_eq!(after[0].access_count, before[0].access_count + 1);
+    query(service, events, "", 96)?;
     Ok(())
 }

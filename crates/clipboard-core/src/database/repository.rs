@@ -129,10 +129,11 @@ fn fts_query(search: &str) -> String {
 }
 
 // Older labels contain just the app; newer ones can append `：` and a window title or URL.
-// Use the same key for exact comparisons and grouping without rewriting stored labels.
+// Include Unicode White_Space to match str::trim on cards and query parameters.
 const SOURCE_APP_SQL: &str = "trim(CASE WHEN instr(source_app_name, '：') > 0 \
     THEN substr(source_app_name, 1, instr(source_app_name, '：') - 1) ELSE source_app_name END, \
-    char(9, 10, 11, 12, 13, 32, 160, 12288)) COLLATE NOCASE";
+    char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, \
+         8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)) COLLATE NOCASE";
 
 /// Dynamic SQL conditions and owned SQLite parameters.
 struct ConditionBuilder {
