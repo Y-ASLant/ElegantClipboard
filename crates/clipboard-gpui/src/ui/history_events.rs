@@ -25,6 +25,39 @@ impl HistorySnapshot {
     }
 }
 
+enum HistoryAnchor {
+    Bottom,
+    Row(usize, Pixels),
+}
+
+impl HistoryAnchor {
+    fn capture(offsets: &[Pixels], y: Pixels, viewport: Pixels) -> Self {
+        // End can reach the bottom while the last page still contains placeholders.
+        // GPUI rounds the scroll limit to hundredths of a logical pixel.
+        if y < px(0.)
+            && viewport > px(0.)
+            && offsets
+                .last()
+                .is_some_and(|end| *end + y <= viewport + px(0.01))
+        {
+            return Self::Bottom;
+        }
+        let (index, partial) = history_top_row(offsets, y);
+        Self::Row(index, partial)
+    }
+
+    fn restore(self, offsets: &[Pixels], viewport: Pixels) -> Pixels {
+        let limit = (offsets.last().copied().unwrap_or_default() - viewport).max(px(0.));
+        let Self::Row(index, partial) = self else {
+            return -limit;
+        };
+        let index = index.min(offsets.len().saturating_sub(2));
+        let top = offsets[index];
+        let bottom = offsets.get(index + 1).copied().unwrap_or(top);
+        -(top + partial.min((bottom - top - px(1.)).max(px(0.)))).min(limit)
+    }
+}
+
 /// Keep the authoritative reset and subsequent wanted pages in delivery order
 /// while the native drag holds its source row and geometry stable.
 #[derive(Default)]
@@ -398,20 +431,12 @@ impl ClipboardView {
         }
     }
 
-    /// 重建行布局后把滚动恢复到原先可见的那一行，避免重建导致视口跳动。
     pub(super) fn rebuild_rows_keeping_scroll(&mut self) {
-        let (top_index, partial) = history_top_row(&self.row_offsets, self.scroll.offset().y);
-        if !self.todos_open {
-            self.list_smooth_scroll.reset();
-        }
+        let viewport = self.scroll.bounds().size.height;
+        let anchor = HistoryAnchor::capture(&self.row_offsets, self.scroll.offset().y, viewport);
         self.rebuild_row_layout();
-        let index = top_index.min(self.row_sizes.len().saturating_sub(1));
-        let partial = self
-            .row_sizes
-            .get(index)
-            .map_or(px(0.), |row| partial.min((row.height - px(1.)).max(px(0.))));
         self.scroll
-            .set_offset(point(px(0.), -(self.row_offsets[index] + partial)));
+            .set_offset(point(px(0.), anchor.restore(&self.row_offsets, viewport)));
     }
 
     fn reconcile_history_rows(&mut self, cx: &mut Context<Self>) {
@@ -447,8 +472,25 @@ impl ClipboardView {
 
 #[cfg(test)]
 mod tests {
-    use super::{DbClipboardItem, DeferredSnapshots, HistorySnapshot, HistoryState};
+    use super::{
+        DbClipboardItem, DeferredSnapshots, HistoryAnchor, HistorySnapshot, HistoryState, px,
+    };
     use clipboard_core::{HISTORY_PAGE_ROWS, History};
+
+    #[test]
+    fn end_follows_measured_rows_but_scrolling_away_releases_the_bottom() {
+        let viewport = px(160.);
+        let placeholders = [px(0.), px(80.), px(160.), px(240.)];
+        let measured = [px(0.), px(120.), px(280.), px(400.)];
+        let end = HistoryAnchor::capture(&placeholders, px(-80.), viewport);
+        assert_eq!(end.restore(&measured, viewport), px(-240.));
+
+        let away = HistoryAnchor::capture(&measured, px(-145.), viewport);
+        let resized = [px(0.), px(100.), px(250.), px(360.)];
+        assert_eq!(away.restore(&resized, viewport), px(-125.));
+        let short = HistoryAnchor::capture(&placeholders[..3], px(0.), viewport);
+        assert_eq!(short.restore(&measured, viewport), px(0.));
+    }
 
     #[test]
     fn drag_release_replays_only_pages_after_the_latest_reset_at_their_absolute_offsets() {
