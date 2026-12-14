@@ -12,11 +12,18 @@ pub struct OutsideClickMonitor {
 impl OutsideClickMonitor {
     pub fn start(events: Sender<(i32, i32)>, window_handle: isize) -> Result<Self> {
         let window = cocoa::window(window_handle)?;
+        let window_number: isize = unsafe { msg_send![&window, windowNumber] };
         // NSEvent global monitors only receive events delivered to other applications.
-        // Mouse monitoring does not require the keyboard Accessibility permission.
-        let handler = RcBlock::new(move |_event: *mut AnyObject| {
+        // Native window drags can still surface here even though they belong to this window.
+        // Compare window numbers rather than coordinates so clicks in overlapping windows
+        // still count as outside clicks. Mouse monitoring does not require Accessibility.
+        let handler = RcBlock::new(move |event: *mut AnyObject| {
             let visible: bool = unsafe { msg_send![&window, isVisible] };
             if !visible {
+                return;
+            }
+            let event_window_number: isize = unsafe { msg_send![event, windowNumber] };
+            if event_window_number == window_number {
                 return;
             }
             let point: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
