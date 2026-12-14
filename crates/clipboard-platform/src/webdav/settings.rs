@@ -1,4 +1,4 @@
-use super::{http::DavClient, validate_passphrase, validate_server_url};
+use super::{http::DavClient, is_lan_http_url, validate_passphrase};
 use crate::{credentials::Profile, http_proxy::ProxyMode};
 use anyhow::{Result, ensure};
 use clipboard_core::{database::SettingsRepository, webdav::SyncSelection};
@@ -6,6 +6,8 @@ use clipboard_core::{database::SettingsRepository, webdav::SyncSelection};
 #[derive(Clone, PartialEq, Eq)]
 pub struct WebDavConnection {
     pub url: String,
+    /// Local consent applies only to this exact URL, never to the next server.
+    pub confirmed_http_url: Option<String>,
     pub username: String,
     pub password: String,
     pub remote_dir: String,
@@ -17,6 +19,7 @@ impl Default for WebDavConnection {
     fn default() -> Self {
         Self {
             url: String::new(),
+            confirmed_http_url: None,
             username: String::new(),
             password: String::new(),
             remote_dir: "/elegant-clipboard".into(),
@@ -54,6 +57,7 @@ impl Default for WebDavConfig {
 const INTERVAL: std::ops::RangeInclusive<u64> = 30..=86_400;
 const LEGACY_WARNING: &str = "webdav_legacy_warning";
 const INVALID_CERTS: &str = "webdav_accept_invalid_certs";
+const HTTP_CONSENT: &str = "webdav_confirmed_http_url";
 pub(crate) const LAST_SYNC_KEY: &str = "webdav_last_sync_time";
 pub(crate) const DEVICE_KEY: &str = "device_id";
 
@@ -72,11 +76,27 @@ impl WebDavConfig {
         };
         let default = Self::default();
         let mut secrets = Profile::WebDav.load(repo)?;
-        let url = secrets.get("webdav_url")?;
-        let password = secrets.get("webdav_password")?;
+        let mut connection = WebDavConnection {
+            url: secrets.get("webdav_url")?,
+            confirmed_http_url: None,
+            username: secrets.get("webdav_username")?,
+            password: secrets.get("webdav_password")?,
+            remote_dir: get("webdav_remote_dir")?.unwrap_or(default.connection.remote_dir),
+            proxy: ProxyMode::from_key(&get("webdav_proxy_mode")?.unwrap_or_default()),
+            proxy_url: secrets.get("webdav_proxy_url")?,
+        };
         let encryption_passphrase = secrets.get("webdav_encryption_passphrase")?;
-        let ready = validate_server_url(&url).is_ok()
-            && validate_passphrase(&encryption_passphrase, &password).is_ok();
+        let confirmed = secrets.get(HTTP_CONSENT)?;
+        // Legacy plaintext settings and downgraded clients cannot grant consent.
+        if secrets.has_record()
+            && !secrets.legacy()
+            && confirmed == connection.url
+            && is_lan_http_url(&confirmed)
+        {
+            connection.confirmed_http_url = Some(confirmed);
+        }
+        let ready = connection.validate_server().is_ok()
+            && validate_passphrase(&encryption_passphrase, &connection.password).is_ok();
         let mut config = Self {
             enabled: ready
                 && boolean("plugin_webdav_enabled", false)?
@@ -86,14 +106,7 @@ impl WebDavConfig {
             legacy_warning: boolean(LEGACY_WARNING, false)?,
             interval_secs: number("webdav_sync_interval", default.interval_secs)?
                 .clamp(*INTERVAL.start(), *INTERVAL.end()),
-            connection: WebDavConnection {
-                url,
-                username: secrets.get("webdav_username")?,
-                password,
-                remote_dir: get("webdav_remote_dir")?.unwrap_or(default.connection.remote_dir),
-                proxy: ProxyMode::from_key(&get("webdav_proxy_mode")?.unwrap_or_default()),
-                proxy_url: secrets.get("webdav_proxy_url")?,
-            },
+            connection,
             selection: SyncSelection {
                 text: boolean("webdav_sync_text", default.selection.text)?,
                 images: boolean("webdav_sync_image", default.selection.images)?,
@@ -127,9 +140,16 @@ impl WebDavConfig {
         Ok(config)
     }
 
-    fn credentials(&self) -> [(&'static str, &str); 5] {
+    fn credentials(&self) -> [(&'static str, &str); 6] {
+        let confirmed = self
+            .connection
+            .confirmed_http_url
+            .as_deref()
+            .filter(|url| *url == self.connection.url && is_lan_http_url(url))
+            .unwrap_or_default();
         [
             ("webdav_url", &self.connection.url),
+            (HTTP_CONSENT, confirmed),
             ("webdav_username", &self.connection.username),
             ("webdav_password", &self.connection.password),
             ("webdav_proxy_url", &self.connection.proxy_url),
@@ -151,7 +171,7 @@ impl WebDavConfig {
         let connection = &self.connection;
         let selection = &self.selection;
         if self.enabled || !connection.url.trim().is_empty() {
-            validate_server_url(&connection.url)?;
+            connection.validate_server()?;
         }
         if self.enabled || !self.encryption_passphrase.is_empty() {
             validate_passphrase(&self.encryption_passphrase, &connection.password)?;

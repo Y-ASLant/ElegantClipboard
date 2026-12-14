@@ -9,6 +9,7 @@ use super::*;
 use crate::http_proxy::ProxyMode;
 
 mod authentication;
+mod lan_http;
 mod redirects;
 
 const COLLECTION: &str = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
@@ -73,6 +74,7 @@ fn serve(script: Vec<Exchange<'static>>) -> (WebDavConnection, thread::JoinHandl
             "https://{}/dav/base%20path/",
             listener.local_addr().unwrap()
         ),
+        confirmed_http_url: None,
         remote_dir: "/My clips/日本%/".into(),
         username: "user".into(),
         password: "pass".into(),
@@ -85,81 +87,84 @@ fn serve(script: Vec<Exchange<'static>>) -> (WebDavConnection, thread::JoinHandl
             if let Some(target) = expected.tunnel {
                 redirects::accept_connect(&mut socket, target);
             }
-            let mut reader = BufReader::new(fixture::tls_stream(socket).unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(line.trim_end(), expected.request);
-            let mut headers = String::new();
-            let mut authorization = None;
-            loop {
-                line.clear();
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some((name, value)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("authorization")
-                {
-                    assert!(authorization.replace(value.trim().to_owned()).is_none());
-                }
-                headers.push_str(&line.to_ascii_lowercase());
-            }
-            (expected.check_auth)(expected.request, authorization.as_deref());
-            if headers.contains("expect: 100-continue\r\n") {
-                reader
-                    .get_mut()
-                    .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
-                    .unwrap();
-            }
-            if expected.request.starts_with("PROPFIND ") {
-                assert!(headers.contains("depth: 0\r\n"));
-            }
-            if expected.if_match {
-                assert!(headers.contains("if-match: \"v1\"\r\n"));
-            }
-            let length: u64 = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length: "))
-                .map(|value| value.parse().unwrap())
-                .unwrap_or(0);
-            if let Some(data) = expected.create_body {
-                assert!(headers.contains("if-none-match: *\r\n"));
-                assert_eq!(length, data.len() as u64);
-                let mut body = vec![0; data.len()];
-                reader.read_exact(&mut body).unwrap();
-                assert_eq!(body, data);
-            } else if expected.request.starts_with("PUT ") {
-                assert!(headers.contains("content-type: application/octet-stream\r\n"));
-                assert!(!headers.contains("if-none-match:"));
-                assert_eq!(length, 1048576);
-                assert!(!headers.contains("transfer-encoding:"));
-                let mut buffer = [0; 8192];
-                for _ in 0..length / buffer.len() as u64 {
-                    reader.read_exact(&mut buffer).unwrap();
-                    assert!(buffer.iter().all(|&byte| byte == 42));
-                }
-            } else {
-                let mut body = Vec::new();
-                (&mut reader).take(length).read_to_end(&mut body).unwrap();
-                if expected.request.starts_with("PROPFIND ") {
-                    let xml =
-                        roxmltree::Document::parse(std::str::from_utf8(&body).unwrap()).unwrap();
-                    for tag in ["resourcetype", "getetag"] {
-                        assert!(xml.descendants().any(|n| n.has_tag_name(("DAV:", tag))));
-                    }
-                }
-            }
-            let response = format!(
-                "HTTP/1.1 {}\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n{}",
-                expected.response,
-                expected.body.len(),
-                expected.headers,
-                expected.body
-            );
-            reader.into_inner().write_all(response.as_bytes()).unwrap();
+            respond(fixture::tls_stream(socket).unwrap(), expected);
         }
     });
     (connection, worker)
+}
+
+fn respond(stream: impl Read + Write, expected: Exchange<'_>) {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line.trim_end(), expected.request);
+    let mut headers = String::new();
+    let mut authorization = None;
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("authorization")
+        {
+            assert!(authorization.replace(value.trim().to_owned()).is_none());
+        }
+        headers.push_str(&line.to_ascii_lowercase());
+    }
+    (expected.check_auth)(expected.request, authorization.as_deref());
+    if headers.contains("expect: 100-continue\r\n") {
+        reader
+            .get_mut()
+            .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+            .unwrap();
+    }
+    if expected.request.starts_with("PROPFIND ") {
+        assert!(headers.contains("depth: 0\r\n"));
+    }
+    if expected.if_match {
+        assert!(headers.contains("if-match: \"v1\"\r\n"));
+    }
+    let length: u64 = headers
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length: "))
+        .map(|value| value.parse().unwrap())
+        .unwrap_or(0);
+    if let Some(data) = expected.create_body {
+        assert!(headers.contains("if-none-match: *\r\n"));
+        assert_eq!(length, data.len() as u64);
+        let mut body = vec![0; data.len()];
+        reader.read_exact(&mut body).unwrap();
+        assert_eq!(body, data);
+    } else if expected.request.starts_with("PUT ") {
+        assert!(headers.contains("content-type: application/octet-stream\r\n"));
+        assert!(!headers.contains("if-none-match:"));
+        assert_eq!(length, 1048576);
+        assert!(!headers.contains("transfer-encoding:"));
+        let mut buffer = [0; 8192];
+        for _ in 0..length / buffer.len() as u64 {
+            reader.read_exact(&mut buffer).unwrap();
+            assert!(buffer.iter().all(|&byte| byte == 42));
+        }
+    } else {
+        let mut body = Vec::new();
+        (&mut reader).take(length).read_to_end(&mut body).unwrap();
+        if expected.request.starts_with("PROPFIND ") {
+            let xml = roxmltree::Document::parse(std::str::from_utf8(&body).unwrap()).unwrap();
+            for tag in ["resourcetype", "getetag"] {
+                assert!(xml.descendants().any(|n| n.has_tag_name(("DAV:", tag))));
+            }
+        }
+    }
+    let response = format!(
+        "HTTP/1.1 {}\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n{}",
+        expected.response,
+        expected.body.len(),
+        expected.headers,
+        expected.body
+    );
+    reader.into_inner().write_all(response.as_bytes()).unwrap();
 }
 
 #[test]

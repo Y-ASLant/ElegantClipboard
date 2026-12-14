@@ -1,5 +1,5 @@
 use super::*;
-use clipboard_platform::webdav::{WebDavAction, WebDavConfig, WebDavReport, validate_server_url};
+use clipboard_platform::webdav::{WebDavAction, WebDavConfig, WebDavReport};
 
 pub(super) struct WebDavState {
     pub config: WebDavConfig,
@@ -18,7 +18,7 @@ pub(super) struct WebDavState {
 impl WebDavState {
     pub(super) fn new(config: WebDavConfig, last_sync: Option<String>) -> Self {
         Self {
-            valid_server: validate_server_url(&config.connection.url).is_ok(),
+            valid_server: config.connection.validate_server().is_ok(),
             config,
             last_sync,
             revision: 0,
@@ -100,7 +100,7 @@ impl ClipboardView {
         self.webdav.saving = false;
         match result {
             Ok(config) => {
-                self.webdav.valid_server = validate_server_url(&config.connection.url).is_ok();
+                self.webdav.valid_server = config.connection.validate_server().is_ok();
                 self.webdav.config = *config;
                 self.webdav.revision += 1;
                 self.webdav.save_error = None;

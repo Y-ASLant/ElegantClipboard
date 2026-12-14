@@ -12,7 +12,8 @@ use clipboard_core::webdav::SyncSelection;
 use clipboard_platform::{
     http_proxy::ProxyMode,
     webdav::{
-        WebDavAction, WebDavConfig, WebDavConnection, validate_passphrase, validate_server_url,
+        WebDavAction, WebDavConfig, WebDavConnection, is_lan_http_url, validate_passphrase,
+        validate_server_url,
     },
 };
 use gpui_kit::assets::IconName as KitIcon;
@@ -54,7 +55,7 @@ impl Field {
 
     fn label(self) -> SettingLabel {
         match self {
-            Self::Url => ("服务器 URL（仅 HTTPS）", "Server URL (HTTPS only)"),
+            Self::Url => ("服务器 URL", "Server URL"),
             Self::RemoteDir => ("远程目录", "Remote directory"),
             Self::Username => ("用户名", "Username"),
             Self::Password => ("登录密码", "Login password"),
@@ -130,6 +131,7 @@ impl From<&WebDavConfig> for WebDavOptions {
 
 pub(super) struct WebDavForm {
     options: WebDavOptions,
+    save_focus: FocusHandle,
     inputs: [Entity<InputState>; Field::ALL.len()],
     pub(super) revision: u64,
     validation_error: Option<&'static str>,
@@ -162,6 +164,7 @@ impl WebDavForm {
         });
         Self {
             options: WebDavOptions::from(config),
+            save_focus: cx.focus_handle(),
             inputs,
             revision,
             validation_error: None,
@@ -213,6 +216,8 @@ impl WebDavForm {
 
     fn dirty(&self, config: &WebDavConfig, cx: &App) -> bool {
         self.options != WebDavOptions::from(config)
+            || (config.connection.confirmed_http_url.is_none()
+                && is_lan_http_url(&config.connection.url))
             || Field::ALL.into_iter().any(|field| {
                 let value = self.value(field, cx);
                 if let Some(saved) = field.number(config) {
@@ -261,15 +266,16 @@ impl WebDavForm {
         let password = self.value(Field::Password, cx);
         let passphrase = self.value(Field::Passphrase, cx);
         let selection = &self.options.selection;
+        let lan_http = is_lan_http_url(&url);
         if self.options.enabled || !url.trim().is_empty() {
-            if validate_server_url(url.trim()).is_err() {
+            if !lan_http && validate_server_url(&url).is_err() {
                 return Err(tr(
                     language,
-                    "请填写不含凭据、查询参数或片段的 HTTPS 地址。停用同步后也可清空地址。",
-                    "Enter an HTTPS URL without credentials, query or fragment. You can clear it when sync is off.",
+                    "请使用 HTTPS。HTTP 仅限本机或局域网地址。网址不能包含凭据、查询参数或片段。",
+                    "Use HTTPS. HTTP is limited to local or LAN addresses. Omit credentials, queries and fragments.",
                 ));
             }
-            if self.options.proxy == ProxyMode::Custom && proxy_url.trim().is_empty() {
+            if !lan_http && self.options.proxy == ProxyMode::Custom && proxy_url.trim().is_empty() {
                 return Err(tr(
                     language,
                     "请选择其他代理模式或填写代理 URL。",
@@ -303,10 +309,20 @@ impl WebDavForm {
             legacy_warning: saved.legacy_warning,
             connection: WebDavConnection {
                 url: url.trim().to_owned(),
+                confirmed_http_url: saved
+                    .connection
+                    .confirmed_http_url
+                    .as_ref()
+                    .filter(|approved| lan_http && approved.as_str() == url.trim())
+                    .cloned(),
                 username: self.value(Field::Username, cx).trim().to_owned(),
                 password: password.into_owned(),
                 remote_dir: self.value(Field::RemoteDir, cx).trim().to_owned(),
-                proxy: self.options.proxy,
+                proxy: if lan_http {
+                    ProxyMode::None
+                } else {
+                    self.options.proxy
+                },
                 proxy_url: proxy_url.trim().to_owned(),
             },
             selection: SyncSelection {

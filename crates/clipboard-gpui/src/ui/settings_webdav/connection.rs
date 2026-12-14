@@ -7,8 +7,8 @@ impl Field {
         match self {
             Self::Url => Some(tr(
                 language,
-                "仅支持使用有效证书的 HTTPS 地址。请勿在地址中包含账号、密码、查询参数或片段。",
-                "Use HTTPS with a trusted certificate. Do not include credentials, a query string or a fragment in the URL.",
+                "默认使用有效证书的 HTTPS。局域网 HTTP（如 http://192.168.1.10/dav/）须在保存时确认风险。请勿在地址中包含凭据、查询参数或片段。",
+                "Use HTTPS with a trusted certificate. LAN HTTP (e.g. http://192.168.1.10/dav/) requires confirmation when saving. Omit credentials, queries and fragments.",
             )),
             Self::Passphrase => Some(tr(
                 language,
@@ -41,6 +41,7 @@ impl SettingsWindowView {
         ];
         let fields = connection.map(|field| (field, form.input(field).clone()));
         let enabled = form.options.enabled;
+        let lan_http = is_lan_http_url(&form.value(Field::Url, cx));
         let mut items = Vec::new();
         if owner.webdav.config.legacy_warning {
             let warning = label(
@@ -103,9 +104,42 @@ impl SettingsWindowView {
                     .map(Field::label)
                     .into_iter()
                     .flat_map(|(zh, en)| [zh, en])
-                    .chain(["TLS", "证书", "Certificate"]),
+                    .chain([
+                        "TLS",
+                        "HTTPS",
+                        "HTTP",
+                        "局域网",
+                        "LAN",
+                        "证书",
+                        "Certificate",
+                    ]),
             )
             .disabled(saving),
+        ]);
+        if lan_http {
+            let warning = label(
+                "局域网 HTTP 不加密连接，登录凭据可能泄露。仅直连，不使用应用代理。建议改用 HTTPS。",
+                "LAN HTTP can expose login credentials. Connections are direct, without an app proxy. Use HTTPS when possible.",
+            );
+            items.push(
+                SettingItem::render(move |_, _, _| {
+                    Alert::warning("webdav-http-warning", warning)
+                        .small()
+                        .whitespace_normal()
+                })
+                .keywords([
+                    "HTTP",
+                    "局域网",
+                    "LAN",
+                    "代理模式",
+                    "Proxy mode",
+                    "服务器 URL",
+                    "Server URL",
+                ]),
+            );
+            return items;
+        }
+        items.push(
             self.setting(
                 ("代理模式", "Proxy mode"),
                 segment_field(
@@ -124,7 +158,7 @@ impl SettingsWindowView {
             )
             .layout(Axis::Vertical)
             .disabled(saving),
-        ]);
+        );
         if form.options.proxy == ProxyMode::Custom {
             let input = form.input(Field::ProxyUrl).clone();
             let (zh, en) = Field::ProxyUrl.label();

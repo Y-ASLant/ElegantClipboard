@@ -119,6 +119,61 @@ fn downgrade_saves_cannot_reactivate_sealed_accounts_or_leave_plaintext() -> Res
 }
 
 #[test]
+fn lan_http_consent_is_sealed_bound_to_one_url_and_revoked_on_switch() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let database = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&database);
+    let url = "http://192.168.10.2:8080/private-dav/";
+    let mut dav = webdav();
+    dav.connection.url = url.into();
+    assert!(dav.save(&repo).is_err());
+    dav.connection.confirmed_http_url = Some(url.into());
+    dav.save(&repo)?;
+    let mut loaded = WebDavConfig::load(&repo)?;
+    assert!(loaded == dav);
+    loaded.check_credentials(&repo)?;
+    assert!(repo.get("webdav_confirmed_http_url")?.is_none());
+    loaded.connection.url = "http://192.168.10.3:8080/private-dav/".into();
+    assert!(loaded.save(&repo).is_err());
+    assert!(loaded.check_credentials(&repo).is_err());
+    assert!(WebDavConfig::load(&repo)? == dav);
+
+    loaded.connection.url = "https://dav.example.org/".into();
+    loaded.save(&repo)?;
+    let secure = WebDavConfig::load(&repo)?;
+    assert!(secure.enabled && secure.auto_sync);
+    assert!(secure.connection.confirmed_http_url.is_none());
+    assert!(dav.check_credentials(&repo).is_err());
+    Ok(())
+}
+
+#[test]
+fn plaintext_or_legacy_flags_cannot_authorize_http_even_for_manual_tests() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let database = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&database);
+    let url = "http://localhost:8080/dav/";
+    repo.set_batch(&[
+        ("webdav_url", url),
+        ("webdav_confirmed_http_url", url),
+        ("webdav_accept_invalid_certs", "true"),
+        ("webdav_enabled", "true"),
+        ("plugin_webdav_enabled", "true"),
+        ("webdav_auto_sync", "true"),
+        ("webdav_encryption_passphrase", "separate sync passphrase"),
+    ])?;
+    for _ in 0..2 {
+        let config = WebDavConfig::load(&repo)?;
+        assert_eq!(config.connection.url, url);
+        assert!(!config.enabled && !config.auto_sync);
+        assert!(config.connection.validate_server().is_err());
+        assert!(config.save(&repo).is_err());
+    }
+    assert!(repo.get("webdav_confirmed_http_url")?.is_none());
+    Ok(())
+}
+
+#[test]
 fn locked_vault_preserves_migration_input_and_blocks_cached_credentials() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Database::new(dir.path().join("settings.db"))?;

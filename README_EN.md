@@ -21,7 +21,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 
 - Pause capture from the tray or filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
 - **Back up before upgrading.** Importing a 1.2.10 ZIP or restoring a newer backup under **Settings → Storage** replaces history and media in the current save location and restarts the app.
-- WebDAV requires HTTPS and automatically prefers Digest when the server offers both Digest and Basic authentication. Upload replaces the remote snapshot. Download merges it into local history.
+- WebDAV requires HTTPS by default. On a trusted LAN you can approve HTTP for a specific URL when saving. This can expose login credentials. Digest is preferred over Basic. Upload replaces the remote snapshot. Download merges it into local history.
 - Sync uses a separate end-to-end encryption passphrase. Portable settings are opt-in and exclude passwords, API keys, and proxy credentials.
 - **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients and rotate affected passwords and API keys. Import missing history, then delete legacy files in **Settings → Sync**. Clear old versions and trash on the server separately.
 - Translation is optional. Online translation sends selected text to the chosen provider.

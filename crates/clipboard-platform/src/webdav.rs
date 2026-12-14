@@ -8,7 +8,7 @@ mod remote;
 mod settings;
 mod upload;
 
-pub use http::validate_server_url;
+pub use http::{is_lan_http_url, validate_server_url};
 pub(crate) use settings::{DEVICE_KEY, LAST_SYNC_KEY};
 pub use settings::{WebDavConfig, WebDavConnection};
 

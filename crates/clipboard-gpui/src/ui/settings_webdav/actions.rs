@@ -58,8 +58,8 @@ fn action_button(
             "Upload and replace the server snapshot",
         )),
         WebDavAction::ImportLegacy => button.tooltip(label(
-            "保存 HTTPS 连接后可导入旧版未加密数据，无需启用同步。",
-            "Save an HTTPS connection to import unencrypted legacy data. Sync can stay off.",
+            "保存连接后可导入旧版未加密数据，无需启用同步。建议使用 HTTPS。",
+            "Save the connection to import unencrypted legacy data. Sync can stay off. HTTPS is recommended.",
         )),
         WebDavAction::CleanLegacy => button.tooltip(label(
             "删除服务器上的旧版未加密数据，请先备份或导入。",
@@ -85,6 +85,7 @@ impl SettingsWindowView {
             (action, id, label(zh, en), dirty || !state.can_run(action))
         });
         let save_label = label(SAVE.0, SAVE.1);
+        let save_focus = self.webdav.save_focus.clone();
         let status = if state.saving {
             Some(label("正在保存…", "Saving…"))
         } else if let Some(action) = state.operation() {
@@ -192,11 +193,12 @@ impl SettingsWindowView {
                             }))
                             .child(
                                 form_control(settings_primary_button("webdav-save", busy || !dirty, cx), size)
+                                    .track_focus(&save_focus)
                                     .ml_auto()
                                     .accessibility_label(save_label)
                                     .label(if compact { label("保存", "Save") } else { save_label })
-                                    .on_click(move |_, _, cx| {
-                                        let _ = save.update(cx, |view, cx| view.save_webdav_form(cx));
+                                    .on_click(move |_, window, cx| {
+                                        let _ = save.update(cx, |view, cx| view.save_webdav_form(None, window, cx));
                                     }),
                             )
                     )
@@ -210,7 +212,12 @@ impl SettingsWindowView {
         ]
     }
 
-    fn save_webdav_form(&mut self, cx: &mut Context<Self>) {
+    fn save_webdav_form(
+        &mut self,
+        approval: Option<(&str, u64)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
@@ -218,7 +225,7 @@ impl SettingsWindowView {
         if state.busy() || !self.webdav.dirty(&state.config, cx) {
             return;
         }
-        let config = match self.webdav.config(&state.config, self.language, cx) {
+        let mut config = match self.webdav.config(&state.config, self.language, cx) {
             Ok(config) => config,
             Err(error) => {
                 self.webdav.validation_error = Some(error);
@@ -227,7 +234,62 @@ impl SettingsWindowView {
             }
         };
         self.webdav.validation_error = None;
+        if let Some((url, revision)) = approval {
+            if state.revision != revision || config.connection.url != url {
+                return;
+            }
+            config.connection.confirmed_http_url = Some(url.to_owned());
+        } else if config.connection.confirmed_http_url.is_none()
+            && is_lan_http_url(&config.connection.url)
+        {
+            self.confirm_lan_http(config.connection.url, state.revision, window, cx);
+            return;
+        }
         owner.update(cx, |owner, cx| owner.configure_webdav(config, cx));
+    }
+
+    fn confirm_lan_http(
+        &self,
+        url: String,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = cx.weak_entity();
+        let language = self.language;
+        let url = SharedString::from(url);
+        // Only show the authority. Paths may contain private identifiers.
+        let server = url[7..].split('/').next().unwrap_or_default();
+        let message = tr(
+            language,
+            "HTTP 无法验证服务器身份。局域网内的其他人可能窃取登录凭据或篡改传输。同步内容仍会加密。仅在可信网络使用。此授权仅对当前地址有效，包括自动上传。",
+            "HTTP cannot verify the server. Others on the LAN could steal login credentials or tamper with traffic. Sync content stays encrypted. Use only on a trusted network. This approval applies to this URL, including automatic uploads.",
+        );
+        let description = SharedString::from(format!("http://{server}\n{message}"));
+        // Kit buttons don't take mouse focus. Restore to Save rather than
+        // autoscrolling back to an offscreen input when this dialog closes.
+        window.focus(&self.webdav.save_focus, cx);
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let settings = settings.clone();
+            let url = url.clone();
+            dialog
+                .confirm()
+                .title(tr(language, "允许局域网 HTTP？", "Allow HTTP on this LAN?"))
+                .description(description.clone())
+                .cancel_text(tr(language, "取消", "Cancel"))
+                .ok_text(tr(
+                    language,
+                    "我了解风险，保存并允许",
+                    "Accept risk and save",
+                ))
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    let _ = settings.update(cx, |view, cx| {
+                        view.save_webdav_form(Some((&url, revision)), window, cx);
+                    });
+                    true
+                })
+        });
     }
 
     fn request_webdav_action(

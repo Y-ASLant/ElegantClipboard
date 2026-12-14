@@ -17,6 +17,7 @@ use auth::Auth;
 use properties::Resource;
 
 mod auth;
+mod lan;
 mod properties;
 mod redirect;
 
@@ -24,20 +25,43 @@ const PROPERTIES: &[u8] =
     br#"<propfind xmlns="DAV:"><prop><resourcetype/><getetag/></prop></propfind>"#;
 
 pub fn validate_server_url(raw: &str) -> Result<()> {
-    server_url(raw).map(|_| ())
+    server_url(raw, false).map(drop)
 }
 
-fn server_url(raw: &str) -> Result<Url> {
+/// Whether the settings form can offer an exception, not permission to connect.
+pub fn is_lan_http_url(raw: &str) -> bool {
+    raw.trim()
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+        && server_url(raw, true).is_ok()
+}
+
+impl WebDavConnection {
+    fn checked_url(&self) -> Result<Url> {
+        server_url(
+            &self.url,
+            self.confirmed_http_url.as_deref() == Some(self.url.as_str()),
+        )
+    }
+
+    pub fn validate_server(&self) -> Result<()> {
+        self.checked_url().map(drop)
+    }
+}
+
+fn server_url(raw: &str, allow_lan_http: bool) -> Result<Url> {
     let raw = raw.trim();
     let authority = raw
         .split_once("://")
-        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("https"))
+        .filter(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https")
+                || (allow_lan_http && scheme.eq_ignore_ascii_case("http"))
+        })
         .and_then(|(_, tail)| tail.split(['/', '?', '#']).next())
         .unwrap_or_default();
     let base = Url::parse(raw).map_err(|_| anyhow!("Invalid WebDAV server URL"))?;
     ensure!(
-        base.scheme() == "https"
-            && !authority.is_empty()
+        !authority.is_empty()
             && !authority.contains('@')
             && !raw.contains('\\')
             && !raw.chars().any(char::is_control)
@@ -46,7 +70,11 @@ fn server_url(raw: &str) -> Result<Url> {
             && base.password().is_none()
             && base.query().is_none()
             && base.fragment().is_none(),
-        "WebDAV requires an HTTPS URL without credentials, a query, or a fragment"
+        "WebDAV requires HTTPS or a confirmed LAN HTTP URL without credentials, a query, or a fragment"
+    );
+    ensure!(
+        base.scheme() == "https" || (allow_lan_http && lan::eligible(&base, authority)),
+        "HTTP is only allowed for a confirmed local WebDAV address"
     );
     Ok(base)
 }
@@ -90,7 +118,7 @@ impl LegacyFile<'_> {
 
 impl<'a> DavClient<'a> {
     pub(super) fn new(connection: &'a WebDavConnection) -> Result<Self> {
-        let base = server_url(&connection.url)?;
+        let base = connection.checked_url()?;
         let remote_dir = connection.remote_dir.trim().trim_matches('/');
         for segment in remote_dir.split_terminator('/') {
             validate_segment(segment)?;
@@ -100,13 +128,19 @@ impl<'a> DavClient<'a> {
             "WebDAV usernames cannot contain a colon"
         );
 
-        let proxy = http_proxy::configure(connection.proxy, &connection.proxy_url, &base)?;
+        let https = base.scheme() == "https";
+        let proxy = if https {
+            http_proxy::configure(connection.proxy, &connection.proxy_url, &base)?
+        } else {
+            // A remote proxy could resolve the hostname elsewhere or see the login.
+            None
+        };
         let builder = Agent::config_builder();
         #[cfg(test)]
         let builder = builder.tls_config(fixture::tls_config(&base));
-        let agent = builder
+        let config = builder
             .proxy(proxy)
-            .https_only(true)
+            .https_only(https)
             .max_redirects(0)
             .allow_non_standard_methods(true)
             .http_status_as_error(false)
@@ -115,8 +149,12 @@ impl<'a> DavClient<'a> {
             .timeout_per_read(Some(Duration::from_secs(60)))
             .timeout_per_write(Some(Duration::from_secs(60)))
             .timeout_per_call(Some(Duration::from_secs(300)))
-            .build()
-            .new_agent();
+            .build();
+        let agent = if https {
+            config.new_agent()
+        } else {
+            lan::agent(config)
+        };
         Ok(Self {
             agent,
             download_agent: OnceCell::new(),
@@ -130,7 +168,7 @@ impl<'a> DavClient<'a> {
     pub(super) fn test(&self) -> Result<()> {
         let mut url = self.base.clone();
         url.path_segments_mut()
-            .expect("validated HTTPS URL")
+            .expect("validated WebDAV URL")
             .pop_if_empty()
             .push("");
         if !self.probe_collection(&url)? {
@@ -153,7 +191,7 @@ impl<'a> DavClient<'a> {
             .chain(extra.iter().copied())
         {
             url.path_segments_mut()
-                .expect("validated HTTPS URL")
+                .expect("validated WebDAV URL")
                 .pop_if_empty()
                 .push(segment)
                 .push("");
@@ -193,7 +231,7 @@ impl<'a> DavClient<'a> {
                 200 => return Ok(Some(response.into_body())),
                 // A missing CDN object does not authorize creating a new vault.
                 404 if redirects == 0 => return Ok(None),
-                301 | 302 | 303 | 307 | 308 => {
+                301 | 302 | 303 | 307 | 308 if self.base.scheme() == "https" => {
                     ensure!(redirects < 5, "WebDAV GET exceeded 5 redirects");
                     let next = redirect::target(&url, &response)?;
                     // Both URLs are normalized HTTPS URLs. Once offsite, stay anonymous.
@@ -316,7 +354,7 @@ impl<'a> DavClient<'a> {
     fn url(&self, path: &[&str]) -> Result<Url> {
         let mut url = self.base.clone();
         {
-            let mut segments = url.path_segments_mut().expect("validated HTTPS URL");
+            let mut segments = url.path_segments_mut().expect("validated WebDAV URL");
             segments.pop_if_empty();
             segments.extend(self.remote_dir.split_terminator('/'));
             for &segment in path {
@@ -380,6 +418,14 @@ impl<'a> DavClient<'a> {
             // Do not surface errors that may include a proxy URI or server-supplied data.
             let response = result.map_err(|error| match error {
                 ureq::Error::Timeout(_) => anyhow!("WebDAV {method} timed out"),
+                ureq::Error::HostNotFound if self.base.scheme() == "http" => {
+                    anyhow!(
+                        "WebDAV HTTP requires a host resolving only to LAN or loopback addresses"
+                    )
+                }
+                _ if self.base.scheme() == "http" => {
+                    anyhow!("WebDAV {method} failed; check the local HTTP server")
+                }
                 _ => anyhow!(
                     "WebDAV {method} request failed; check the server, proxy and TLS settings"
                 ),
