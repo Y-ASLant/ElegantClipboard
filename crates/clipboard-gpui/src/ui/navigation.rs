@@ -28,6 +28,15 @@ pub(super) fn show_history_scroll_to_top(
     viewport_height > px(0.) && max_offset_y > viewport_height && scrolled > viewport_height
 }
 
+/// Page loads and reflow can move the viewport between frames. Apply only the
+/// remaining fraction of the cubic easing curve to the corrected offset.
+fn advance_to_top(scroll: &ScrollHandle, previous: Duration, remaining: Duration) -> bool {
+    let current = scroll.offset();
+    let y = current.y * remaining.div_duration_f32(previous).powi(3);
+    scroll.set_offset(point(current.x, y));
+    y < px(0.)
+}
+
 /// Scroll distance that centres row `index` in the viewport without leaving the list.
 pub(super) fn centered_row_scroll(
     offsets: &[Pixels],
@@ -402,8 +411,7 @@ impl ClipboardView {
 
     pub(super) fn animate_scroll_to_top(&mut self, cx: &mut Context<Self>) {
         self.close_hover_preview("scroll_to_top", cx);
-        let start = self.scroll.offset();
-        if cx.reduce_motion() || start.y >= px(0.) {
+        if cx.reduce_motion() || self.scroll.offset().y >= px(0.) {
             self.scroll_to_top();
             cx.notify();
             return;
@@ -411,32 +419,23 @@ impl ClipboardView {
         self.stop_history_scroll();
         self.scroll_to_top_task = Some(cx.spawn(async move |view, cx| {
             let started = std::time::Instant::now();
-            let mut expected = start;
+            let mut previous = crate::design_system::SLOW;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(16))
                     .await;
-                let progress = (started.elapsed().as_secs_f32()
-                    / crate::design_system::SLOW.as_secs_f32())
-                .min(1.);
-                let remaining = (1. - progress).powi(3);
-                let next = point(start.x, start.y * remaining);
+                let remaining = crate::design_system::SLOW.saturating_sub(started.elapsed());
                 let keep = view
                     .update(cx, |this, cx| {
-                        // Scrollbar drags, keyboard navigation and other programmatic
-                        // scrolls take precedence over an in-flight return animation.
-                        if this.scroll.offset() != expected {
-                            return false;
-                        }
-                        this.scroll.set_offset(next);
-                        cx.notify();
-                        progress < 1.
+                        let moving = advance_to_top(&this.scroll, previous, remaining);
+                        this.list_surface.update(cx, |_, cx| cx.notify());
+                        moving
                     })
                     .unwrap_or(false);
                 if !keep {
                     break;
                 }
-                expected = next;
+                previous = remaining;
             }
         }));
     }
@@ -538,8 +537,29 @@ impl ClipboardView {
 #[cfg(test)]
 mod history_virtual_list_tests {
     use super::{
-        DragPlacement, centered_row_scroll, history_top_row, px, show_history_scroll_to_top,
+        DragPlacement, advance_to_top, centered_row_scroll, history_top_row, px,
+        show_history_scroll_to_top,
     };
+    use gpui_kit::{ScrollHandle, point};
+    use std::time::Duration;
+
+    #[test]
+    fn return_to_top_survives_page_reflow_and_finishes_on_the_original_deadline() {
+        let scroll = ScrollHandle::new();
+        let ms = Duration::from_millis;
+        scroll.set_offset(point(px(0.), px(-1600.)));
+        assert!(advance_to_top(&scroll, ms(300), ms(225)));
+        assert!((px(-1600.)..px(-128.)).contains(&scroll.offset().y));
+
+        // Replacing tall rows with placeholders moves the same visible row closer to the top.
+        scroll.set_offset(point(px(0.), px(-128.)));
+        assert!(advance_to_top(&scroll, ms(225), ms(150)));
+        assert!(scroll.offset().y > px(-128.) && scroll.offset().y < px(0.));
+        // The preceding page arrives with taller cards just before the final frame.
+        scroll.set_offset(point(px(0.), px(-320.)));
+        assert!(!advance_to_top(&scroll, ms(150), Duration::ZERO));
+        assert_eq!(scroll.offset().y, px(0.));
+    }
 
     #[test]
     fn located_row_is_centred_but_never_scrolls_past_either_end() {

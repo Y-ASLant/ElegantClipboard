@@ -176,7 +176,12 @@ impl ClipboardView {
                 rail.block_mouse_except_scroll()
             })
             .when(!self.todos_open, |rail| {
-                rail.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                rail.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    if event.button == MouseButton::Left {
+                        this.scroll_to_top_task = None;
+                    }
+                }))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if *hovered && this.scroll.max_offset().y > px(0.) {
                         this.close_hover_preview("scrollbar_hovered", cx);
                     }
@@ -204,6 +209,8 @@ impl ClipboardView {
             }
             &self.todo_scroll
         } else {
+            // Precise touchpad input passes through to the virtual list too.
+            self.scroll_to_top_task = None;
             &self.scroll
         };
         if self.list_smooth_scroll.handle_wheel(
@@ -213,7 +220,6 @@ impl ClipboardView {
             !cx.reduce_motion(),
         ) {
             if !self.todos_open {
-                self.scroll_to_top_task = None;
                 self.close_hover_preview("history_scrolled", cx);
             }
             self.list_surface.update(cx, |_, cx| cx.notify());
