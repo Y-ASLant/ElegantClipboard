@@ -36,7 +36,9 @@ fn legacy_format_database(path: &std::path::Path) -> Result<Connection> {
 #[test]
 fn legacy_zip_migrates_inline_and_external_formats_before_parent_cascade() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let source = dir.path().join("legacy.db");
+    // macOS 的 /var 是符号链接；NOFOLLOW 检查必须使用 canonical 路径。
+    let root = dir.path().canonicalize()?;
+    let source = root.join("legacy.db");
     let db = legacy_format_database(&source)?;
     let large = vec![0x87u8; crate::native_format::NATIVE_INLINE_MAX_BYTES + 1];
     db.execute(
@@ -46,12 +48,12 @@ fn legacy_zip_migrates_inline_and_external_formats_before_parent_cascade() -> Re
     )?;
     drop(db);
     assert!(Database::is_legacy_database(&source)?);
-    let archive = dir.path().join("legacy.zip");
+    let archive = root.join("legacy.zip");
     let mut zip = ZipWriter::new(File::create(&archive)?);
     zip.start_file("clipboard.db", SimpleFileOptions::default())?;
     std::io::copy(&mut File::open(&source)?, &mut zip)?;
     zip.finish()?;
-    let target = dir.path().join("restored");
+    let target = root.join("restored");
     fs::create_dir(&target)?;
     let report =
         crate::legacy_backup::replace_with_legacy_backup(&archive, &target, &mut |_, _| {})?;
@@ -85,13 +87,15 @@ fn legacy_zip_migrates_inline_and_external_formats_before_parent_cascade() -> Re
 #[test]
 fn invalid_legacy_format_table_and_payloads_cannot_replace_data() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let source = dir.path().join("source.db");
+    // macOS 的 /var 是符号链接；NOFOLLOW 检查必须使用 canonical 路径。
+    let root = dir.path().canonicalize()?;
+    let source = root.join("source.db");
     let db = legacy_format_database(&source)?;
     db.execute(
         "UPDATE clipboard_formats SET raw_data = zeroblob(?1), byte_size = ?1 WHERE clip_id = 41",
         [crate::native_format::NATIVE_INLINE_MAX_BYTES as i64 + 1],
     )?;
-    let target = dir.path().join("target");
+    let target = root.join("target");
     let live = target.join("clipboard.db");
     let history = History::open(live.clone())?;
     let id = history.capture("keep original")?.unwrap();
@@ -102,7 +106,7 @@ fn invalid_legacy_format_table_and_payloads_cannot_replace_data() -> Result<()> 
          ALTER TABLE clipboard_formats RENAME COLUMN raw_data TO unrelated;",
     ] {
         db.execute_batch(sql)?;
-        let archive = dir.path().join("malformed.zip");
+        let archive = root.join("malformed.zip");
         let mut zip = ZipWriter::new(File::create(&archive)?);
         zip.start_file("clipboard.db", SimpleFileOptions::default())?;
         std::io::copy(&mut File::open(&source)?, &mut zip)?;
