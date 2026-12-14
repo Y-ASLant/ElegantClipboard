@@ -33,6 +33,7 @@ zeroize = "1.9.2"
 
 [dev-dependencies]
 rcgen = { version = "0.13.2", default-features = false, features = ["ring"] }
+rusqlite.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -36,14 +36,14 @@ pub use data::{
     restore_backup_data, show_existing_instance,
 };
 pub use data_directory::{
-    PendingImport, apply_pending_import, apply_pending_import_with_progress, apply_startup_jobs,
-    control_root, display_path, has_pending_import, queue_pending_import, queue_pending_relocate,
-    reset_location_to_default, set_data_location,
+    LegacyInstallation, PendingImport, apply_pending_import, apply_pending_import_with_progress,
+    apply_startup_jobs, control_root, display_path, has_pending_import, queue_pending_import,
+    queue_pending_relocate, reset_location_to_default, set_data_location,
 };
 pub use lifecycle::Service;
 pub use protocol::{
     CapturedClipboard, Command, CopyFormat, CopyMode, CopyPurpose, Event, FailureKind,
-    LegacyMigrationReport, LegacyMigrationStatus, ResetApplicationScope, UpdateStatus,
+    LegacyMigrationStatus, ResetApplicationScope, UpdateStatus,
 };
 pub use translation::{TranslationCommand, TranslationEvent, TranslationSource};
 

@@ -167,6 +167,11 @@ impl SettingsWindowView {
                             tr(language, "整理", "Optimize"),
                         )
                         .accessibility_label(tr(language, "整理数据库", "Optimize database"))
+                        .tooltip(tr(
+                            language,
+                            "整理数据库，并检查安装目录中的旧版文件",
+                            "Optimize the database and check for legacy files in the installation folder",
+                        ))
                         .disabled(
                             options.is_disabled()
                                 || data_size_pending
@@ -337,6 +342,70 @@ impl SettingsWindowView {
             );
         }
         items
+    }
+}
+
+impl ClipboardView {
+    pub(super) fn confirm_legacy_cleanup(
+        &self,
+        legacy: clipboard_platform::LegacyInstallation,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = self.settings_window else {
+            return;
+        };
+        let owner = cx.weak_entity();
+        let language = self.language;
+        let path = clipboard_platform::display_path(legacy.directory());
+        let message = if legacy.has_database() {
+            tr(
+                language,
+                "当前数据库已整理。将永久删除旧版历史、图片、图标、文件副本、配置和日志。请先备份或导入需要保留的数据。",
+                "The current database has been optimized. This permanently deletes the old history, images, icons, staged copies, settings and log. Back up or import anything you need first.",
+            )
+        } else {
+            tr(
+                language,
+                "当前数据库已整理。仅删除下方列出的旧版程序，其他文件不受影响。",
+                "The current database has been optimized. Only the old executable listed below will be deleted. Other files will be kept.",
+            )
+        };
+        let folder = tr(language, "目录：", "Folder: ");
+        let mut description = format!("{message}\n{folder}{path}");
+        if let Some(name) = legacy.executable_name() {
+            description.push_str(tr(language, "\n将删除旧版程序：", "\nOld app to delete: "));
+            description.push_str(name);
+        }
+        let description = SharedString::from(description);
+        let _ = settings.update(cx, |_, window, cx| {
+            window.open_alert_dialog(cx, move |dialog, _, _| {
+                let owner = owner.clone();
+                let legacy = legacy.clone();
+                dialog
+                    .confirm()
+                    .title(tr(
+                        language,
+                        "清理安装目录中的旧版文件？",
+                        "Delete legacy files?",
+                    ))
+                    .description(description.clone())
+                    .cancel_text(tr(language, "保留", "Keep"))
+                    .ok_text(tr(language, "删除旧版文件", "Delete legacy files"))
+                    .ok_variant(ButtonVariant::Danger)
+                    .on_ok(move |_, _, cx| {
+                        let _ = owner.update(cx, |view, cx| {
+                            if !view.database_maintenance_pending
+                                && !view.webdav_blocks_local_data(cx)
+                                && view.send(Command::CleanLegacyInstallation(legacy.clone()), cx)
+                            {
+                                view.database_maintenance_pending = true;
+                                cx.notify();
+                            }
+                        });
+                        true
+                    })
+            });
+        });
     }
 }
 

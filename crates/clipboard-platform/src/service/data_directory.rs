@@ -9,6 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod legacy;
+pub use legacy::LegacyInstallation;
+
 pub(super) struct DataDirectory {
     pub(super) path: PathBuf,
     pub(super) lock: File,
@@ -178,21 +181,28 @@ fn create_relocation_target(from: &Path, to: &Path) -> Result<PathBuf> {
 }
 
 fn check_relocation_target(from: &Path, to: &Path) -> Result<()> {
-    #[cfg(windows)]
-    let (from, to) = (path_key(from), path_key(to));
-    #[cfg(windows)]
-    let (from, to) = (Path::new(&from), Path::new(&to));
-    if let Ok(relative) = to.strip_prefix(from)
-        && let Some(std::path::Component::Normal(name)) = relative.components().next()
-        && PROFILE_ENTRIES
-            .iter()
-            .copied()
-            .chain(["logs"])
-            .any(|entry| name == entry)
-    {
+    if inside_profile_entry(from, to) {
         bail!("不能迁移到剪贴板自身的媒体或日志目录内");
     }
     Ok(())
+}
+
+fn inside_profile_entry(root: &Path, path: &Path) -> bool {
+    #[cfg(windows)]
+    let (root, path) = (path_key(root), path_key(path));
+    #[cfg(windows)]
+    let (root, path) = (Path::new(&root), Path::new(&path));
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let Some(std::path::Component::Normal(name)) = relative.components().next() else {
+        return false;
+    };
+    PROFILE_ENTRIES
+        .iter()
+        .copied()
+        .chain(["logs"])
+        .any(|entry| name == entry)
 }
 
 fn is_ignorable_target_entry(name: &str) -> bool {
@@ -254,7 +264,7 @@ fn wait_for_instance_lock(data_dir: &Path) -> Result<File> {
     bail!("等待旧进程退出超时，请关闭已运行的实例后重试")
 }
 
-fn regular_metadata(path: &Path) -> Result<fs::Metadata> {
+fn regular_metadata(path: &Path) -> std::io::Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(windows)]
     let link = {
@@ -264,7 +274,10 @@ fn regular_metadata(path: &Path) -> Result<fs::Metadata> {
     #[cfg(not(windows))]
     let link = meta.is_symlink();
     if link || !(meta.is_file() || meta.is_dir()) {
-        bail!("不能迁移链接或特殊文件：{}", path.display());
+        return Err(std::io::Error::other(format!(
+            "不能处理链接或特殊文件：{}",
+            path.display()
+        )));
     }
     Ok(meta)
 }

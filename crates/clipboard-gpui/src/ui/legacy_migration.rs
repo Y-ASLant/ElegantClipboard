@@ -1,5 +1,5 @@
 use super::*;
-use clipboard_platform::{LegacyMigrationReport, LegacyMigrationStatus};
+use clipboard_core::legacy_migration::LegacyMigrationReport;
 use gpui_kit::component::alert::Alert;
 
 impl ClipboardView {

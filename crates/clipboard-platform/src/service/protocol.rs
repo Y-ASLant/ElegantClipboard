@@ -1,4 +1,4 @@
-use super::{DataSizeInfo, TranslationCommand, TranslationEvent};
+use super::{DataSizeInfo, LegacyInstallation, TranslationCommand, TranslationEvent};
 use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
 use crate::{source_app, update::ReleaseInfo};
 use anyhow::Result;
@@ -7,6 +7,7 @@ use clipboard_core::{
     TodoDeskNote, TodoReminder, TodoStatus,
     backup::BackupReport,
     database::{ClipboardItem, Group},
+    legacy_migration::LegacyMigrationReport,
     preferences::{
         AppFilterPreference, AudioPreference, CaptureFormatPreference, CardCornerPreference,
         CornerRadiusPreference, DedupStrategy, DisplayPreference, FontPreference, HotkeyPreference,
@@ -299,6 +300,7 @@ pub enum Command {
     QueryDataSize,
     QueryDailyCounts(String),
     OptimizeDatabase,
+    CleanLegacyInstallation(LegacyInstallation),
     /// 按勾选范围重置：设置 / 保存位置 / 历史。
     ResetApplication(ResetApplicationScope),
     OpenDataDirectory,
@@ -451,7 +453,9 @@ impl Command {
             Self::Pause(_) => Some(FailureKind::Pause),
             Self::QueryDataSize => Some(FailureKind::DataSize),
             Self::QueryDailyCounts(_) => Some(FailureKind::Other),
-            Self::OptimizeDatabase => Some(FailureKind::DatabaseMaintenance),
+            Self::OptimizeDatabase | Self::CleanLegacyInstallation(_) => {
+                Some(FailureKind::DatabaseMaintenance)
+            }
             Self::ResetApplication(_) => Some(FailureKind::ResetSettings),
             Self::CheckUpdate | Self::DownloadUpdate(_) | Self::InstallUpdate(_) => {
                 Some(FailureKind::Update)
@@ -601,7 +605,8 @@ pub enum Event {
     AutostartSaved(Result<bool, String>),
     DataSize(Result<DataSizeInfo, String>),
     DailyCounts(Result<Vec<(String, i64)>, String>),
-    DatabaseOptimized(DataSizeInfo),
+    DatabaseOptimized(DataSizeInfo, Result<Option<LegacyInstallation>, String>),
+    LegacyInstallationCleaned,
     ApplicationSettingsReset(Result<ResetApplicationScope, String>),
     BackupExported(Result<BackupReport, String>),
     WebDavConfigured(Result<Box<WebDavConfig>, String>),
@@ -630,11 +635,4 @@ pub struct LegacyMigrationStatus {
     pub staged_bytes: u64,
     pub staged_count: u64,
     pub residual_payloads: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LegacyMigrationReport {
-    pub staged_bytes_removed: u64,
-    pub staged_files_removed: u64,
-    pub payloads_cleaned: u64,
 }

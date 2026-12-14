@@ -367,10 +367,28 @@ impl ClipboardView {
                 result,
             } => self.apply_webdav_finished(action, automatic, last_sync, result, cx),
             Event::Translation(event) => self.apply_translation_event(event, window, cx),
-            Event::DatabaseOptimized(size) => {
+            Event::DatabaseOptimized(size, legacy) => {
                 self.database_maintenance_pending = false;
                 self.data_size = Some(size);
+                self.is_error = legacy.is_err();
+                match legacy {
+                    Ok(Some(legacy)) => self.confirm_legacy_cleanup(legacy, cx),
+                    Ok(None) => {}
+                    Err(message) => self.set_feedback_message(message),
+                }
+                true
+            }
+            Event::LegacyInstallationCleaned => {
+                self.database_maintenance_pending = false;
                 self.is_error = false;
+                Notice::Deletion.show_desktop_notice(
+                    tr(
+                        self.language,
+                        "已清理安装目录中的旧版文件",
+                        "Legacy files removed",
+                    ),
+                    cx,
+                );
                 true
             }
             Event::ApplicationSettingsReset(result) => {

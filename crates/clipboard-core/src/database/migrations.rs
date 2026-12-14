@@ -1,5 +1,6 @@
 use super::Database;
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, OpenFlags, Transaction};
+use std::path::Path;
 use tracing::info;
 
 const V1_2_10_COLUMNS: &[&str] = &[
@@ -32,6 +33,18 @@ const V1_2_10_COLUMNS: &[&str] = &[
 ];
 
 impl Database {
+    /// Inspect without creating a database or running any migrations.
+    pub fn is_legacy_database(path: &Path) -> Result<bool, rusqlite::Error> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let columns = clipboard_item_columns(&conn)?;
+        Ok(columns.len() == V1_2_10_COLUMNS.len()
+            && V1_2_10_COLUMNS.iter().all(|name| columns.contains(*name))
+            && legacy_tables(&conn)?)
+    }
+
     /// 校验旧库形状并在创建当前索引前升级列。返回是否从 1.2.10 补上了 `note`。
     pub(super) fn run_migrations(conn: &Transaction<'_>) -> Result<bool, rusqlite::Error> {
         let columns = clipboard_item_columns(conn)?;
@@ -68,14 +81,7 @@ impl Database {
         if columns.len() != V1_2_10_COLUMNS.len() {
             return Err(unsupported_database("历史表列不匹配"));
         }
-        let legacy_tables: bool = conn.query_row(
-            "SELECT COUNT(*) = 3 AND COUNT(*) FILTER (
-                 WHERE name IN ('clipboard_items', 'settings', 'groups')) = 3
-             FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'",
-            [],
-            |row| row.get(0),
-        )?;
-        if !legacy_tables {
+        if !legacy_tables(conn)? {
             return Err(unsupported_database("不是 1.2.10 的表结构"));
         }
         info!("Migrating 1.2.10 clipboard metadata");
@@ -91,6 +97,16 @@ impl Database {
         )?;
         Ok(true)
     }
+}
+
+fn legacy_tables(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    conn.query_row(
+        "SELECT COUNT(*) = 3 AND COUNT(*) FILTER (
+             WHERE name IN ('clipboard_items', 'settings', 'groups')) = 3
+         FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'",
+        [],
+        |row| row.get(0),
+    )
 }
 
 fn clipboard_item_columns(

@@ -53,7 +53,7 @@ fn database_maintenance_preserves_history_and_returns_updated_size() -> Result<(
     next_snapshot(&events, 0);
     service.send(Command::OptimizeDatabase)?;
     match next_event(&events) {
-        Event::DatabaseOptimized(size) => {
+        Event::DatabaseOptimized(size, Ok(None)) => {
             assert!(size.database_bytes > 0);
             assert_eq!(size.total_bytes, size.database_bytes);
         }

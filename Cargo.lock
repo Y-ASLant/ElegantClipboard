@@ -1145,6 +1145,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rcgen",
  "roxmltree",
+ "rusqlite",
  "rustls",
  "serde",
  "serde_json",
