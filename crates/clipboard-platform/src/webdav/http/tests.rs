@@ -9,12 +9,14 @@ use super::*;
 use crate::http_proxy::ProxyMode;
 
 mod authentication;
+mod redirects;
 
 const COLLECTION: &str = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
 const FILE: &str = r#"<multistatus xmlns="DAV:"><response><href>/dav/base%20path/clipboard_sync.zip</href><propstat><prop><resourcetype/><getetag>"v1"</getetag></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>"#;
 
 struct Exchange<'a> {
     request: &'a str,
+    tunnel: Option<&'a str>,
     response: &'a str,
     headers: String,
     body: &'a str,
@@ -26,6 +28,7 @@ struct Exchange<'a> {
 fn exchange<'a>(request: &'a str, response: &'a str) -> Exchange<'a> {
     Exchange {
         request,
+        tunnel: None,
         response,
         headers: String::new(),
         body: "",
@@ -78,7 +81,11 @@ fn serve(script: Vec<Exchange<'static>>) -> (WebDavConnection, thread::JoinHandl
     };
     let worker = thread::spawn(move || {
         for expected in script {
-            let mut reader = BufReader::new(fixture::tls_stream(accept(&listener)).unwrap());
+            let mut socket = accept(&listener);
+            if let Some(target) = expected.tunnel {
+                redirects::accept_connect(&mut socket, target);
+            }
+            let mut reader = BufReader::new(fixture::tls_stream(socket).unwrap());
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             assert_eq!(line.trim_end(), expected.request);

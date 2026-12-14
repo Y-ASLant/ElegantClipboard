@@ -28,6 +28,7 @@ const COLLECTION: &[u8] = br#"<d:multistatus xmlns:d="DAV:"><d:response><d:props
 struct Files {
     objects: HashMap<String, Vec<u8>>,
     dirs: std::collections::HashSet<String>,
+    redirect_reads: bool,
 }
 
 struct Server {
@@ -145,6 +146,14 @@ fn serve(stream: TcpStream, files: &Mutex<Files>) -> Result<()> {
     let mut data = vec![0; len];
     reader.read_exact(&mut data)?;
     let mut files = files.lock().unwrap();
+    if files.redirect_reads && method == "GET" && files.objects.contains_key(path) {
+        write!(
+            reader.into_inner(),
+            "HTTP/1.1 302 Found\r\nLocation: {path}?sig=A%2Fb+C\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )?;
+        return Ok(());
+    }
+    let path = path.strip_suffix("?sig=A%2Fb+C").unwrap_or(path);
     let mut reply = &[][..];
     let status = match method {
         "MKCOL" if files.dirs.insert(path.into()) => "201 Created",
@@ -178,6 +187,25 @@ fn serve(stream: TcpStream, files: &Mutex<Files>) -> Result<()> {
         reply.len()
     )?;
     stream.write_all(reply)?;
+    Ok(())
+}
+
+#[test]
+fn redirected_marker_can_be_verified_reopened_and_used_to_download() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let target = tempfile::tempdir()?;
+    let history = History::open(source.path().join("clipboard.db"))?;
+    let imported = History::open(target.path().join("clipboard.db"))?;
+    let server = Server::new(SyncSelection::default())?;
+    server.files.lock().unwrap().redirect_reads = true;
+    history.capture("before redirect")?;
+    assert_eq!(server.upload(source.path())?, 1);
+    let marker = server.files.lock().unwrap().objects[MARKER].clone();
+    history.capture("after redirect")?;
+    assert_eq!(server.upload(source.path())?, 2);
+    assert_eq!(server.files.lock().unwrap().objects[MARKER], marker);
+    assert_eq!(server.download(target.path(), &imported)?.items, 2);
+    assert_eq!(imported.list("after redirect", 10, false)?.len(), 1);
     Ok(())
 }
 

@@ -25,9 +25,9 @@ static PKI: LazyLock<TestPki> = LazyLock::new(|| {
         .distinguished_name
         .push(DnType::CommonName, "WebDAV fixture CA");
     let ca = params.self_signed(&ca_key).unwrap();
-    let server = |name: &str| {
+    let server = |names| {
         let key = KeyPair::generate().unwrap();
-        let cert = CertificateParams::new(vec![name.into()])
+        let cert = CertificateParams::new(names)
             .unwrap()
             .signed_by(&key, &ca, &ca_key)
             .unwrap();
@@ -45,8 +45,8 @@ static PKI: LazyLock<TestPki> = LazyLock::new(|| {
         Arc::new(config)
     };
     TestPki {
-        server: server("127.0.0.1"),
-        wrong_name: server("wrong.invalid"),
+        server: server(vec!["127.0.0.1".into(), "cdn.example.test".into()]),
+        wrong_name: server(vec!["wrong.invalid".into()]),
         ca,
     }
 });

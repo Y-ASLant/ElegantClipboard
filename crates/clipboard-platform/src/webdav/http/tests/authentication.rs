@@ -150,6 +150,34 @@ fn basic_is_sent_only_after_a_challenge_and_reused_for_download() {
 }
 
 #[test]
+fn same_origin_redirect_signs_the_new_path_and_unmodified_query() {
+    const GET: &str = "GET /dav/base%20path/marker HTTP/1.1";
+    let (mut connection, worker) = serve(vec![
+        Exchange {
+            headers: challenge("Origin", false),
+            ..exchange(GET, "401 Unauthorized")
+        },
+        Exchange {
+            headers: "Location: ../download?sig=A%2Fb+C%3D&part=2&part=1\r\n".into(),
+            check_auth: |r, h| verify_sha256(r, h, "Origin", 1),
+            ..exchange(GET, "302 Found")
+        },
+        Exchange {
+            body: "marker bytes",
+            check_auth: |r, h| verify_sha256(r, h, "Origin", 2),
+            ..exchange(
+                "GET /dav/download?sig=A%2Fb+C%3D&part=2&part=1 HTTP/1.1",
+                "200 OK",
+            )
+        },
+    ]);
+    connection.remote_dir.clear();
+    let mut body = client(&connection).download(&["marker"]).unwrap().unwrap();
+    assert_eq!(body.read_to_string().unwrap(), "marker bytes");
+    worker.join().unwrap();
+}
+
+#[test]
 fn legacy_digest_without_qop_signs_the_encoded_uri() {
     let (mut connection, worker) = serve(vec![
         Exchange {

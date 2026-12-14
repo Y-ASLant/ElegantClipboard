@@ -1,11 +1,11 @@
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     io::{self, Cursor, Read, Seek},
     time::Duration,
 };
 
 use anyhow::{Result, anyhow, ensure};
-use ureq::{Agent, Body, SendBody, http};
+use ureq::{Agent, Body, SendBody, http, unversioned::resolver::DefaultResolver};
 use url::Url;
 
 use super::{
@@ -18,6 +18,7 @@ use properties::Resource;
 
 mod auth;
 mod properties;
+mod redirect;
 
 const PROPERTIES: &[u8] =
     br#"<propfind xmlns="DAV:"><prop><resourcetype/><getetag/></prop></propfind>"#;
@@ -52,6 +53,7 @@ fn server_url(raw: &str) -> Result<Url> {
 
 pub(super) struct DavClient<'a> {
     agent: Agent,
+    download_agent: OnceCell<Agent>,
     base: Url,
     remote_dir: &'a str,
     connection: &'a WebDavConnection,
@@ -117,6 +119,7 @@ impl<'a> DavClient<'a> {
             .new_agent();
         Ok(Self {
             agent,
+            download_agent: OnceCell::new(),
             base,
             remote_dir,
             connection,
@@ -169,13 +172,38 @@ impl<'a> DavClient<'a> {
         Ok(())
     }
 
+    // Only ordinary reads can follow a signed download URL. Legacy cleanup must
+    // read the exact resource whose strong ETag will authorize DELETE.
     pub(super) fn download(&self, path: &[&str]) -> Result<Option<Body>> {
-        let url = self.url(path)?;
-        let response = self.send(|| request("GET", &url), io::empty(), None)?;
-        match response.status() {
-            http::StatusCode::OK => Ok(Some(response.into_body())),
-            http::StatusCode::NOT_FOUND => Ok(None),
-            status => Err(status_error("GET", status)),
+        let mut url = self.url(path)?;
+        let mut offsite = false;
+        let mut redirects = 0;
+        loop {
+            let response = if offsite {
+                // Never answer a CDN's authentication challenge with WebDAV credentials.
+                let agent = self.download_agent.get_or_init(|| {
+                    redirect::agent(self.agent.config(), DefaultResolver::default())
+                });
+                redirect::get(agent, &url)?
+            } else {
+                self.send(|| request("GET", &url), io::empty(), None)?
+            };
+            let status = response.status();
+            match status.as_u16() {
+                200 => return Ok(Some(response.into_body())),
+                // A missing CDN object does not authorize creating a new vault.
+                404 if redirects == 0 => return Ok(None),
+                301 | 302 | 303 | 307 | 308 => {
+                    ensure!(redirects < 5, "WebDAV GET exceeded 5 redirects");
+                    let next = redirect::target(&url, &response)?;
+                    // Both URLs are normalized HTTPS URLs. Once offsite, stay anonymous.
+                    offsite |= next.host() != url.host() || next.port() != url.port();
+                    url = next;
+                    redirects += 1;
+                }
+                code if offsite => anyhow::bail!("WebDAV download target returned HTTP {code}"),
+                _ => return Err(status_error("GET", status)),
+            }
         }
     }
 
@@ -313,7 +341,11 @@ impl<'a> DavClient<'a> {
                 .body(())
                 .map_err(|_| anyhow!("Invalid WebDAV request"))?;
             let method = request.method().clone();
-            let uri = request.uri().path();
+            // Digest signs the actual request-target, including the redirect's query.
+            let uri = request
+                .uri()
+                .path_and_query()
+                .map_or("/", |value| value.as_str());
             if let Some(header) = auth.header(
                 self.connection,
                 method.as_str(),
