@@ -84,11 +84,6 @@ fn main() -> anyhow::Result<()> {
             formats = formats.with_name(name).context("冒烟原生格式名无效")?;
         }
         preferences.set_capture_formats(formats)?;
-        preferences.set_notifications(clipboard_core::preferences::NotificationPreference {
-            enabled: true,
-            copy: true,
-            ..Default::default()
-        })?;
     }
     let (service, events) = Service::start(Some(directory.path().to_owned()), true)?;
     thread::sleep(Duration::from_millis(500));

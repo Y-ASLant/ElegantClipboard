@@ -159,7 +159,7 @@ fn notifications_reject_invalid_durations_and_keep_the_last_save_on_restart() ->
     let (service, events) = start()?;
     next_snapshot(&events, 0);
     let saved = NotificationPreference {
-        copy: true,
+        copy: false,
         paste: false,
         reminders: false,
         style: NotificationStyle::Compact,

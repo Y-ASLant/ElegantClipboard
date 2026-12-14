@@ -94,6 +94,8 @@ mod tests {
             activity: false,
             errors: true,
             reminders: true,
+            export: false,
+            translation: false,
             ..Default::default()
         };
         assert!(!Notice::Copy.enabled(settings));

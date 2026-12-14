@@ -15,7 +15,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 | Drag out | Drag a selected card. Text entries merge in list order; images and files stay separate. Hold `Ctrl` when starting the drag to export each text entry as a `.txt` file. |
 | Process text | Right-click to change case, convert to camelCase, or slugify without editing the original. Enable translation to see results under the card. |
 | Tasks | Write Markdown, add images, and set reminders. Drag a task out of the panel to create a desktop note. |
-| Copy alerts | Turn on **Copy success** in **Settings → Notifications**. Preview the position and style, or set copy and paste sounds independently. |
+| Desktop notifications | All categories are on by default. Notifications appear at the top center. Turn off individual categories in **Settings → Notifications**. Copy and paste sounds are off by default. |
 
 ## Data and privacy
 

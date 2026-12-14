@@ -331,12 +331,12 @@ fn notifications_load_partial_settings_and_fall_back_on_invalid_data() -> Result
     let preferences = Preferences::new(&db);
     settings.set(
         NOTIFICATIONS_KEY,
-        r#"{"copy":true,"errors":false,"position":"top_left","style":"compact"}"#,
+        r#"{"copy":false,"errors":false,"position":"top_left","style":"compact"}"#,
     )?;
     assert_eq!(
         preferences.snapshot()?.notifications,
         NotificationPreference {
-            copy: true,
+            copy: false,
             errors: false,
             position: NotificationPosition::TopLeft,
             style: NotificationStyle::Compact,
@@ -347,7 +347,8 @@ fn notifications_load_partial_settings_and_fall_back_on_invalid_data() -> Result
     // Upgrading must retain an explicitly selected OS style and position.
     settings.set(
         NOTIFICATIONS_KEY,
-        r#"{"enabled":false,"position":"bottom_right","style":"system"}"#,
+        r#"{"enabled":false,"position":"bottom_right","style":"system",
+            "startup":false,"deletion":false,"translation":false}"#,
     )?;
     let prior = preferences.snapshot()?.notifications;
     assert!(!prior.enabled);
