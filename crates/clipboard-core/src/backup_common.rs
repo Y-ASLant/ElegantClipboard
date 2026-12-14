@@ -161,7 +161,13 @@ pub(crate) fn install_staged_tree(
     db_context: &'static str,
 ) -> Result<()> {
     install(data_dir, replace_existing, || {
-        install_staged_files(stage_path, staged_db, data_dir, media_context, db_context)
+        install_staged_files(
+            stage_path,
+            staged_db,
+            &data_dir.join("clipboard.db"),
+            media_context,
+            db_context,
+        )
     })
 }
 
@@ -199,24 +205,28 @@ fn install(
     result
 }
 
-fn install_staged_files(
+pub(crate) fn install_staged_files(
     stage_path: &Path,
     staged_db: &Path,
-    data_dir: &Path,
+    destination: &Path,
     media_context: &'static str,
     db_context: &'static str,
 ) -> Result<()> {
+    let data_dir = destination.parent().context("数据库路径缺少父目录")?;
     let mut installed = Vec::new();
     let result = (|| {
         for category in ["images", "icons", "blobs", crate::todo_assets::DIRECTORY] {
             let source = stage_path.join(category);
-            if source.exists() {
+            if source.try_exists()? {
                 let final_path = data_dir.join(category);
+                if final_path.try_exists()? {
+                    bail!("{media_context}：目标目录已有 {category}");
+                }
                 std::fs::rename(&source, &final_path).context(media_context)?;
                 installed.push((final_path, source));
             }
         }
-        std::fs::rename(staged_db, data_dir.join("clipboard.db")).context(db_context)
+        std::fs::rename(staged_db, destination).context(db_context)
     })();
     if result.is_err() {
         for (installed_path, original_path) in installed.into_iter().rev() {

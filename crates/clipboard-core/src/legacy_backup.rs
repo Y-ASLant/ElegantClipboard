@@ -389,6 +389,127 @@ mod tests {
         Ok(())
     }
 
+    fn legacy_snapshot(dir: &Path, schema: &str, data: &str) -> Result<PathBuf> {
+        let db = dir.join("clipboard.db");
+        let conn = Connection::open(&db)?;
+        conn.execute_batch(schema)?;
+        conn.execute_batch(data)?;
+        drop(conn);
+        let path = dir.join("ElegantClipboard_backup.zip");
+        let mut zip = ZipWriter::new(File::create(&path)?);
+        zip.start_file("clipboard.db", SimpleFileOptions::default())?;
+        io::copy(&mut File::open(db)?, &mut zip)?;
+        zip.start_file("images/photo.png", SimpleFileOptions::default())?;
+        zip.write_all(PNG)?;
+        zip.finish()?;
+        Ok(path)
+    }
+
+    #[test]
+    fn extended_legacy_zip_restores_named_fields_and_accepts_new_captures() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let schema = crate::database::V1_2_10_SCHEMA
+            .replace(
+                "file_paths TEXT,",
+                "files_valid INTEGER NOT NULL, file_paths TEXT,",
+            )
+            .replace("semantic_hash TEXT NOT NULL,", "semantic_hash TEXT,");
+        let archive = legacy_snapshot(
+            temp.path(),
+            &schema,
+            "
+            CREATE INDEX old_validity ON clipboard_items(files_valid);
+            INSERT INTO groups (id, name) VALUES (7, 'Work');
+            INSERT INTO clipboard_items (id, content_type, text_content, content_hash,
+                files_valid, is_pinned, is_favorite, favorite_order, group_id)
+                VALUES (21, 'text', 'preserved text', 'a', 1, 1, 1, 5, 7);
+            INSERT INTO clipboard_items (id, content_type, image_path, content_hash, files_valid)
+                VALUES (22, 'image', 'C:/old/images/photo.png', 'b', 1);
+            INSERT INTO settings (key, value) VALUES ('webdav_password', 'obsolete-credential'),
+                ('_migration_clipboard_fts', '1'), ('_migration_categories', '1');
+        ",
+        )?;
+        let original = fs::read(&archive)?;
+        let target = temp.path().join("restored");
+        fs::create_dir(&target)?;
+        let report = replace_with_legacy_backup(&archive, &target, &mut |_, _| {})?;
+        assert_eq!(report.items.total_items, 2);
+        assert_eq!(report.unbundled_images, 0);
+        assert_eq!(fs::read(archive)?, original);
+        let path = target.join("clipboard.db");
+        let history = History::open(path.clone())?;
+        let item = history.item(21)?;
+        assert_eq!(item.text_content.as_deref(), Some("preserved text"));
+        assert_eq!(item.group_id, Some(7));
+        assert_eq!(history.groups()?[0].name, "Work");
+        assert!(item.is_pinned && item.is_favorite && item.is_favorite_pinned);
+        assert_eq!(item.favorite_order, 5);
+        assert_eq!(fs::read(history.item(22)?.image_path.unwrap())?, PNG);
+        assert!(
+            crate::database::SettingsRepository::new(&history.db)
+                .get("webdav_password")?
+                .is_none()
+        );
+        let id = history.capture("new capture")?.unwrap();
+        drop(history);
+        assert_eq!(History::open(path)?.text(id)?, "new capture");
+        Ok(())
+    }
+
+    #[test]
+    fn upgraded_legacy_zip_keeps_notes_and_independent_pins_and_rebuilds_search() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let archive = legacy_snapshot(
+            temp.path(),
+            crate::database::V1_2_10_SCHEMA,
+            "
+            CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE item_tags (item_id INTEGER, tag_id INTEGER);
+            ALTER TABLE clipboard_items ADD COLUMN note TEXT;
+            ALTER TABLE clipboard_items ADD COLUMN is_favorite_pinned INTEGER DEFAULT 0;
+            INSERT INTO clipboard_items (content_type, text_content, content_hash, semantic_hash,
+                note, is_favorite, is_pinned, is_favorite_pinned)
+                VALUES ('text', 'archived', 'a', 'a', 'searchable note', 1, 1, 0);
+        ",
+        )?;
+        let target = temp.path().join("restored");
+        fs::create_dir(&target)?;
+        import_legacy_backup(&archive, &target)?;
+        let history = History::open(target.join("clipboard.db"))?;
+        let rows = history.list("searchable", 10, false)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].note.as_deref(), Some("searchable note"));
+        assert!(rows[0].is_pinned && !rows[0].is_favorite_pinned);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_extended_zip_does_not_replace_existing_history_or_media() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let target = temp.path().join("active");
+        let path = target.join("clipboard.db");
+        let history = History::open(path.clone())?;
+        let id = history.capture("keep current history")?.unwrap();
+        drop(history);
+        fs::create_dir_all(target.join("images"))?;
+        let photo = target.join("images/photo.png");
+        fs::write(&photo, b"current photo")?;
+        let archive = legacy_snapshot(
+            temp.path(),
+            crate::database::V1_2_10_SCHEMA,
+            "
+            PRAGMA foreign_keys = OFF;
+            ALTER TABLE clipboard_items ADD COLUMN files_valid INTEGER;
+            INSERT INTO clipboard_items (content_type, content_hash, semantic_hash, group_id)
+                VALUES ('text', 'a', 'a', 404);
+        ",
+        )?;
+        assert!(replace_with_legacy_backup(&archive, &target, &mut |_, _| {}).is_err());
+        assert_eq!(History::open(path)?.text(id)?, "keep current history");
+        assert_eq!(fs::read(photo)?, b"current photo");
+        Ok(())
+    }
+
     #[test]
     fn old_zip_rejects_duplicate_database_and_media_without_installing() -> Result<()> {
         let directory = tempfile::tempdir()?;

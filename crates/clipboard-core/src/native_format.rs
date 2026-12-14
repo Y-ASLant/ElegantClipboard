@@ -1,7 +1,7 @@
 use crate::{History, blob_store::BlobStore};
 use anyhow::{Context, Result, bail};
 use rusqlite::{OptionalExtension, params};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 单条额外原生格式的字节上限。
 pub const MAX_NATIVE_FORMAT_BYTES: usize = 8 * 1024 * 1024;
@@ -30,6 +30,49 @@ pub fn valid_format_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= MAX_FORMAT_NAME_CHARS
         && !name.chars().any(char::is_control)
+}
+
+/// The 1.x table carries extra payloads, not the complete observed format list.
+/// All writes, including large blobs, stay inside the private import directory.
+pub(crate) fn import_legacy_formats(tx: &rusqlite::Transaction<'_>, stage: &Path) -> Result<()> {
+    let store = BlobStore::new(stage.join("blobs"));
+    let mut select = tx.prepare(
+        "SELECT clip_id, format_name,
+                CASE WHEN length(raw_data) BETWEEN 1 AND ?1 THEN raw_data END
+         FROM clipboard_formats ORDER BY clip_id",
+    )?;
+    let mut rows = select.query([MAX_NATIVE_FORMAT_BYTES as i64])?;
+    let mut insert = tx.prepare(
+        "INSERT INTO native_formats (item_id, format_name, data, blob_hash, byte_size)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    let mut previous = None;
+    let mut total = 0;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let name = row.get_ref(1)?.as_str()?;
+        let data = row
+            .get_ref(2)?
+            .as_blob()
+            .context("旧版原生格式数据为空、类型无效或超出大小限制")?;
+        if previous != Some(id) {
+            previous = Some(id);
+            total = 0;
+        }
+        total += data.len();
+        if !valid_format_name(name) || total > MAX_NATIVE_FORMAT_TOTAL_BYTES {
+            bail!("历史记录 {id} 的旧版原生格式名称无效或总大小超限");
+        }
+        let (inline, hash) = if data.len() > NATIVE_INLINE_MAX_BYTES {
+            let (hash, pending) = store.write_pending(data)?;
+            store.commit(&hash, &pending)?;
+            (None, Some(hash))
+        } else {
+            (Some(data), None)
+        };
+        insert.execute(params![id, name, inline, hash, data.len() as i64])?;
+    }
+    Ok(())
 }
 
 /// 事务前暂存的 blob；提交成功后 `pending` 置 `None`，避免 Drop 误删正式文件。

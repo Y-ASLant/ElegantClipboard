@@ -283,6 +283,100 @@ mod tests {
     }
 
     #[test]
+    fn upgraded_legacy_installation_is_recognized_without_rewriting_it() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let active = temp.path().join("active");
+        let history = History::open(active.join("clipboard.db"))?;
+        let id = history.capture("keep current history")?.unwrap();
+        for (name, extra) in [
+            (
+                "columns",
+                "ALTER TABLE clipboard_items ADD COLUMN files_valid INTEGER DEFAULT 1;",
+            ),
+            (
+                "retired",
+                "CREATE TABLE item_groups (item_id INTEGER, group_id INTEGER);",
+            ),
+            (
+                "both",
+                "ALTER TABLE clipboard_items ADD COLUMN note TEXT;
+                      ALTER TABLE clipboard_items ADD COLUMN is_favorite_pinned INTEGER DEFAULT 0;
+                      CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
+                      CREATE TABLE item_tags (item_id INTEGER, tag_id INTEGER);",
+            ),
+        ] {
+            let install = temp.path().join(name);
+            create_legacy(&install)?;
+            let db = install.join("clipboard.db");
+            let exe = install.join(LEGACY_EXE);
+            fs::write(&exe, b"old executable")?;
+            let conn = Connection::open(&db)?;
+            conn.execute_batch(extra)?;
+            conn.execute_batch(
+                "INSERT INTO clipboard_items (content_type, text_content, content_hash, semantic_hash)
+                 VALUES ('text', 'not imported', 'a', 'a');",
+            )?;
+            drop(conn);
+            let before = fs::read(&db)?;
+            // Declining cleanup leaves even an upgraded 1.x database byte-for-byte intact.
+            let pending = LegacyInstallation::inspect(&install, &active)?.unwrap();
+            assert!(pending.has_database());
+            assert_eq!(fs::read(&db)?, before);
+            assert!(exe.is_file());
+            assert_eq!(fs::read(install.join("images/legacy.png"))?, b"old");
+            pending.cleanup(&active)?;
+            assert!(!db.exists() && !exe.exists());
+            for dir in MEDIA {
+                assert!(!install.join(dir).exists());
+            }
+            assert_eq!(history.text(id)?, "keep current history");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn extra_columns_cannot_authorize_cleanup_of_an_unrecognized_profile() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let active = temp.path().join("active");
+        fs::create_dir(&active)?;
+        for (name, incompatible) in [
+            (
+                "current",
+                "ALTER TABLE clipboard_items ADD COLUMN note TEXT;
+                         ALTER TABLE clipboard_items ADD COLUMN categories INTEGER;
+                         ALTER TABLE clipboard_items ADD COLUMN is_favorite_pinned INTEGER;",
+            ),
+            ("partial", "CREATE TABLE native_formats (item_id INTEGER);"),
+            ("unknown", "CREATE TABLE unrelated (id INTEGER);"),
+            (
+                "missing",
+                "ALTER TABLE clipboard_items DROP COLUMN file_payload;",
+            ),
+            ("groups", "ALTER TABLE groups DROP COLUMN color;"),
+            ("settings", "ALTER TABLE settings DROP COLUMN updated_at;"),
+        ] {
+            let install = temp.path().join(name);
+            create_legacy(&install)?;
+            let db = install.join("clipboard.db");
+            let exe = install.join(LEGACY_EXE);
+            fs::write(&exe, b"old executable")?;
+            let conn = Connection::open(&db)?;
+            conn.execute_batch("ALTER TABLE clipboard_items ADD COLUMN files_valid INTEGER;")?;
+            drop(conn);
+            let pending = LegacyInstallation::inspect(&install, &active)?.unwrap();
+            Connection::open(&db)?.execute_batch(incompatible)?;
+            assert!(
+                LegacyInstallation::inspect(&install, &active)?.is_none(),
+                "{name}"
+            );
+            assert!(pending.cleanup(&active).is_err(), "{name}");
+            assert!(db.is_file() && exe.is_file());
+            assert_eq!(fs::read(install.join("images/legacy.png"))?, b"old");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn executable_alone_never_authorizes_removing_other_files() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let install = temp.path().join("install");

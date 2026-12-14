@@ -87,16 +87,19 @@ pub fn import_legacy_database_with_progress(
                     if last_progress.elapsed() > Duration::from_secs(10) {
                         bail!("旧版数据库持续被占用，导入已中止");
                     }
+                    std::thread::sleep(Duration::from_millis(25));
                 }
                 _ => bail!("旧版数据库备份未完成"),
             }
-            std::thread::sleep(Duration::from_millis(25));
         }
+        drop(backup);
+        drop(source_db);
         progress(70.0, "数据库复制完成");
-    }
-    drop(source_db);
-    let report = {
         progress(72.0, "升级数据库结构");
+        Database::prepare_legacy_import(&mut staged_db, temporary.path())
+            .context("旧版数据库升级失败")?;
+    }
+    let report = {
         let database = Database::new(staged.clone()).context("旧版数据库升级失败")?;
         // 旧版导入只带走历史数据：用户设置一律丢弃，保留 _migration_* 标记。
         crate::database::SettingsRepository::new(&database).clear_user_settings()?;
@@ -119,7 +122,13 @@ pub fn import_legacy_database_with_progress(
         report
     };
     progress(95.0, "写入目标数据库");
-    std::fs::rename(&staged, destination).context("无法将导入副本移入 GPUI 数据目录")?;
+    crate::backup_common::install_staged_files(
+        temporary.path(),
+        &staged,
+        destination,
+        "无法安装旧版原生格式数据",
+        "无法将导入副本移入 GPUI 数据目录",
+    )?;
     progress(100.0, "数据库就绪");
     Ok(report)
 }

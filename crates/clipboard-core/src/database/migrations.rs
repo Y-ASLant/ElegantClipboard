@@ -1,6 +1,6 @@
 use super::Database;
 use rusqlite::{Connection, OpenFlags, Transaction};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 use tracing::info;
 
 const V1_2_10_COLUMNS: &[&str] = &[
@@ -32,17 +32,113 @@ const V1_2_10_COLUMNS: &[&str] = &[
     "group_id",
 ];
 
+fn current_columns(columns: &HashSet<String>) -> bool {
+    ["note", "is_favorite_pinned", "categories"]
+        .iter()
+        .all(|name| columns.contains(*name))
+}
+
+// Compare the named 1.2.10 fields, not their positions or the total column
+// count. Import and read-only maintenance must agree on upgraded 1.x profiles.
+fn legacy_columns(columns: &HashSet<String>) -> bool {
+    !current_columns(columns) && V1_2_10_COLUMNS.iter().all(|name| columns.contains(*name))
+}
+
+#[derive(PartialEq, Eq)]
+enum LegacyTables {
+    Standard,
+    Extended { has_formats: bool },
+    Incompatible,
+}
+
 impl Database {
+    /// 1.2.10 exports a SQLite snapshot, not a freshly created schema. An
+    /// upgraded installation can have extra fields, constraints and indexes.
+    /// Normalize only the private import copy, never a live or cleanup candidate DB.
+    pub(crate) fn prepare_legacy_import(conn: &mut Connection, stage: &Path) -> anyhow::Result<()> {
+        let columns = clipboard_item_columns(conn)?;
+        if !legacy_columns(&columns) {
+            // The normal open path handles current schemas and reports missing columns.
+            return Ok(());
+        }
+        let has_formats = match legacy_tables(conn)? {
+            LegacyTables::Standard if columns.len() == V1_2_10_COLUMNS.len() => return Ok(()),
+            LegacyTables::Standard => false,
+            LegacyTables::Extended { has_formats } => has_formats,
+            LegacyTables::Incompatible => {
+                anyhow::bail!("旧版备份含不兼容的表或缺少必要字段");
+            }
+        };
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
+        let tx = conn.transaction()?;
+        // Use only known column names. Copying the old DDL would leave obsolete
+        // NOT NULL constraints on future captures. Recompute categories and FTS.
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS item_tags;
+             DROP TABLE IF EXISTS item_groups;
+             DROP TABLE IF EXISTS tags;
+             ALTER TABLE clipboard_items RENAME TO import_history;
+             ALTER TABLE groups RENAME TO import_groups;
+             DROP TABLE settings;",
+        )?;
+        tx.execute_batch(super::SCHEMA_SQL)?;
+        // Database::new installs missing indexes/triggers and builds FTS once after import.
+        tx.execute_batch(
+            "DROP TRIGGER clipboard_fts_ai;
+             INSERT INTO groups (id, name, color, sort_order, created_at)
+             SELECT id, name, color, sort_order, created_at FROM import_groups;",
+        )?;
+        let note = if columns.contains("note") {
+            "note"
+        } else {
+            "NULL"
+        };
+        let pinned = if columns.contains("is_favorite_pinned") {
+            "COALESCE(is_favorite_pinned, 0)"
+        } else {
+            "CASE WHEN is_favorite = 1 AND is_pinned != 0 THEN 1 ELSE 0 END"
+        };
+        let fields = V1_2_10_COLUMNS.join(", ");
+        let mut values = String::with_capacity(fields.len() + 40);
+        for &field in V1_2_10_COLUMNS {
+            if !values.is_empty() {
+                values.push_str(", ");
+            }
+            values.push_str(match field {
+                "semantic_hash" => "COALESCE(NULLIF(semantic_hash, ''), content_hash)",
+                _ => field,
+            });
+        }
+        tx.execute_batch(&format!(
+            "INSERT INTO clipboard_items ({fields}, note, is_favorite_pinned)
+             SELECT {values}, {note}, {pinned} FROM import_history;"
+        ))?;
+        // RENAME retargeted the old ON DELETE CASCADE to import_history.
+        // Transfer the payloads before dropping their original parent.
+        if has_formats {
+            crate::native_format::import_legacy_formats(&tx, stage)?;
+            tx.execute_batch("DROP TABLE clipboard_formats;")?;
+        }
+        tx.execute_batch(
+            "DROP TABLE import_history;
+             DROP TABLE import_groups;
+             DROP TABLE IF EXISTS categories;",
+        )?;
+        crate::legacy_migration::mark_cleanup_ui_needed(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Inspect without creating a database or running any migrations.
     pub fn is_legacy_database(path: &Path) -> Result<bool, rusqlite::Error> {
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        let columns = clipboard_item_columns(&conn)?;
-        Ok(columns.len() == V1_2_10_COLUMNS.len()
-            && V1_2_10_COLUMNS.iter().all(|name| columns.contains(*name))
-            && legacy_tables(&conn)?)
+        // Inspect one snapshot, including any uncheckpointed schema changes in the WAL.
+        let tx = conn.transaction()?;
+        let columns = clipboard_item_columns(&tx)?;
+        Ok(legacy_columns(&columns) && legacy_tables(&tx)? != LegacyTables::Incompatible)
     }
 
     /// 校验旧库形状并在创建当前索引前升级列。返回是否从 1.2.10 补上了 `note`。
@@ -71,17 +167,14 @@ impl Database {
                 missing.join(", ")
             )));
         }
-        if ["note", "is_favorite_pinned", "categories"]
-            .iter()
-            .all(|name| columns.contains(*name))
-        {
+        if current_columns(&columns) {
             return Ok(false);
         }
         // 只从发布的 1.2.10 迁移；不尝试修复缺列的 2.0 开发库。
         if columns.len() != V1_2_10_COLUMNS.len() {
             return Err(unsupported_database("历史表列不匹配"));
         }
-        if !legacy_tables(conn)? {
+        if legacy_tables(conn)? != LegacyTables::Standard {
             return Err(unsupported_database("不是 1.2.10 的表结构"));
         }
         info!("Migrating 1.2.10 clipboard metadata");
@@ -99,33 +192,64 @@ impl Database {
     }
 }
 
-fn legacy_tables(conn: &Connection) -> Result<bool, rusqlite::Error> {
-    conn.query_row(
-        "SELECT COUNT(*) = 3 AND COUNT(*) FILTER (
-             WHERE name IN ('clipboard_items', 'settings', 'groups')) = 3
+fn legacy_tables(conn: &Connection) -> rusqlite::Result<LegacyTables> {
+    // A partial GPUI schema or a lookalike with unrelated settings is not ours to delete.
+    let (standard, has_formats, compatible): (bool, bool, bool) = conn.query_row(
+        "SELECT COUNT(*) = 3,
+                COUNT(*) FILTER (WHERE name = 'clipboard_formats') = 1,
+                COUNT(*) FILTER (WHERE name IN ('clipboard_items','settings','groups')) = 3
+            AND COUNT(*) FILTER (WHERE name NOT IN
+                ('clipboard_items','settings','groups','tags','item_tags','item_groups',
+                 'categories','clipboard_formats')) = 0
+            AND (SELECT COUNT(*) FROM pragma_table_info('settings')
+                 WHERE name IN ('key','value','updated_at')) = 3
+            AND (SELECT COUNT(*) FROM pragma_table_info('groups')
+                 WHERE name IN ('id','name','color','sort_order','created_at')) = 5
          FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    Ok(
+        if !compatible || (has_formats && !legacy_format_schema(conn)?) {
+            LegacyTables::Incompatible
+        } else if standard {
+            LegacyTables::Standard
+        } else {
+            LegacyTables::Extended { has_formats }
+        },
+    )
+}
+
+// An installation cleanup can delete the entire profile. Do not accept a
+// namesake table without the original payload columns and ownership relation.
+fn legacy_format_schema(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT COUNT(*) = 6 AND COUNT(*) FILTER (WHERE
+             name IN ('id','clip_id','format_name','byte_size','created_at')
+             OR (name = 'raw_data' AND type = 'BLOB')) = 6
+         AND EXISTS (
+             SELECT 1 FROM pragma_foreign_key_list('clipboard_formats')
+             WHERE [table] = 'clipboard_items' AND [from] = 'clip_id'
+                 AND [to] = 'id' AND on_delete = 'CASCADE'
+         ) FROM pragma_table_info('clipboard_formats')",
         [],
         |row| row.get(0),
     )
 }
 
-fn clipboard_item_columns(
-    conn: &Connection,
-) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
+fn clipboard_item_columns(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
     // 一次性读出列名，避免 pragma_table_info 绑定参数在部分 SQLite 上不稳定。
     let mut statement = conn.prepare("PRAGMA table_info(clipboard_items)")?;
     let columns = statement
         .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+        .collect::<Result<HashSet<_>, _>>()?;
     Ok(columns)
 }
 
 fn unsupported_database(detail: &str) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-        Some(format!(
-            "数据库不是 1.2.10 或当前版本，不会升级（{detail}）"
-        )),
+        Some(format!("数据库结构不兼容，未升级（{detail}）")),
     )
 }
 

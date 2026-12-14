@@ -1,6 +1,6 @@
-use crate::{History, legacy_backup::import_legacy_backup};
+use crate::{History, database::Database, legacy_backup::import_legacy_backup};
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::{
     fs::{self, File},
@@ -8,6 +8,136 @@ use std::{
     path::PathBuf,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
+
+fn legacy_format_database(path: &std::path::Path) -> Result<Connection> {
+    let db = Connection::open(path)?;
+    db.execute_batch(crate::database::V1_2_10_SCHEMA)?;
+    db.execute_batch(
+        "ALTER TABLE clipboard_items ADD COLUMN note TEXT;
+         CREATE TABLE clipboard_formats (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             clip_id INTEGER NOT NULL REFERENCES clipboard_items(id) ON DELETE CASCADE,
+             format_name TEXT NOT NULL,
+             raw_data BLOB NOT NULL,
+             byte_size INTEGER NOT NULL,
+             created_at TEXT DEFAULT (datetime('now', 'localtime')),
+             UNIQUE(clip_id, format_name)
+         );
+         CREATE INDEX idx_formats_clip ON clipboard_formats(clip_id);
+         INSERT INTO clipboard_items (id, content_type, text_content, content_hash, semantic_hash, note)
+            VALUES (41, 'text', 'original', 'a', 'a', 'legacy note'),
+                   (52, 'text', 'other', 'b', 'b', NULL);
+         INSERT INTO clipboard_formats (clip_id, format_name, raw_data, byte_size)
+            VALUES (41, 'Custom', X'00FF01', 3), (52, 'Custom', X'FE', 1);",
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn legacy_zip_migrates_inline_and_external_formats_before_parent_cascade() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("legacy.db");
+    let db = legacy_format_database(&source)?;
+    let large = vec![0x87u8; crate::native_format::NATIVE_INLINE_MAX_BYTES + 1];
+    db.execute(
+        "INSERT INTO clipboard_formats (clip_id, format_name, raw_data, byte_size)
+         VALUES (41, 'Large', ?1, ?2)",
+        params![large, large.len() as i64],
+    )?;
+    drop(db);
+    assert!(Database::is_legacy_database(&source)?);
+    let archive = dir.path().join("legacy.zip");
+    let mut zip = ZipWriter::new(File::create(&archive)?);
+    zip.start_file("clipboard.db", SimpleFileOptions::default())?;
+    std::io::copy(&mut File::open(&source)?, &mut zip)?;
+    zip.finish()?;
+    let target = dir.path().join("restored");
+    fs::create_dir(&target)?;
+    let report =
+        crate::legacy_backup::replace_with_legacy_backup(&archive, &target, &mut |_, _| {})?;
+    assert_eq!(report.items.total_items, 2);
+    let path = target.join("clipboard.db");
+    assert!(!Database::is_legacy_database(&path)?);
+    let history = History::open(path)?;
+    let item = history.item(41)?;
+    assert_eq!(item.note.as_deref(), Some("legacy note"));
+    assert!(item.formats.is_empty());
+    assert_eq!(
+        history.native_formats_for_copy(41)?,
+        vec![("Custom".into(), vec![0, 255, 1]), ("Large".into(), large)]
+    );
+    assert_eq!(
+        history.native_formats_for_copy(52)?,
+        vec![("Custom".into(), vec![254])]
+    );
+    assert_eq!(fs::read_dir(target.join("blobs"))?.count(), 1);
+    assert_eq!(
+        Connection::open(source)?.query_row(
+            "SELECT COUNT(*) FROM clipboard_formats",
+            [],
+            |row| row.get::<_, i64>(0)
+        )?,
+        3
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_legacy_format_table_and_payloads_cannot_replace_data() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source.db");
+    let db = legacy_format_database(&source)?;
+    db.execute(
+        "UPDATE clipboard_formats SET raw_data = zeroblob(?1), byte_size = ?1 WHERE clip_id = 41",
+        [crate::native_format::NATIVE_INLINE_MAX_BYTES as i64 + 1],
+    )?;
+    let target = dir.path().join("target");
+    let live = target.join("clipboard.db");
+    let history = History::open(live.clone())?;
+    let id = history.capture("keep original")?.unwrap();
+    drop(history);
+    for sql in [
+        "UPDATE clipboard_formats SET raw_data = zeroblob(0) WHERE clip_id = 52;",
+        "UPDATE clipboard_formats SET raw_data = X'FE' WHERE clip_id = 52;
+         ALTER TABLE clipboard_formats RENAME COLUMN raw_data TO unrelated;",
+    ] {
+        db.execute_batch(sql)?;
+        let archive = dir.path().join("malformed.zip");
+        let mut zip = ZipWriter::new(File::create(&archive)?);
+        zip.start_file("clipboard.db", SimpleFileOptions::default())?;
+        std::io::copy(&mut File::open(&source)?, &mut zip)?;
+        zip.finish()?;
+        assert!(
+            crate::legacy_backup::replace_with_legacy_backup(&archive, &target, &mut |_, _| {})
+                .is_err()
+        );
+        assert_eq!(History::open(live.clone())?.text(id)?, "keep original");
+        assert!(!target.join("blobs").exists());
+    }
+    assert!(!Database::is_legacy_database(&source)?);
+    Ok(())
+}
+
+#[test]
+fn standalone_legacy_import_never_overwrites_a_neighboring_blob_store() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source.db");
+    let db = legacy_format_database(&source)?;
+    db.execute(
+        "UPDATE clipboard_formats SET raw_data = zeroblob(?1), byte_size = ?1 WHERE clip_id = 41",
+        [crate::native_format::NATIVE_INLINE_MAX_BYTES as i64 + 1],
+    )?;
+    drop(db);
+    let destination = dir.path().join("custom.db");
+    let blobs = dir.path().join("blobs");
+    fs::create_dir(&blobs)?;
+    fs::write(blobs.join("existing"), b"keep")?;
+    assert!(crate::import::import_legacy_database(&source, &destination).is_err());
+    assert!(!destination.exists());
+    assert_eq!(fs::read(blobs.join("existing"))?, b"keep");
+    assert_eq!(fs::read_dir(blobs)?.count(), 1);
+    Ok(())
+}
 
 #[test]
 fn old_zip_preserves_unbundled_paths_and_rebases_windows_basename() -> Result<()> {
