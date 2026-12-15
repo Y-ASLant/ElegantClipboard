@@ -91,6 +91,11 @@ pub fn running_apps(icons_dir: &Path) -> Vec<RunningApp> {
 }
 
 pub fn extract_and_cache_icon(executable: &str, icons_dir: &Path) -> Option<String> {
+    let source = Path::new(executable);
+    // Missing paths (e.g. synthetic sources in tests) must not query LaunchServices.
+    if !source.exists() {
+        return None;
+    }
     let hash = clipboard_core::backup::hash_token(executable.as_bytes());
     let path = icons_dir.join(format!("{}.png", &hash[..12]));
     if path.is_file() {
@@ -98,7 +103,7 @@ pub fn extract_and_cache_icon(executable: &str, icons_dir: &Path) -> Option<Stri
     }
     objc2::rc::autoreleasepool(|_| {
         // Workspace resolves an app bundle's icon, not the generic Mach-O executable icon.
-        let bundle = Path::new(executable)
+        let bundle = source
             .ancestors()
             .find(|path| path.extension().is_some_and(|extension| extension == "app"))
             .unwrap_or_else(|| Path::new(executable));

@@ -1,7 +1,7 @@
 ElegantClipboard · Windows x64
 
 安装与启动
-- 安装版：运行 -setup.exe，默认安装到 %LOCALAPPDATA%\Programs\ElegantClipboard。
+- 安装版：运行 -setup.exe，首次安装可选择安装位置（默认 %LOCALAPPDATA%\Programs\ElegantClipboard），升级沿用已安装位置。
 - ZIP 版：完整解压后运行 ElegantClipboard.exe。移动程序后如需开机启动，请重新启用该选项。
 - 两种方式均使用本机数据目录，默认是 %LOCALAPPDATA%\ElegantClipboard。卸载安装版不会删除历史数据。
 

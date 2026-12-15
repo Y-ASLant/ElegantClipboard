@@ -3,7 +3,7 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 
 ; 当前用户安装，对应 main 分支 Tauri 的 installMode=currentUser。
-; 程序放到 %LOCALAPPDATA%\Programs\ElegantClipboard。
+; 首次安装默认放到 %LOCALAPPDATA%\Programs\ElegantClipboard，可选择其他目录；升级沿用已安装位置。
 ; %LOCALAPPDATA%\ElegantClipboard 是 GPUI 数据目录，不能作为安装目录。
 
 !ifndef VERSION
@@ -67,12 +67,16 @@ VIAddVersionKey "CompanyName" "${MANUFACTURER}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "$(finishRun)"
+!define MUI_FINISHPAGE_RUN_FUNCTION RunApplication
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SOURCE_LICENSE}"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPagePre
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryPageLeave
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -154,6 +158,11 @@ Function CreateDesktopShortcut
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${EXE}"
 FunctionEnd
 
+Function RunApplication
+  SetOutPath "$INSTDIR"
+  ExecShell "open" "$INSTDIR\${EXE}" "" SW_SHOWNORMAL
+FunctionEnd
+
 Function .onInit
   SetShellVarContext current
   SetRegView 64
@@ -162,6 +171,20 @@ Function .onInit
     MessageBox MB_ICONSTOP "$(x64Only)"
     Abort
   ${EndIf}
+  !insertmacro RejectDataDirectory
+FunctionEnd
+
+Function DirectoryPagePre
+  ReadRegStr $0 HKCU "${UNINSTKEY}" "InstallLocation"
+  StrCmp $0 "" checkUninstaller
+  Abort
+checkUninstaller:
+  IfFileExists "$INSTDIR\uninstall.exe" 0 showDirectoryPage
+  Abort
+showDirectoryPage:
+FunctionEnd
+
+Function DirectoryPageLeave
   !insertmacro RejectDataDirectory
 FunctionEnd
 

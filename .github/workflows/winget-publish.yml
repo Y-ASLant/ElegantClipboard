@@ -1,0 +1,75 @@
+name: Publish to WinGet
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Stable version to publish (e.g. 2.0.0)"
+        required: true
+
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.TrimStart('v') } else { $env:RELEASE_TAG.TrimStart('v') }
+          if (-not $version -or $version.Contains('-')) {
+            throw "WinGet only tracks stable releases: $version"
+          }
+          "VERSION=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Submit to winget-pkgs
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          RELEASE_DATE: ${{ github.event.release.published_at }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.UPDATER_TOKEN }}
+        run: |
+          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) {
+            throw "UPDATER_TOKEN secret is not configured"
+          }
+          $version = $env:VERSION
+          $base = "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v$version"
+          $asset = "ElegantClipboard-v$version-windows-x64-setup.exe"
+          $url = "$base/$asset"
+          $work = Join-Path $env:RUNNER_TEMP "winget"
+          $manifests = Join-Path $work "manifests"
+          New-Item -ItemType Directory -Path $manifests -Force | Out-Null
+
+          $installer = Join-Path $work $asset
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          $releaseDate = if ($env:RELEASE_DATE) {
+            ([datetimeoffset]::Parse($env:RELEASE_DATE)).UtcDateTime.ToString('yyyy-MM-dd')
+          } else {
+            (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+          }
+
+          Get-ChildItem scripts/winget/*.yaml | ForEach-Object {
+            $content = Get-Content -LiteralPath $_.FullName -Raw
+            $content = $content.Replace('__VERSION__', $version)
+            $content = $content.Replace('__INSTALLER_URL__', $url)
+            $content = $content.Replace('__INSTALLER_SHA256__', $sha256)
+            $content = $content.Replace('__RELEASE_DATE__', $releaseDate)
+            Set-Content -LiteralPath (Join-Path $manifests $_.Name) -Value $content -Encoding utf8NoBOM -NoNewline
+          }
+
+          $exe = Join-Path $work "wingetcreate.exe"
+          Invoke-WebRequest -Uri "https://aka.ms/wingetcreate/latest" -OutFile $exe
+          & $exe submit --no-open --prtitle "Update: Y-ASLant.ElegantClipboard to $version" $manifests
+          if ($LASTEXITCODE -ne 0) {
+            throw "wingetcreate submit failed with exit code $LASTEXITCODE"
+          }

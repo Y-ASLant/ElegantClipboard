@@ -36,7 +36,11 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 | Linux X11 | DEB, RPM, and tar.gz packages. Requires a Vulkan driver. Selection translation uses XRes to verify ownership. Temporary copy (`Ctrl+Insert`) and automatic paste require XTEST. |
 | Linux Wayland | Capture requires data-control. Selection translation also requires primary selection support and approval through the GlobalShortcuts portal. Use the shortcut assigned by your desktop. Drag-out is file-only. Simulated copy, automatic paste, a global panel shortcut, source app detection and precise positioning are unavailable. |
 
-Windows packages are also available through Scoop:
+Windows packages are also available through WinGet or Scoop:
+
+```powershell
+winget install --id Y-ASLant.ElegantClipboard -e
+```
 
 ```powershell
 scoop bucket add elegantclipboard https://github.com/Y-ASLant/ElegantClipboard

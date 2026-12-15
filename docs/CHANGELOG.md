@@ -47,10 +47,11 @@
 
 ### 安装与分发
 
-- Windows 提供当前用户 NSIS 安装包：安装到 `%LOCALAPPDATA%\Programs\ElegantClipboard`，创建开始菜单快捷方式，安装完成页可选桌面快捷方式和立即运行；卸载移除安装目录、快捷方式和指向该程序的开机启动项，但保留 `%LOCALAPPDATA%\ElegantClipboard` 中的历史数据。可执行文件统一为 `ElegantClipboard.exe`。
+- Windows 提供当前用户 NSIS 安装包：首次安装可选择安装位置（默认 `%LOCALAPPDATA%\Programs\ElegantClipboard`），升级沿用已安装位置，创建开始菜单快捷方式，安装完成页可选创建桌面快捷方式并直接启动程序；卸载移除安装目录、快捷方式和指向该程序的开机启动项，但保留 `%LOCALAPPDATA%\ElegantClipboard` 中的历史数据。可执行文件统一为 `ElegantClipboard.exe`。
 - macOS 分发包为压缩只读 DMG，包含应用与 Applications 快捷方式，支持拖拽安装；使用 ad-hoc 签名，未公证。Linux 提供 tar.gz、DEB 和 RPM，安装命令为 `/usr/bin/elegant-clipboard`，带桌面项和图标，卸载不删除 `$XDG_DATA_HOME/elegantclipboard` 中的历史数据。
 - 三平台附件统一命名为 `ElegantClipboard-v<版本>-<平台>`；发布流水线只上传平台包，不上传 `.sha256` 附件（本地打包仍生成校验文件）。
 - **Scoop**：清单从 1.2.10 的 Tauri 安装包更新为 2.0.0 的 Windows x64 ZIP（`ElegantClipboard.exe`），仅保留 64 位，不再使用旧版 `elegant-clipboard.exe`、arm64 和目录内 `persist` 配置；用户数据保存在 `%LOCALAPPDATA%\ElegantClipboard`。
+- **WinGet**：清单从 1.2.10 的 x64/arm64 Tauri 安装包更新为 2.0.0 的 Windows x64 NSIS 安装包（`ElegantClipboard-v2.0.0-windows-x64-setup.exe`），移除 arm64 条目，仅保留 64 位。
 
 ### 修复
 

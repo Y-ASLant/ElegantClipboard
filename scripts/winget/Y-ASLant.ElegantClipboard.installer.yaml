@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+PackageIdentifier: Y-ASLant.ElegantClipboard
+PackageVersion: __VERSION__
+InstallerType: nullsoft
+ReleaseDate: __RELEASE_DATE__
+Installers:
+- Architecture: x64
+  InstallerUrl: __INSTALLER_URL__
+  InstallerSha256: __INSTALLER_SHA256__
+ManifestType: installer
+ManifestVersion: 1.12.0

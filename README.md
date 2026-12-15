@@ -36,7 +36,11 @@ Windows、macOS 和 Linux 原生剪贴板管理器。历史保存在本机，支
 | Linux X11 | 提供 DEB、RPM 和 tar.gz。需要 Vulkan 驱动。划词翻译通过 XRes 校验来源，临时复制使用 `Ctrl+Insert`，与自动粘贴一样依赖 XTEST。 |
 | Linux Wayland | 采集需要 data-control。划词翻译还需主选区支持和 GlobalShortcuts 门户授权，快捷键以桌面分配为准。只能拖出文件，不支持模拟复制、自动粘贴、全局唤出、来源识别和精确定位。 |
 
-Windows 也可通过 Scoop 安装：
+Windows 也可通过 WinGet 或 Scoop 安装：
+
+```powershell
+winget install --id Y-ASLant.ElegantClipboard -e
+```
 
 ```powershell
 scoop bucket add elegantclipboard https://github.com/Y-ASLant/ElegantClipboard
