@@ -139,7 +139,10 @@ fn proxy_label(proxy: ProxyMode, language: LanguagePreference) -> &'static str {
     }
 }
 
-fn language_label(value: TranslationLanguage, language: LanguagePreference) -> &'static str {
+pub(super) fn language_label(
+    value: TranslationLanguage,
+    language: LanguagePreference,
+) -> &'static str {
     use TranslationLanguage::*;
     let (zh, en) = match value {
         Auto => ("自动检测", "Detect automatically"),

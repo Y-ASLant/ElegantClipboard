@@ -1,9 +1,10 @@
 use super::{
+    settings_translation::language_label,
     translation_events::{TranslationStatus, translation_error},
     *,
 };
 use clipboard_platform::TranslationSource;
-use gpui_kit::component::alert::Alert;
+use gpui_kit::component::{separator::Separator, spinner::Spinner, toolbar::Toolbar};
 
 pub(super) struct TranslationWindow {
     owner: WeakEntity<ClipboardView>,
@@ -110,44 +111,104 @@ impl Render for TranslationWindow {
             return div().into_any_element();
         };
         let state = &document.status;
-        let pending = owner.translation.busy();
         let label = |zh, en| tr(language, zh, en);
         let source_label = label("原文", "Original");
         let output_label = label("译文", "Translation");
-        let copy_original = Button::new("translation-copy-original")
-            .small()
-            .outline()
-            .label(label("复制原文", "Copy original"))
-            .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx)));
-        let copy_translation = matches!(state, TranslationStatus::Ready(_)).then(|| {
-            Button::new("translation-copy-result")
-                .small()
-                .outline()
-                .label(label("复制译文", "Copy translation"))
-                .on_click(cx.listener(|this, _, _, cx| this.copy(true, cx)))
-        });
-        let description = match state {
-            TranslationStatus::Loading => Some(label("正在翻译…", "Translating…")),
-            TranslationStatus::Preview => Some(label(
-                "确认选区后点击「翻译」发送给服务商。",
-                "Confirm the selection, then choose Translate to send it to the provider.",
-            )),
-            _ => None,
+        let (from, to) = match state {
+            TranslationStatus::Ready(result) => (
+                Some(language_label(result.from, language)),
+                Some(language_label(result.to, language)),
+            ),
+            _ => (None, None),
         };
-        let label_retry = if matches!(state, TranslationStatus::Preview) {
-            label("翻译", "Translate")
-        } else {
-            label("重新翻译", "Translate again")
+        let copy_button = |id: &'static str, tip: &'static str, translated| {
+            Button::new(id)
+                .icon(IconName::Copy)
+                .tooltip(tip)
+                .accessibility_label(tip)
+                .on_click(cx.listener(move |this, _, _, cx| this.copy(translated, cx)))
         };
-        let error = match state {
-            TranslationStatus::Failed(error) => Some(translation_error(language, *error)),
-            _ => None,
+        let translate = || {
+            Button::new("translation-retry")
+                .disabled(owner.translation.busy() || !owner.translation.config.enabled)
+                .on_click(cx.listener(|this, _, _, cx| this.translate(cx)))
         };
-        let direction = match state {
-            TranslationStatus::Ready(result) => {
-                Some(format!("{} → {}", result.from.code(), result.to.code()))
+        let source_header =
+            text_header("translation-source", source_label, from, cx).child(copy_button(
+                "translation-copy-original",
+                label("复制原文", "Copy original"),
+                false,
+            ));
+        let output_header = text_header("translation-output", output_label, to, cx);
+        let inset = gpui_kit::component::Size::Medium.input_px();
+        let status = || {
+            div()
+                .id("translation-status")
+                .flex_1()
+                .min_h_0()
+                .px(inset)
+                .pt(px(visual::SPACE_2))
+                .text_color(cx.theme().muted_foreground)
+                .whitespace_normal()
+                .overflow_y_scrollbar()
+        };
+        let (output_header, output) = match state {
+            TranslationStatus::Ready(_) => {
+                let retry = label("重新翻译", "Translate again");
+                let header = output_header
+                    .child(
+                        translate()
+                            .icon(IconName::RotateCw)
+                            .tooltip(retry)
+                            .accessibility_label(retry),
+                    )
+                    .child(copy_button(
+                        "translation-copy-result",
+                        label("复制译文", "Copy translation"),
+                        true,
+                    ));
+                let text = reading_area(&self.output, output_label, cx.theme().font_size + px(2.));
+                (header, text.into_any_element())
             }
-            _ => None,
+            TranslationStatus::Loading => (
+                output_header,
+                status()
+                    .child(
+                        h_flex()
+                            .gap(px(visual::SPACE_2))
+                            .child(Spinner::new().small().color(cx.theme().primary))
+                            .child(label("正在翻译…", "Translating…")),
+                    )
+                    .into_any_element(),
+            ),
+            TranslationStatus::Preview => (
+                output_header.content(
+                    translate()
+                        .small()
+                        .primary()
+                        .label(label("翻译", "Translate")),
+                ),
+                status()
+                    .child(label(
+                        "确认选区后点击「翻译」发送给服务商。",
+                        "Confirm the selection, then choose Translate to send it to the provider.",
+                    ))
+                    .into_any_element(),
+            ),
+            TranslationStatus::Failed(error) => (
+                output_header.child(
+                    translate()
+                        .icon(IconName::RotateCw)
+                        .label(label("重试", "Retry")),
+                ),
+                status()
+                    .child(
+                        Alert::error("translation-error", translation_error(language, *error))
+                            .small()
+                            .whitespace_normal(),
+                    )
+                    .into_any_element(),
+            ),
         };
         let pin_label = if self.pinned {
             label("取消置顶", "Unpin window")
@@ -155,21 +216,27 @@ impl Render for TranslationWindow {
             label("置顶", "Pin window")
         };
         let pin = (native_window::window_id(window).is_some()).then(|| {
-            Button::new("translation-pin")
-                .ghost()
-                .small()
-                .icon(Icon::new(if self.pinned {
-                    gpui_kit::assets::IconName::PinOff
-                } else {
-                    gpui_kit::assets::IconName::Pin
-                }))
-                .tooltip(pin_label)
-                .accessibility_label(pin_label)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.pinned = !this.pinned;
-                    native_window::set_above(window, this.pinned);
-                    cx.notify();
-                }))
+            h_flex()
+                .h_full()
+                .flex_none()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("translation-pin")
+                        .ghost()
+                        .size(px(34.))
+                        .p_0()
+                        .rounded(px(0.))
+                        .selected(self.pinned)
+                        .icon(Icon::new(gpui_kit::assets::IconName::Pin).small())
+                        .tooltip(pin_label)
+                        .accessibility_label(pin_label)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.pinned = !this.pinned;
+                            native_window::set_above(window, this.pinned);
+                            cx.notify();
+                        })),
+                )
         });
         window_shell(cx)
             .track_focus(&self.focus)
@@ -192,78 +259,65 @@ impl Render for TranslationWindow {
                 ),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(visual::SPACE_3))
-                    .p(px(visual::SPACE_4))
-                    .child(text_header(source_label, cx).child(copy_original))
+                    .p(px(visual::SPACE_3))
                     .child(
-                        Textarea::new(&self.original)
-                            .readonly(true)
-                            .aria_label(source_label)
-                            .h(relative(0.33)),
+                        v_flex()
+                            .h(relative(0.44))
+                            .flex_none()
+                            .child(source_header)
+                            .child(reading_area(
+                                &self.original,
+                                source_label,
+                                cx.theme().font_size,
+                            )),
                     )
                     .child(
-                        text_header(output_label, cx)
-                            .children(direction)
-                            .children(copy_translation),
+                        div()
+                            .mx(inset)
+                            .my(px(visual::SPACE_2))
+                            .child(Separator::horizontal().h_px()),
                     )
-                    .when_some(description, |body, text| {
-                        body.child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .text_sm()
-                                .child(text),
-                        )
-                    })
-                    .when_some(error, |body, error| {
-                        body.child(
-                            Alert::error("translation-error", error)
-                                .small()
-                                .whitespace_normal(),
-                        )
-                    })
-                    .when(self.output_id == Some(document.id), |body| {
-                        body.child(
-                            Textarea::new(&self.output)
-                                .readonly(true)
-                                .aria_label(output_label)
-                                .flex_1()
-                                .min_h_0(),
-                        )
-                    })
-                    .child(
-                        div().mt_auto().flex().justify_end().child(
-                            Button::new("translation-retry")
-                                .primary()
-                                .label(label_retry)
-                                .disabled(pending || !owner.translation.config.enabled)
-                                .loading(matches!(state, TranslationStatus::Loading))
-                                .on_click(cx.listener(|this, _, _, cx| this.translate(cx))),
-                        ),
-                    ),
+                    .child(output_header)
+                    .child(output),
             )
             .into_any_element()
     }
 }
 
-fn text_header(label: &'static str, cx: &App) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(visual::SPACE_2))
-        .child(
+fn text_header(
+    id: &'static str,
+    label: &'static str,
+    language: Option<&'static str>,
+    cx: &App,
+) -> Toolbar {
+    Toolbar::new(id)
+        .p_0()
+        .pl(gpui_kit::component::Size::Medium.input_px())
+        .min_h(px(visual::CONTROL_HEIGHT_COMPACT))
+        .content(div().flex_none().font_medium().child(label))
+        .content(
             div()
-                .text_sm()
-                .font_medium()
+                .flex_1()
+                .min_w_0()
+                .pl(px(visual::SPACE_1))
+                .truncate()
                 .text_color(cx.theme().muted_foreground)
-                .child(label),
+                .children(language),
         )
+}
+
+fn reading_area(input: &Entity<TextareaState>, label: &'static str, font_size: Pixels) -> Textarea {
+    Textarea::new(input)
+        .readonly(true)
+        .aria_label(label)
+        .appearance(false)
+        .flex_1()
+        .min_h_0()
+        .text_size(font_size)
+        .line_height(relative(visual::COPY_LINE_HEIGHT))
 }
 
 impl ClipboardView {
@@ -297,7 +351,7 @@ impl ClipboardView {
             let theme = view.theme;
             let effect = view.window_effect.value;
             let main = view.main_window;
-            let bounds = Bounds::centered(display_id, size(px(580.), px(480.)), cx);
+            let bounds = Bounds::centered(display_id, size(px(580.), px(380.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 display_id,
