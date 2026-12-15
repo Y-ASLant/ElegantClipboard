@@ -44,6 +44,7 @@ fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, s
 
 #[derive(PartialEq)]
 struct Metrics {
+    scale_factor: f32,
     width: Pixels,
     pin_inset: Pixels,
     density: CardDensity,
@@ -63,6 +64,7 @@ impl Metrics {
         let font = &crate::design_system::active_fonts(cx).card;
         let density = display.card_density;
         Self {
+            scale_factor: window.scale_factor(),
             width: visual::history_body_width(window.viewport_size().width, density),
             pin_inset: (drag_visual::pin_marker_clearance(display.pin_marker_style, cx)
                 - px(visual::card_padding(density)))
@@ -229,6 +231,24 @@ fn body_height(lines: u8, font_size: Pixels, thumbnail: f32, has_match: bool) ->
     )
 }
 
+/// VirtualList snaps each complete row before summing. Snapshot replies can run
+/// without a Window, so match Window::pixel_snap (half pixels toward zero).
+fn align_history_rows(
+    sizes: &mut [gpui_kit::Size<Pixels>],
+    offsets: &mut Vec<Pixels>,
+    scale_factor: f32,
+) {
+    offsets.clear();
+    offsets.reserve(sizes.len() + 1);
+    let mut top = px(0.);
+    offsets.push(top);
+    for row in sizes {
+        row.height = px((f32::from(row.height) * scale_factor - 0.5).ceil() / scale_factor);
+        top += row.height;
+        offsets.push(top);
+    }
+}
+
 impl ClipboardView {
     /// Reflow even if window-size persistence is off, or a different font of
     /// the same size was selected. Height-only resizes don't change wrapping.
@@ -321,14 +341,7 @@ impl ClipboardView {
         if let Some(last) = sizes.last_mut() {
             last.height += px(visual::last_row_extra(density));
         }
-        self.row_offsets.clear();
-        self.row_offsets.reserve(sizes.len() + 1);
-        let mut top = px(0.);
-        self.row_offsets.push(top);
-        for row in &sizes {
-            top += row.height;
-            self.row_offsets.push(top);
-        }
+        align_history_rows(&mut sizes, &mut self.row_offsets, metrics.scale_factor);
         self.row_sizes = Rc::new(sizes);
         self.drag_motion = DragMotionState::default();
     }
@@ -382,9 +395,24 @@ mod tests {
     }
 
     #[test]
+    fn deep_hover_stays_on_the_rendered_row_after_a_scale_change() {
+        let index = 2354;
+        let mut offsets = Vec::new();
+        for (scale, height) in [(1., 76.), (1.25, 76.), (2., 76.5)] {
+            let mut rows = vec![gpui_kit::size(px(0.), px(76.4)); index + 1];
+            super::align_history_rows(&mut rows, &mut offsets, scale);
+            // The scrollbar leaves the first 20 logical pixels of this row clipped.
+            let scroll = -(px(height) * index + px(20.));
+            assert_eq!(offsets[index] + scroll, px(-20.));
+            assert_eq!(offsets[index + 1] + scroll, px(height - 20.));
+        }
+    }
+
+    #[test]
     fn pinned_thumbnail_leaves_only_the_visible_title_column() {
         let density = CardDensity::Spacious;
         let mut metrics = Metrics {
+            scale_factor: 1.,
             width: visual::history_body_width(px(320.), density),
             pin_inset: px(15.),
             density,
