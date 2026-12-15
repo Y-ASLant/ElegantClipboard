@@ -33,6 +33,9 @@ mod desk_notes;
 mod history;
 mod image_tmp;
 mod retention;
+#[cfg(windows)]
+#[path = "../../windows/worker/selection_copy.rs"]
+mod selection_copy;
 mod settings;
 mod stash;
 pub(crate) mod transient;

@@ -16,13 +16,16 @@ pub fn selection_supported() -> bool {
     cfg!(any(windows, target_os = "macos"))
 }
 
-pub(crate) fn read_selection(target: (isize, u32)) -> Result<String, TranslationError> {
+pub(crate) fn read_selection(
+    target: (isize, u32),
+    #[cfg(windows)] copy: impl FnOnce(&dyn Fn() -> bool) -> Result<String, TranslationError>,
+) -> Result<String, TranslationError> {
     if !selection_supported() || target.0 == 0 || target.1 == 0 || target.1 == std::process::id() {
         return Err(TranslationError::SelectionUnavailable);
     }
 
     #[cfg(windows)]
-    let text = windows::read(target)?;
+    let text = windows::read(target, copy)?;
     #[cfg(target_os = "macos")]
     let text = macos::read(target)?;
     #[cfg(target_os = "linux")]

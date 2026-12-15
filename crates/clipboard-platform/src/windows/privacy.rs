@@ -4,6 +4,26 @@ use clipboard_rs::{Clipboard, ClipboardContext};
 /// Honor the producer's local-history policy before reading any content.
 /// CanUploadToCloudClipboard alone does not forbid local history.
 pub(super) fn excludes_history(clipboard: &ClipboardContext) -> Result<bool> {
+    excluded_by_owner(|_| {
+        crate::service::read_content::retry_clipboard_read(|| {
+            clipboard.get_buffer("CanIncludeInClipboardHistory")
+        })
+        .map(|value| allows_history(&value))
+        .map_err(|error| anyhow!("无法读取剪贴板历史权限，本次复制未保存：{error}"))
+    })
+}
+
+/// Read only the permission flag without reopening a caller's clipboard session.
+pub(super) fn excludes_history_locked() -> Result<bool> {
+    excluded_by_owner(|format| {
+        let mut value = [0; 4];
+        let length = clipboard_win::raw::get(format, &mut value)
+            .map_err(|error| anyhow!("无法读取剪贴板历史权限：{error}"))?;
+        Ok(allows_history(&value[..length]))
+    })
+}
+
+fn excluded_by_owner(allowed: impl FnOnce(u32) -> Result<bool>) -> Result<bool> {
     use ::windows::{
         Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW},
         core::w,
@@ -20,11 +40,7 @@ pub(super) fn excludes_history(clipboard: &ClipboardContext) -> Result<bool> {
     if unsafe { IsClipboardFormatAvailable(history) }.is_err() {
         return Ok(false);
     }
-    let value = crate::service::read_content::retry_clipboard_read(|| {
-        clipboard.get_buffer("CanIncludeInClipboardHistory")
-    })
-    .map_err(|error| anyhow!("无法读取剪贴板历史权限，本次复制未保存：{error}"))?;
-    Ok(!allows_history(&value))
+    Ok(!allowed(history)?)
 }
 
 fn allows_history(value: &[u8]) -> bool {

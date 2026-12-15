@@ -136,6 +136,8 @@ impl Worker {
             TranslationSource::Test => Input::Test,
         };
         let config = config.clone();
+        #[cfg(windows)]
+        let capture = self.state.clone();
         let stop = self.translation.stop.clone();
         let events = self.events.clone();
         let task = thread::Builder::new()
@@ -148,7 +150,18 @@ impl Worker {
                 let preview = cfg!(target_os = "linux") && matches!(input, Input::Selection(_));
                 let text = match input {
                     Input::Text(text) => text,
-                    Input::Selection(target) => read_selection(target)?,
+                    Input::Selection(target) => read_selection(
+                        target,
+                        #[cfg(windows)]
+                        |focused| {
+                            super::selection_copy::read(
+                                target,
+                                &capture,
+                                &config.selection_shortcut,
+                                || !stop.load(Ordering::Acquire) && focused(),
+                            )
+                        },
+                    )?,
                     Input::Test => return config.translate("Hello").map(Some),
                 };
                 if text.trim().is_empty() {

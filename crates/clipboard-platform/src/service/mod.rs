@@ -1,4 +1,7 @@
 mod capture;
+#[cfg(windows)]
+#[path = "../windows/clipboard_window.rs"]
+mod clipboard_window;
 mod data;
 mod data_directory;
 mod file_actions;
