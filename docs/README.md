@@ -90,6 +90,7 @@ cargo run -p ElegantClipboard --locked
 1. 用 `pwsh -File scripts/bump-version.ps1 <版本>` 更新工作区版本和锁文件。将用户可见变化写入 [更新日志](CHANGELOG.md)。
 2. 推送 `gpui` 和同一提交上的 `v<版本>` 标签。预览版使用 `X.Y.Z-beta.N`，更新检查区分稳定版与预览版。
 3. [发布工作流](../.github/workflows/release.yml) 校验标签后调用三平台 CI，使用通过测试和启动冒烟的安装包创建草稿。核对六个附件再发布，预览版勾选 **Pre-release**，不标记为最新稳定版。
+4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)会下载 Windows ZIP 并更新 `bucket/elegantclipboard.json`；预览版不更新清单。
 
 ## 诊断与性能
 

@@ -35,4 +35,11 @@ Windows、macOS 和 Linux 原生剪贴板管理器。历史保存在本机，支
 | Linux X11 | 提供 DEB、RPM 和 tar.gz。需要 Vulkan 驱动，自动粘贴依赖 XTEST。 |
 | Linux Wayland | 采集需要合成器支持 data-control。只能拖出文件，不支持全局快捷键、自动粘贴、来源识别和精确定位。 |
 
+Windows 也可通过 Scoop 安装：
+
+```powershell
+scoop bucket add elegantclipboard https://github.com/Y-ASLant/ElegantClipboard
+scoop install elegantclipboard
+```
+
 [从源码运行与验证](docs/README.md#构建与验证) · [MIT 许可证](LICENSE)

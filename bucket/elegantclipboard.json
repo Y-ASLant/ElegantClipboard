@@ -1,0 +1,45 @@
+{
+  "version": "1.2.10",
+  "description": "An elegant Windows clipboard manager",
+  "homepage": "https://github.com/Y-ASLant/ElegantClipboard",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v1.2.10/ElegantClipboard_1.2.10_x64-setup.exe#/dl.7z",
+      "hash": "c9ccbc6a63fbdaf4239679c22d4ba97e41cecee4f9f5b4be980b29a30466b74f"
+    },
+    "arm64": {
+      "url": "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v1.2.10/ElegantClipboard_1.2.10_arm64-setup.exe#/dl.7z",
+      "hash": "6d55ee7f06d8fb38e656dbf26dd9c7e7c6bf889d55f0e9d97a709aab403de5a1"
+    }
+  },
+  "pre_install": [
+    "Remove-Item \"$dir\\`$*\", \"$dir\\uninst*\" -Force -Recurse",
+    "New-Item \"$dir\\config.json\", \"$dir\\clipboard.db\", \"$dir\\app.log\" -ItemType File -Force | Out-Null"
+  ],
+  "persist": [
+    "config.json",
+    "clipboard.db",
+    "images",
+    "icons",
+    "staged",
+    "app.log"
+  ],
+  "shortcuts": [
+    [
+      "elegant-clipboard.exe",
+      "ElegantClipboard"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v$version/ElegantClipboard_$version_x64-setup.exe#/dl.7z"
+      },
+      "arm64": {
+        "url": "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v$version/ElegantClipboard_$version_arm64-setup.exe#/dl.7z"
+      }
+    }
+  }
+}

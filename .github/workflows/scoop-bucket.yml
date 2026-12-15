@@ -1,0 +1,90 @@
+name: Update Scoop Bucket
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Stable version to publish (e.g. 2.0.0)"
+        required: true
+
+jobs:
+  update-bucket:
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: gpui
+
+      - name: Resolve version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION="${RELEASE_TAG#v}"
+          fi
+          if [ -z "$VERSION" ] || [[ "$VERSION" == *-* ]]; then
+            echo "Scoop only tracks stable releases: $VERSION" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Download Windows package and compute SHA256
+        id: hash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          BASE_URL="https://github.com/Y-ASLant/ElegantClipboard/releases/download/v${VERSION}"
+          ASSET="ElegantClipboard-v${VERSION}-windows-x64.zip"
+          curl -fsSL "${BASE_URL}/${ASSET}" -o package.zip
+          echo "SHA256=$(sha256sum package.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Update bucket manifest
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          SHA256: ${{ steps.hash.outputs.SHA256 }}
+        run: |
+          mkdir -p bucket
+          jq -n --arg version "$VERSION" --arg hash "$SHA256" '
+            {
+              version: $version,
+              description: "A native clipboard manager for Windows, macOS, and Linux.",
+              homepage: "https://github.com/Y-ASLant/ElegantClipboard",
+              license: "MIT",
+              architecture: {
+                "64bit": {
+                  url: "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v\($version)/ElegantClipboard-v\($version)-windows-x64.zip",
+                  hash: $hash
+                }
+              },
+              shortcuts: [
+                ["ElegantClipboard.exe", "ElegantClipboard"]
+              ],
+              checkver: "github",
+              autoupdate: {
+                architecture: {
+                  "64bit": {
+                    url: "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v$version/ElegantClipboard-v$version-windows-x64.zip"
+                  }
+                }
+              }
+            }' > bucket/elegantclipboard.json
+
+      - name: Commit and push
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add bucket/elegantclipboard.json
+          git diff --cached --quiet && echo "No changes" && exit 0
+          git commit -m "scoop: update to ${VERSION}"
+          git push origin HEAD:gpui

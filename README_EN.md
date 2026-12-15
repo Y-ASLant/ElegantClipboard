@@ -35,4 +35,11 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 | Linux X11 | DEB, RPM, and tar.gz packages. Requires a Vulkan driver and XTEST for automatic paste. |
 | Linux Wayland | Capture requires compositor support for data-control. Drag-out is file-only. Global shortcuts, automatic paste, source app detection, and precise positioning are unavailable. |
 
+Windows packages are also available through Scoop:
+
+```powershell
+scoop bucket add elegantclipboard https://github.com/Y-ASLant/ElegantClipboard
+scoop install elegantclipboard
+```
+
 [Build and verification](docs/README.md#构建与验证) · [MIT license](LICENSE)
