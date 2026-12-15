@@ -1,0 +1,25 @@
+[package]
+name = "gpui-kit"
+version = "0.13.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# gpui-kit-markdown-editor 0.6.0 requires gpui-kit ^0.13. Cargo resolves that
+# requirement here while this facade forwards the API and features used by the
+# editor to the real gpui-kit 1.0 crate used by the application.
+[features]
+default = ["gpui-pre", "component", "assets", "x11", "web-threads"]
+assets = ["gpui-kit-v1/assets"]
+component = ["gpui-kit-v1/component"]
+gpui-fast = ["gpui-kit-v1/gpui-fast"]
+gpui-pre = ["gpui-kit-v1/gpui-pre"]
+syntect = ["gpui-kit-v1/syntect"]
+test-support = ["gpui-kit-v1/test-support"]
+tree-sitter = ["gpui-kit-v1/tree-sitter"]
+tree-sitter-languages = ["gpui-kit-v1/tree-sitter-languages"]
+web-threads = ["gpui-kit-v1/web-threads"]
+x11 = ["gpui-kit-v1/x11"]
+
+[dependencies]
+gpui-kit-v1 = { package = "gpui-kit", version = "1.0.0", default-features = false }

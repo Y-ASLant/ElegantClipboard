@@ -139,7 +139,12 @@ impl OnboardingFavorites {
                         tr(language, "全部", "All"),
                         tr(language, "收藏", "Favorites"),
                     ]
-                    .map(|label| Tab::new().label(label).flex_1()),
+                    .map(|label| {
+                        Tab::new()
+                            .h(px(visual::CONTROL_HEIGHT))
+                            .label(label)
+                            .flex_1()
+                    }),
                 )
                 .on_click(cx.listener(|this, index: &usize, _, cx| {
                     this.favorites_only = *index == 1;

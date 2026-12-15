@@ -44,6 +44,7 @@ cargo run -p ElegantClipboard --locked
 | `clipboard-platform/src/` | `drag_content.rs` 准备外拖数据；`windows/`、`macos/`、`linux/` 封装系统能力，`unix/` 共享剪贴板读写。 |
 | `clipboard-gpui/src/` | `main.rs` 按目标分派原生窗口；`tray.rs` 处理托盘，`state.rs` 管理历史，`design_system.rs`、`visual.rs` 管理样式。 |
 | `clipboard-gpui/src/ui/` | `startup`、`view_init`、`events` 管理生命周期；`history_*`、`todo_*`、`settings_*` 分别负责列表、待办和设置。 |
+| `gpui-kit-013-bridge/` | 临时把仍约束 gpui-kit 0.13 的 Markdown 编辑器转发到应用使用的 gpui-kit 1.0（复用全部 API 与编辑器所需特性）；上游兼容后移除。 |
 
 - 每个 Rust 文件最多 **640 物理行**，含空行、注释、示例和测试。唯一检查入口为 [check-source-size.ps1](../scripts/check-source-size.ps1)，单独 `cargo check` 不包含此项。
 - **少于 560 行**：功能改动不顺带拆无关模块。**560–640 行**：仅警告；下次加功能前先单独按职责拆分。**将超过 640 行**：本次必须拆分。

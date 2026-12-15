@@ -249,8 +249,6 @@ impl ClipboardView {
             }
             Err(error) => {
                 self.editor_error = Some(error.clone());
-                self.note_input
-                    .update(cx, |input, cx| input.set_disabled(false, cx));
                 self.set_feedback_message(format!(
                     "{}: {error}",
                     tr(self.language, "保存备注失败", "Failed to save note")
@@ -310,8 +308,6 @@ impl ClipboardView {
         let note = self.note_input.read(cx).text().to_string();
         if self.send(Command::SetNote { id, note }, cx) {
             self.note_save_pending = true;
-            self.note_input
-                .update(cx, |input, cx| input.set_disabled(true, cx));
         } else {
             self.editor_error = Some(self.message.clone());
         }
@@ -399,7 +395,6 @@ impl ClipboardView {
             self.open_editor_window(window, cx, None);
         } else {
             self.note_original = Some(self.note_input.update(cx, |input, cx| {
-                input.set_disabled(false, cx);
                 input.set_value(note, window, cx);
                 input.text().clone()
             }));
@@ -439,11 +434,7 @@ impl ClipboardView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(
-                            Input::new(&note)
-                                .text_size(px(visual::TEXT_BODY))
-                                .disabled(pending),
-                        )
+                        .child(Input::new(&note).text_size(px(visual::TEXT_BODY)))
                         .when_some(error, |body, error| {
                             body.child(Alert::error("editor-error", error).small())
                         }),

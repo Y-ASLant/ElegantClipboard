@@ -229,6 +229,7 @@ impl ClipboardView {
             .selected_index(usize::from(self.language == LanguagePreference::English))
             .children(["简体中文", "English"].map(|label| {
                 Tab::new()
+                    .h(px(visual::CONTROL_HEIGHT))
                     .label(label)
                     .text_size(px(visual::TEXT_SMALL))
                     .disabled(pending)

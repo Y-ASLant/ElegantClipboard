@@ -71,12 +71,12 @@ impl SettingsWindowView {
                                 })
                                 .last_empty_space(div().w_0())
                                 .children([
-                                    Tab::new().flex_1().label(tr(
+                                    Tab::new().h(px(visual::CONTROL_HEIGHT)).flex_1().label(tr(
                                         language,
                                         "普通槽位",
                                         "Recent slots",
                                     )),
-                                    Tab::new().flex_1().label(tr(
+                                    Tab::new().h(px(visual::CONTROL_HEIGHT)).flex_1().label(tr(
                                         language,
                                         "收藏槽位",
                                         "Favorite slots",

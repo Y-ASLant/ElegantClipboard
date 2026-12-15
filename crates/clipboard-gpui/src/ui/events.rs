@@ -566,8 +566,6 @@ impl ClipboardView {
             FailureKind::Other if self.note_save_pending => {
                 self.note_save_pending = false;
                 self.editor_error = Some(message.clone());
-                self.note_input
-                    .update(cx, |input, cx| input.set_disabled(false, cx));
                 window.refresh();
             }
             FailureKind::TodoDeskNote | FailureKind::Other | FailureKind::SaveAs(_) => {}

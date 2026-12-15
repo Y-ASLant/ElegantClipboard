@@ -53,8 +53,7 @@ impl ContentEditorWindow {
         let subscription = cx.observe_in(entity, window, |this, owner, window, cx| {
             let view = owner.read(cx);
             let language = view.language;
-            let readonly =
-                !this.edit_session_ready(view, window) || this.editor.read(cx).importing();
+            let readonly = this.session_readonly(view, window, cx);
             if language != this.language {
                 this.language = language;
                 window.set_window_title(editor_title(language, this.todo_draft()));
@@ -154,6 +153,17 @@ impl ContentEditorWindow {
         !self.detached || view.editor_window == Some(window.window_handle())
     }
 
+    fn session_readonly(&self, view: &ClipboardView, window: &Window, cx: &App) -> bool {
+        // GPUI Kit 1.0 clears a plain EditorState's undo history when it becomes
+        // read-only or disabled. Keep transient save/discard states out of the
+        // read-only toggle; the editor guards reject duplicate actions instead.
+        !self.loaded
+            || !self.editing_here(view, window)
+            || self.editor.read(cx).importing()
+            || (self.todo.is_some()
+                && (view.editor_pending() || view.todo_edit_saving || view.editor_discard_open))
+    }
+
     fn edit_session_ready(&self, view: &ClipboardView, window: &Window) -> bool {
         self.loaded
             && self.editing_here(view, window)
@@ -244,7 +254,9 @@ impl ContentEditorWindow {
                 owner.editor_pending()
             })
         };
-        if saving {
+        if saving && self.todo.is_some() {
+            // BlockEditorState keeps its model undo when read-only. A plain
+            // EditorState clears its undo history, so keep it writable while saving.
             self.set_readonly(true, cx);
         }
     }
@@ -382,6 +394,10 @@ impl Render for ContentEditorWindow {
             self.load_text(text.into(), window, cx);
         }
         let editable = self.loaded && ready && here && !pending;
+        // GPUI Kit 1.0 clears a plain EditorState's undo history on read-only.
+        // Keep it writable through transient pending/discard states; save and
+        // close guards still reject duplicate or premature actions.
+        let input_editable = self.loaded && ready && here;
         let error = self
             .todo
             .as_ref()
@@ -430,7 +446,7 @@ impl Render for ContentEditorWindow {
                                     }
                                 }))
                             })
-                            .child(self.editor.read(cx).body(editable, language, cx)),
+                            .child(self.editor.read(cx).body(editable, input_editable, language, cx)),
                     )
                     .when(loading || rich || error.is_some(), |body| {
                         // Share only the space between the title/toolbar and the fixed footer.

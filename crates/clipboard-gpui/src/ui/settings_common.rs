@@ -48,24 +48,36 @@ pub(super) fn owner_state<'a>(
     Some(owner.upgrade()?.read(cx))
 }
 
-// Kit inputs scale in rem while segmented tabs use pixels. Keep the frame
-// independent of the UI font size without resizing text, icons or popup rows.
+// Kit inputs scale in rem while segmented tabs also use rem metrics. Keep the
+// frame independent of the UI font size without resizing text, icons or popup rows.
 pub(super) fn form_control<T: Styled + Sizable>(control: T, size: Size) -> T {
     control.with_size(size).h(px(visual::CONTROL_HEIGHT))
 }
 
-pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
+fn segmented_height(size: Size) -> Pixels {
+    if matches!(size, Size::Large) {
+        px(visual::CONTROL_HEIGHT_LARGE)
+    } else {
+        px(visual::CONTROL_HEIGHT)
+    }
+}
+
+fn segmented_choice_with<T: Copy + PartialEq + 'static, const N: usize>(
     id: impl Into<ElementId>,
     choices: [(T, &'static str, Option<KitIcon>, bool); N],
     current: T,
     disabled: bool,
+    size: Size,
     cx: &App,
     apply: impl Fn(T, &mut App) + 'static,
 ) -> TabBar {
     let font_family = crate::design_system::ui_font_family(cx);
     let selected = choices.iter().position(|&(value, ..)| value == current);
     let values = choices.map(|(value, ..)| value);
-    form_control(TabBar::new(id), Size::Medium)
+    let height = segmented_height(size);
+    TabBar::new(id)
+        .with_size(size)
+        .h(height)
         .w_full()
         .min_w_0()
         .segmented()
@@ -79,6 +91,7 @@ pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
         })
         .children(choices.map(|(_, label, icon, unavailable)| {
             let tab = Tab::new()
+                .h(height)
                 .text_size(px(visual::TEXT_BODY))
                 .font_family(font_family.clone())
                 .aria_label(label)
@@ -97,6 +110,17 @@ pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
         }))
 }
 
+pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
+    id: impl Into<ElementId>,
+    choices: [(T, &'static str, Option<KitIcon>, bool); N],
+    current: T,
+    disabled: bool,
+    cx: &App,
+    apply: impl Fn(T, &mut App) + 'static,
+) -> TabBar {
+    segmented_choice_with(id, choices, current, disabled, Size::Medium, cx, apply)
+}
+
 /// 枚举选择 TabBar 的统一构建。`choices` 与 `labels` 等长且顺序一致；
 /// 点击时重新读取 `current_of`，值确实变化后才调用 `apply` 保存。
 #[allow(clippy::too_many_arguments)]
@@ -107,6 +131,7 @@ pub(super) fn choice_tabs<T, const N: usize>(
     labels: [&'static str; N],
     current: T,
     disabled: bool,
+    size: Size,
     current_of: impl Fn(&ClipboardView) -> T + 'static,
     apply: impl Fn(&mut ClipboardView, T, &mut Context<ClipboardView>) + 'static,
     cx: &App,
@@ -115,11 +140,12 @@ where
     T: Copy + PartialEq + 'static,
 {
     let owner = owner.clone();
-    segmented_choice(
+    segmented_choice_with(
         id,
         std::array::from_fn::<_, N, _>(|i| (choices[i], labels[i], None, false)),
         current,
         disabled,
+        size,
         cx,
         move |value, cx| {
             let _ = owner.update(cx, |owner, cx| {

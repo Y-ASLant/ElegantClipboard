@@ -59,14 +59,9 @@ fn tile_frame(cx: &App) -> Div {
 }
 
 pub(super) fn settings_checkbox(id: impl Into<ElementId>, label: &'static str) -> Checkbox {
-    // Kit 0.13 offsets the medium indicator for first-line alignment. Match
-    // that inset on the label and balance the row for wrapped labels too.
-    let inset = rems(0.125);
     Checkbox::new(id)
-        .items_center()
-        .pb(inset)
         .accessibility_label(label)
-        .child(div().pt(inset).whitespace_normal().child(label))
+        .child(div().whitespace_normal().child(label))
 }
 
 /// Read-only metric tile: a caption, the value, and an optional hint.

@@ -110,8 +110,23 @@ pub fn thumbnail_size(density: CardDensity) -> (f32, f32) {
         CardDensity::Spacious => (140., 88.),
     }
 }
+
 /// GPUI Kit's medium segmented tabs use `text_sm` (0.875 rem).
 pub(crate) const FILTER_LABEL_SIZE: Rems = rems(0.875);
+
+/// GPUI Kit 1.0 sizes segmented rails, gaps and label padding in rem.
+pub(crate) const SEGMENTED_RAIL_INSET: Rems = rems(0.25);
+pub(crate) const SEGMENTED_TAB_GAP: Rems = rems(0.125);
+pub(crate) const SEGMENTED_MEDIUM_PADDING: Rems = rems(0.75);
+pub(crate) const SEGMENTED_LARGE_PADDING: Rems = rems(1.);
+
+pub(crate) fn segmented_rail_chrome(tabs: usize, rem: Pixels) -> Pixels {
+    (SEGMENTED_RAIL_INSET * 2. + SEGMENTED_TAB_GAP * tabs.saturating_sub(1) as f32).to_pixels(rem)
+}
+
+pub(crate) fn segmented_label_padding(padding_x: Rems, rem: Pixels) -> Pixels {
+    (padding_x * 2.).to_pixels(rem)
+}
 
 pub(crate) fn toolbar_text_width(
     text: SharedString,
@@ -471,5 +486,50 @@ mod group_select_width_tests {
         assert_eq!(group_select_width(420., 56.), group_select_width(320., 56.));
         assert_eq!(group_select_width(320., 400.), 128.);
         assert_eq!(group_select_width(560., 400.), 160.);
+    }
+}
+
+#[cfg(test)]
+mod segmented_metrics_tests {
+    use super::{
+        SEGMENTED_LARGE_PADDING, SEGMENTED_MEDIUM_PADDING, segmented_label_padding,
+        segmented_rail_chrome,
+    };
+    use gpui_kit::px;
+
+    #[test]
+    fn segmented_rail_chrome_tracks_rem_size() {
+        for (rem, tabs, expected) in [
+            (12., 6, 13.5),
+            (12., 4, 10.5),
+            (14., 6, 15.75),
+            (14., 4, 12.25),
+            (18., 6, 20.25),
+            (18., 4, 15.75),
+        ] {
+            assert_eq!(
+                segmented_rail_chrome(tabs, px(rem)),
+                px(expected),
+                "rem={rem}, tabs={tabs}"
+            );
+        }
+    }
+
+    #[test]
+    fn segmented_label_padding_tracks_rem_size() {
+        for (rem, padding, expected) in [
+            (12., SEGMENTED_MEDIUM_PADDING, 18.),
+            (12., SEGMENTED_LARGE_PADDING, 24.),
+            (14., SEGMENTED_MEDIUM_PADDING, 21.),
+            (14., SEGMENTED_LARGE_PADDING, 28.),
+            (18., SEGMENTED_MEDIUM_PADDING, 27.),
+            (18., SEGMENTED_LARGE_PADDING, 36.),
+        ] {
+            assert_eq!(
+                segmented_label_padding(padding, px(rem)),
+                px(expected),
+                "rem={rem}, padding={padding:?}"
+            );
+        }
     }
 }

@@ -44,6 +44,7 @@ impl SettingsWindowView {
                                     ["简体中文", "English"],
                                     language,
                                     language_pending || options.is_disabled(),
+                                    gpui_kit::component::Size::Medium,
                                     |owner| owner.language,
                                     |owner, language, cx| {
                                         if !owner.language_pending
@@ -72,6 +73,7 @@ impl SettingsWindowView {
                                 ],
                                 theme,
                                 theme_pending || options.is_disabled(),
+                                gpui_kit::component::Size::Medium,
                                 |owner| owner.theme,
                                 Self::set_theme,
                                 cx,

@@ -294,6 +294,7 @@ impl ClipboardView {
             COLORS.map(|color| color_name(language, color)),
             self.theme_color,
             disabled || self.theme_color_pending,
+            gpui_kit::component::Size::Large,
             |owner| owner.theme_color,
             Self::save_theme_color,
             cx,
@@ -309,9 +310,10 @@ impl ClipboardView {
     ) -> AnyElement {
         let language = self.language;
         let owner = cx.weak_entity();
-        // A large Kit segmented rail adds 8px of insets, 2px gaps, and
-        // 16px on both sides of each label.
-        let chrome = px(8. + 2. * (COLORS.len() - 1) as f32 + 32. * COLORS.len() as f32);
+        let rem = window.rem_size();
+        let chrome = visual::segmented_rail_chrome(COLORS.len(), rem)
+            + visual::segmented_label_padding(visual::SEGMENTED_LARGE_PADDING, rem)
+                * COLORS.len() as f32;
         let required = COLORS.iter().fold(chrome, |width, &color| {
             width
                 + visual::toolbar_text_width(
@@ -326,8 +328,6 @@ impl ClipboardView {
         if required <= available && COLORS.contains(&self.theme_color) {
             return self
                 .theme_color_tabs("onboarding-theme-color", &owner, pending, cx)
-                .large()
-                .h(px(visual::CONTROL_HEIGHT_LARGE))
                 .into_any_element();
         }
 

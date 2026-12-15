@@ -77,13 +77,14 @@ impl ClipboardView {
         let tabs = self.toolbar_tabs();
         let active = self.toolbar_tab_index(&tabs);
         let language = self.language;
-        // Kit's medium segmented rail has two 4px insets, 2px gaps and
-        // 12px on either side of each label.
-        let slot = (available - px(8. + 2. * (tabs.len() - 1) as f32)) / tabs.len() as f32;
-        let font_size = visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size());
+        // Kit 1.0 sizes the medium segmented rail, gaps and label padding in rem.
+        let rem = window.rem_size();
+        let slot = (available - visual::segmented_rail_chrome(tabs.len(), rem)) / tabs.len() as f32;
+        let font_size = visual::FILTER_LABEL_SIZE.to_pixels(rem);
+        let label_padding = visual::segmented_label_padding(visual::SEGMENTED_MEDIUM_PADDING, rem);
         let fits = tabs.iter().all(|&tab| {
             let (label, _) = Self::toolbar_tab_text(tab, language);
-            visual::toolbar_text_width(label.into(), font_size, window, cx) + px(24.) <= slot
+            visual::toolbar_text_width(label.into(), font_size, window, cx) + label_padding <= slot
         });
         let filter = if fits {
             TabBar::new("history-category-tabs")
@@ -98,6 +99,7 @@ impl ClipboardView {
                     Tab::new()
                         .min_w_0()
                         .w(slot)
+                        .h(px(visual::CONTROL_HEIGHT))
                         .label(label)
                         .aria_label(accessible)
                         .flex_1()

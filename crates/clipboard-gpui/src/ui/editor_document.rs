@@ -187,6 +187,7 @@ impl EditorDocument {
     pub(super) fn body(
         &self,
         editable: bool,
+        input_editable: bool,
         language: LanguagePreference,
         cx: &App,
     ) -> AnyElement {
@@ -197,7 +198,7 @@ impl EditorDocument {
                 .h_full()
                 .font_family(cx.theme().font_family.clone())
                 .text_size(cx.theme().font_size)
-                .readonly(!editable)
+                .readonly(!input_editable)
                 .aria_label(tr(language, "编辑文本", "Edit text"))
                 .into_any_element(),
             Self::Markdown { input, .. } => {
