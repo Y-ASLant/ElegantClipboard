@@ -38,6 +38,27 @@ enum Input {
     Test,
 }
 
+#[cfg(unix)]
+pub(super) fn wait_for_copy_keys(
+    shortcut: &str,
+    focused: &impl Fn() -> bool,
+) -> Result<(), TranslationError> {
+    use crate::desktop;
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while desktop::modifiers_pressed() || desktop::shortcut_trigger_held(shortcut) {
+        if Instant::now() >= deadline {
+            return Err(TranslationError::SelectionChanged);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !focused() {
+        return Err(TranslationError::SelectionChanged);
+    }
+    Ok(())
+}
+
 impl TranslationWorker {
     pub(in crate::service) fn new(
         config: TranslationConfig,
@@ -136,7 +157,6 @@ impl Worker {
             TranslationSource::Test => Input::Test,
         };
         let config = config.clone();
-        #[cfg(windows)]
         let capture = self.state.clone();
         let stop = self.translation.stop.clone();
         let events = self.events.clone();
@@ -146,22 +166,19 @@ impl Worker {
                 if stop.load(Ordering::Acquire) {
                     return Err(TranslationError::Disabled);
                 }
-                // PRIMARY can outlive the highlighted widget on X11. Show it before any upload.
-                let preview = cfg!(target_os = "linux") && matches!(input, Input::Selection(_));
+                // PRIMARY can outlive a highlight. AppKit cannot attest to a copy's writer.
+                let mut preview = cfg!(target_os = "linux") && matches!(input, Input::Selection(_));
                 let text = match input {
                     Input::Text(text) => text,
-                    Input::Selection(target) => read_selection(
-                        target,
-                        #[cfg(windows)]
-                        |focused| {
-                            super::selection_copy::read(
-                                target,
-                                &capture,
-                                &config.selection_shortcut,
-                                || !stop.load(Ordering::Acquire) && focused(),
-                            )
-                        },
-                    )?,
+                    Input::Selection(target) => read_selection(target, |focused| {
+                        preview |= cfg!(target_os = "macos");
+                        super::selection_copy::read(
+                            target,
+                            &capture,
+                            &config.selection_shortcut,
+                            || !stop.load(Ordering::Acquire) && focused(),
+                        )
+                    })?,
                     Input::Test => return config.translate("Hello").map(Some),
                 };
                 if text.trim().is_empty() {
@@ -173,19 +190,26 @@ impl Worker {
                         bytes: true,
                     });
                 }
-                if !history {
+                if stop.load(Ordering::Acquire) {
+                    return Err(TranslationError::Disabled);
+                }
+                let publish = |text| {
                     events
                         .send_blocking(Event::Translation(TranslationEvent::SourceReady {
                             id,
-                            text: text.clone(),
+                            text,
                         }))
-                        .map_err(|_| TranslationError::Disabled)?;
-                }
+                        .map_err(|_| TranslationError::Disabled)
+                };
                 if preview {
+                    publish(text)?;
                     return Ok(None);
                 }
-                if stop.load(Ordering::Acquire) {
-                    return Err(TranslationError::Disabled);
+                if !history {
+                    publish(text.clone())?;
+                    if stop.load(Ordering::Acquire) {
+                        return Err(TranslationError::Disabled);
+                    }
                 }
                 config.translate(&text).map(Some)
             })

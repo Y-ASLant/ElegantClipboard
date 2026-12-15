@@ -8,10 +8,6 @@ use async_channel::Sender;
 use clipboard_core::preferences::{HotkeyPreference, PasteShortcutConfig};
 use std::{
     collections::HashSet,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -20,12 +16,14 @@ use x11rb::{
     protocol::{Event, xproto::*},
 };
 
+mod portal;
+
 /// bindings 的第四元：true = 快速粘贴收藏槽位，false = 普通槽位，
 /// slot == 0 时表示序列粘贴推进键（决策 0004）。
 type Binding = (u8, u16, u8, Option<bool>);
 
 struct Worker {
-    stop: Arc<AtomicBool>,
+    stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
     errors: async_channel::Receiver<String>,
 }
@@ -38,15 +36,14 @@ impl Worker {
         dispatch: impl Fn(u8, Option<bool>, (isize, u32)) + Send + 'static,
     ) -> Result<Self> {
         let ignored_locks = locks.iter().fold(0, |mask, lock| mask | lock);
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
+        let (stop, stopping) = async_channel::bounded(1);
         let (error_sender, errors) = async_channel::bounded(1);
         let thread = thread::Builder::new()
             .name("x11-global-shortcuts".into())
             .spawn(move || {
                 let mut pressed = HashSet::new();
                 let result = (|| -> Result<()> {
-                    while !stopping.load(Ordering::Acquire) {
+                    while !stopping.is_closed() {
                         while let Some(event) = x.connection.poll_for_event()? {
                             if let Event::KeyPress(event) = event
                                 && pressed.insert(event.detail)
@@ -88,7 +85,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.stop.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -152,6 +149,18 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
+    pub fn start_selection(
+        choice: &HotkeyPreference,
+        events: Sender<(isize, u32)>,
+    ) -> Result<Self> {
+        if super::x11::wayland_session()
+            && let HotkeyPreference::Shortcut(value) = choice
+        {
+            return portal::start(&parse(value, true)?, events);
+        }
+        Self::start(choice, events)
+    }
+
     pub fn start(choice: &HotkeyPreference, events: Sender<(isize, u32)>) -> Result<Self> {
         let HotkeyPreference::Shortcut(value) = choice else {
             bail!("Global shortcut is disabled");

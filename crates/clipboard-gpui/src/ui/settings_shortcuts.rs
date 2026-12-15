@@ -398,7 +398,7 @@ impl SettingsWindowView {
             self.setting(
                 ("全局快捷键监听", "Global shortcuts"),
                 self.owner_switch(
-                    ClipboardView::global_shortcuts_active,
+                    |owner| owner.global_shortcuts.value,
                     ClipboardView::set_global_shortcuts_enabled,
                 ),
             )

@@ -10,7 +10,7 @@
 - 三平台默认数据目录统一为应用名称：Windows `%LOCALAPPDATA%\ElegantClipboard`、macOS `~/Library/Application Support/ElegantClipboard`、Linux `$XDG_DATA_HOME/elegantclipboard`；不再自动搬运 1.2.10 数据目录。
 - 普通文件只记录原始路径，不再保存文件副本；启动时清理旧 `staged` 副本并移除对应引用，备份不再携带副本，原件失效时明确报错。
 - 兼容 1.2.10：可导入旧版导出的 ZIP（保留额外字段和原生格式表），也兼容 v1–v3 新版备份；恢复会替换当前历史与媒体并重启。导入和恢复拒绝重复归档路径、超过 10 万项或展开超过 50 GiB 的备份。
-- 平台集成：Windows 原生剪贴板、OLE 拖放与 DWM 材质；macOS Carbon 热键、AppKit 拖放、辅助功能粘贴与 LaunchAgent；Linux X11（XRes/XTEST/XDND）与 Wayland data-control。Wayland 缺少协议时不降级到 XWayland 采集，仅支持文件拖出，不支持全局快捷键、自动粘贴、来源识别和精确定位。
+- 平台集成：Windows 原生剪贴板、OLE 拖放与 DWM 材质，macOS Carbon 热键、AppKit 拖放、辅助功能粘贴与 LaunchAgent，Linux X11（XRes/XTEST/XDND）与 Wayland data-control。Wayland 缺少协议时不降级到 XWayland 采集，仅支持文件拖出，不支持全局唤出、自动粘贴、来源识别和精确定位。
 
 ### 历史、粘贴与数据管理
 
@@ -31,7 +31,8 @@
 
 - **桌面通知**：新增「设置 → 通知」，自定义通知支持六个位置、2/3/5 秒时长、圆角、鼠标穿透和预览，支持切换详细样式或系统通知；「复制成功」默认关闭，开启后从历史复制、复制译文或其他应用复制内容保存时提醒且不显示正文；粘贴、待办、错误、启动、暂停与恢复采集、快捷键监听、删除、另存与导出、翻译完成及 Windows 更新提醒均可分别开关。自定义通知滑入淡出、铃铛外圈倒计时，连续通知重新计时；Windows 11 优先使用原生圆角和阴影。复制和粘贴音效移至通知设置，可单独试听和开关，不受通知总开关影响。
 - 新配置默认开启全部桌面通知、顶部居中显示并关闭复制/粘贴音效，已保存的设置不变；主窗口反馈使用系统原生通知（Windows Toast、macOS 通知中心、Linux 桌面通知）。
-- **翻译**：译文显示在历史卡片下方；支持微软、Google、百度、DeepLX、OpenAI Chat Completions / Responses、Anthropic Messages 和 Gemini；Windows、macOS 和 X11 支持划词翻译。翻译设置将划词快捷键与录制、清除放在同一行，测试、状态与保存放在同一行；接口地址直接显示，API 密钥可点眼睛临时查看，切换服务或保存成功后自动隐藏。翻译窗口按加载、预览与失败状态切换内容，统一原文与译文行高字号，并收紧窗口高度。
+- **翻译**：译文显示在历史卡片下方，支持微软、Google、百度、DeepLX、OpenAI Chat Completions / Responses、Anthropic Messages 和 Gemini。翻译设置将划词快捷键与录制、清除放在同一行，测试、状态与保存放在同一行。接口地址直接显示，API 密钥可点眼睛临时查看，切换服务或保存成功后自动隐藏。翻译窗口按加载、预览与失败状态切换内容，统一原文与译文行高字号，并收紧窗口高度。
+- **划词翻译**：Windows、macOS 和 X11 在网页、PDF 和只读文档无法直接读取选区时，会尝试临时复制并恢复剪贴板。Wayland 可通过桌面授权的快捷键读取主选区。Linux 和 macOS 临时复制取词时先预览原文，确认后才发送。
 - **待办与桌面便签**：支持 Markdown 编辑、插图、提醒和分组排序，已完成项排在末尾并带删除线，可拖出待办在桌面继续编辑；已有备忘录保留正文、完成状态和时间。
 
 ### 界面、窗口与设置

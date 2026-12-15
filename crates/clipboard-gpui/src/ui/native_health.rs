@@ -12,6 +12,10 @@ impl ClipboardView {
                             return false;
                         }
                         let hotkey = this.hotkey.as_ref().and_then(Hotkey::take_error);
+                        if let Some(error) = this.translation.check_shortcut(this.language) {
+                            Notice::Error.show_desktop_notice(error, cx);
+                            cx.notify();
+                        }
                         let paste = this
                             .paste_hotkeys
                             .as_ref()

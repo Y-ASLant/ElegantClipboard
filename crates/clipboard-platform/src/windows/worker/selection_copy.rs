@@ -39,8 +39,20 @@ pub(super) fn read(
 ) -> Result<String, TranslationError> {
     let target = HWND(handle as *mut _);
     let key = copy_key(target, shortcut);
+    if key == VK_INSERT && shortcut.eq_ignore_ascii_case("Ctrl+Insert") {
+        return Err(SelectionUnavailable);
+    }
+    let trigger =
+        crate::shortcut_parse::parse_shortcut(shortcut, true).map_err(|_| SelectionUnavailable)?;
+    let held = || {
+        keys_down(key)
+            || unsafe { GetAsyncKeyState(trigger.key as i32) } < 0
+            || trigger
+                .numpad_key
+                .is_some_and(|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0)
+    };
     let deadline = Instant::now() + Duration::from_millis(800);
-    while keys_down(key) {
+    while held() {
         if unsafe { GetForegroundWindow() } != target || Instant::now() >= deadline {
             return Err(SelectionChanged);
         }
@@ -54,11 +66,7 @@ pub(super) fn read(
     let saved = snapshot::Snapshot::capture(&session)?;
     let before = unsafe { GetClipboardSequenceNumber() };
     drop(session);
-    if before == 0
-        || !focused()
-        || keys_down(key)
-        || unsafe { GetClipboardSequenceNumber() } != before
-    {
+    if before == 0 || !focused() || held() || unsafe { GetClipboardSequenceNumber() } != before {
         return Err(SelectionChanged);
     }
     send_copy(key)?;

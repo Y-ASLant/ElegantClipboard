@@ -155,8 +155,7 @@ fn create_menu(state: MenuState) -> Result<Menu> {
     };
     let (pause_label, pause_enabled) =
         pause_item_label(state.language, state.paused, state.monitoring);
-    let supported =
-        crate::capabilities::global_shortcut_unavailable_reason(state.language).is_none();
+    let supported = crate::capabilities::supports_shortcut_listening(state.language);
     Menu::with_items(&[
         &MenuItem::with_id("toggle", label("显示 / 隐藏", "Show / hide"), true, None),
         &MenuItem::with_id("toggle-pause", pause_label, pause_enabled, None),

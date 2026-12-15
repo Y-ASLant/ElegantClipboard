@@ -24,16 +24,17 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 - WebDAV requires HTTPS by default. On a trusted LAN you can approve HTTP for a specific URL when saving. This can expose login credentials. Digest is preferred over Basic. Upload replaces the remote snapshot. Download merges it into local history.
 - Sync uses a separate end-to-end encryption passphrase. Portable settings are opt-in and exclude passwords, API keys, and proxy credentials.
 - **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients and rotate affected passwords and API keys. Import missing history, then delete legacy files in **Settings → Sync**. Clear old versions and trash on the server separately.
-- Translation is optional. Online translation sends selected text to the chosen provider.
+- Enable translation and record a selection shortcut in **Settings → Translation**. Select text in another app, then press and release the shortcut. Online translation sends this text to your chosen provider.
+- Windows, macOS and X11 read the selection directly first. For apps that only support copying, ElegantClipboard tries a temporary copy and restores the original clipboard. It skips the copy if it cannot back up the clipboard safely. Confirm the preview before sending Linux selections or temporary copies on macOS.
 
 ## Platform differences
 
 | Platform | Installation and requirements |
 | --- | --- |
 | Windows x64 | Run the `-setup.exe` installer or extract the entire ZIP. Drag plain text to the desktop to create a `.txt` file. |
-| macOS | Open the DMG and drag the app into Applications. Automatic paste requires Accessibility permission. |
-| Linux X11 | DEB, RPM, and tar.gz packages. Requires a Vulkan driver and XTEST for automatic paste. |
-| Linux Wayland | Capture requires compositor support for data-control. Drag-out is file-only. Global shortcuts, automatic paste, source app detection, and precise positioning are unavailable. |
+| macOS | Open the DMG and drag the app into Applications. Automatic paste and selection translation require Accessibility permission. |
+| Linux X11 | DEB, RPM, and tar.gz packages. Requires a Vulkan driver. Selection translation uses XRes to verify ownership. Temporary copy (`Ctrl+Insert`) and automatic paste require XTEST. |
+| Linux Wayland | Capture requires data-control. Selection translation also requires primary selection support and approval through the GlobalShortcuts portal. Use the shortcut assigned by your desktop. Drag-out is file-only. Simulated copy, automatic paste, a global panel shortcut, source app detection and precise positioning are unavailable. |
 
 Windows packages are also available through Scoop:
 

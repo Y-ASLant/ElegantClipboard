@@ -9,10 +9,13 @@ pub(crate) struct X11 {
     pub root: u32,
 }
 
-pub fn unavailable_reason() -> Option<&'static str> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+pub(crate) fn wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|value| value == "wayland")
-    {
+}
+
+pub fn unavailable_reason() -> Option<&'static str> {
+    if wayland_session() {
         Some(
             "Wayland does not permit global window inspection, synthetic paste, or X11 global shortcuts. Use an X11 session for these features.",
         )

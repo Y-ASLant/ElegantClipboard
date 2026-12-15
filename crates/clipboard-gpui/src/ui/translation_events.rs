@@ -9,6 +9,7 @@ pub(super) struct TranslationUi {
     pub revision: u64,
     pub saving: bool,
     pub settings_error: Option<String>,
+    pub shortcut_error: Option<String>,
     pub test_error: Option<TranslationError>,
     pub window: Option<AnyWindowHandle>,
     pub document: Option<TranslationDocument>,
@@ -81,6 +82,7 @@ impl TranslationUi {
             revision: 0,
             saving: false,
             settings_error: None,
+            shortcut_error: None,
             test_error: None,
             window: None,
             document: None,
@@ -96,12 +98,26 @@ impl TranslationUi {
     }
 
     pub(super) fn set_shortcut_listening(&mut self, enabled: bool) -> anyhow::Result<()> {
+        self.shortcut_error = None;
         self.hotkey = if enabled {
             register_shortcut(&self.config, &self.hotkey_sender)?
         } else {
             None
         };
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn check_shortcut(&mut self, language: LanguagePreference) -> Option<String> {
+        let error = self.hotkey.as_ref()?.take_error()?;
+        self.hotkey = None;
+        let hint = tr(
+            language,
+            "划词快捷键未启用，请检查桌面授权后重新保存翻译设置。",
+            "Selection shortcut unavailable. Check desktop permissions and save translation settings again.",
+        );
+        self.shortcut_error = Some(format!("{hint} {error}"));
+        Some(hint.to_owned())
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -155,8 +171,12 @@ fn register_shortcut(
     config: &TranslationConfig,
     sender: &async_channel::Sender<(isize, u32)>,
 ) -> anyhow::Result<Option<Hotkey>> {
+    #[cfg(target_os = "linux")]
+    let start = Hotkey::start_selection;
+    #[cfg(not(target_os = "linux"))]
+    let start = Hotkey::start;
     active_shortcut(config)
-        .map(|shortcut| Hotkey::start(&HotkeyPreference::Shortcut(shortcut.into()), sender.clone()))
+        .map(|shortcut| start(&HotkeyPreference::Shortcut(shortcut.into()), sender.clone()))
         .transpose()
 }
 
@@ -169,7 +189,7 @@ impl ClipboardView {
         if self.translation.busy() || self.global_shortcuts.pending {
             return;
         }
-        let listening = self.global_shortcuts_active();
+        let listening = self.global_shortcuts.value;
         let state = &mut self.translation;
         let result = (|| -> anyhow::Result<()> {
             if config.enabled
@@ -333,6 +353,7 @@ impl ClipboardView {
                     Ok(config) => {
                         if let Some(replacement) = replacement {
                             self.translation.hotkey = replacement;
+                            self.translation.shortcut_error = None;
                         }
                         self.translation.config = *config;
                         if !self.translation.config.enabled && !self.translation.inline.is_empty() {
@@ -454,6 +475,10 @@ pub(super) fn translation_error(language: LanguagePreference, error: Translation
         TranslationError::Disabled => ("翻译尚未开启", "Translation is disabled"),
         TranslationError::Busy => ("翻译正在进行", "A translation is already running"),
         TranslationError::NoText => ("没有可翻译的选中文本", "No selected text to translate"),
+        TranslationError::SelectionUnavailable if crate::capabilities::wayland_session() => (
+            "无法读取 Wayland 主选区，请确认桌面支持 data-control 且应用公开了选中文本。",
+            "Cannot read the Wayland primary selection. Check that the desktop supports data-control and the app exposes selected text.",
+        ),
         TranslationError::SelectionUnavailable => (
             "无法读取选区，请检查应用支持或辅助功能权限",
             "Cannot read the selection; check app support and accessibility permission",

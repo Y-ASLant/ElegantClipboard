@@ -33,8 +33,9 @@ mod desk_notes;
 mod history;
 mod image_tmp;
 mod retention;
-#[cfg(windows)]
-#[path = "../../windows/worker/selection_copy.rs"]
+#[cfg_attr(windows, path = "../../windows/worker/selection_copy.rs")]
+#[cfg_attr(target_os = "macos", path = "../../macos/selection_copy.rs")]
+#[cfg_attr(target_os = "linux", path = "../../linux/selection_copy.rs")]
 mod selection_copy;
 mod settings;
 mod stash;

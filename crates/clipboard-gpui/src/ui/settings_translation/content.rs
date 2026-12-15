@@ -245,7 +245,7 @@ impl SettingsWindowView {
 
     fn translation_shortcut_item(&self, saving: bool, cx: &Context<Self>) -> SettingItem {
         let language = self.language;
-        let label = |zh, en| tr(language, zh, en);
+        let label = move |zh, en| tr(language, zh, en);
         let title = ("划词翻译快捷键", "Translate selection shortcut");
         if !selection_supported() {
             return self
@@ -256,8 +256,8 @@ impl SettingsWindowView {
                             "translation-selection-unavailable",
                             tr(
                                 language,
-                                "当前桌面会话不支持划词翻译（Wayland 下不可用）；仍可翻译历史记录文本。",
-                                "Translation of text selected in other apps is unavailable in this desktop session (including Wayland). You can still translate history text.",
+                                "当前桌面会话无法读取选区，仍可翻译历史记录文本。",
+                                "This desktop session cannot read selections. You can still translate history text.",
                             ),
                         )
                         .small()
@@ -271,8 +271,9 @@ impl SettingsWindowView {
         let shortcut_error = if editing {
             self.shortcut_capture_error.clone()
         } else {
-            None
+            owner_state(&self.owner, cx).and_then(|owner| owner.translation.shortcut_error.clone())
         };
+        let wayland = crate::capabilities::wayland_session();
         let shortcut = SharedString::from(self.translation.selection_shortcut.as_str());
         let full_title = label(title.0, title.1);
         let short_title = label("快捷键", "Shortcut");
@@ -374,6 +375,12 @@ impl SettingsWindowView {
                         .child(buttons),
                 )
                 .when(listening, |body| body.child(panel(cx)))
+                .when(wayland, |body| {
+                    body.child(div().whitespace_normal().text_color(cx.theme().muted_foreground).child(label(
+                        "Wayland 需要桌面授权和主选区支持。以系统分配的快捷键为准，确认原文后才会发送。",
+                        "Wayland requires desktop permission and primary selection support. Use the shortcut assigned by your desktop and confirm the text before sending.",
+                    )))
+                })
                 .when_some(shortcut_error.clone(), |body, error| {
                     body.child(
                         Alert::error("translation-shortcut-error", error)
@@ -396,6 +403,7 @@ impl SettingsWindowView {
         let label = |zh, en| tr(language, zh, en);
         let busy = state.busy();
         let dirty = self.translation.dirty(&state.config, cx);
+        let can_save = dirty || state.shortcut_error.is_some();
         let listening = self.translation_shortcut_listening();
         let save_error = state.settings_error.clone();
         let test_error = state.test_error.filter(|_| !dirty).map(|error| {
@@ -457,7 +465,7 @@ impl SettingsWindowView {
                         form_control(
                             settings_primary_button(
                                 "translation-save",
-                                busy || shortcuts_pending || !dirty || listening,
+                                busy || shortcuts_pending || !can_save || listening,
                                 cx,
                             ),
                             options.size(),
@@ -518,7 +526,10 @@ impl SettingsWindowView {
             return;
         }
         let _ = self.owner.update(cx, |owner, cx| {
-            if !owner.translation.busy() && self.translation.dirty(&owner.translation.config, cx) {
+            if !owner.translation.busy()
+                && (self.translation.dirty(&owner.translation.config, cx)
+                    || owner.translation.shortcut_error.is_some())
+            {
                 owner.configure_translation(self.translation.config(cx), cx);
             }
         });

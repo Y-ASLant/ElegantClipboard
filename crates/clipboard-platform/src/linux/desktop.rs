@@ -7,6 +7,9 @@ use x11rb::{
     protocol::{xproto::*, xtest::ConnectionExt as _},
 };
 
+#[path = "selection_transfer.rs"]
+pub(crate) mod selection_transfer;
+
 pub fn foreground_target() -> Option<(isize, u32)> {
     X11::connect().ok()?.foreground().ok()
 }
@@ -57,8 +60,63 @@ pub fn send_paste(preference: PasteKeyPreference, allow_modifiers: bool) -> Resu
         PasteKeyPreference::CtrlV => (0xffe3, u32::from(b'v')),
         PasteKeyPreference::ShiftInsert => (0xffe1, 0xff63),
     };
-    let modifier = x.keycode(modifier)?;
-    let key = x.keycode(key)?;
+    send_chord(&x, x.keycode(modifier)?, x.keycode(key)?)
+}
+
+// Embedded terminals cannot be identified reliably by WM_CLASS. Ctrl+Insert
+// copies without risking an interrupt in a shell running in the focused pane.
+pub(crate) struct CopyKeys {
+    control: u8,
+    insert: u8,
+    locks: u16,
+}
+
+impl CopyKeys {
+    pub(crate) fn prepare(x: &X11, shortcut: &str) -> Result<Self> {
+        if super::shortcut::parse(shortcut, true)?.canonical == "Ctrl+Insert" {
+            bail!("Copy would retrigger the translation shortcut");
+        }
+        x.connection.xtest_get_version(2, 2)?.reply()?;
+        Ok(Self {
+            control: x.keycode(0xffe3)?,
+            insert: x.keycode(0xff63)?,
+            locks: super::hotkey::lock_masks(x)?
+                .into_iter()
+                .fold(0, |a, b| a | b),
+        })
+    }
+
+    // Called under a short server grab, on the same dedicated connection.
+    pub(crate) fn send(&self, x: &X11) -> Result<()> {
+        let mask = modifiers(x)?;
+        let keys = x.connection.query_keymap()?.reply()?.keys;
+        if mask & !self.locks != 0
+            || keymap_key_down(&keys, self.control)
+            || keymap_key_down(&keys, self.insert)
+        {
+            bail!("Release copy keys before copying");
+        }
+        // Probe the actual lock combination for passive grabs (including our
+        // other shortcuts) before the synthetic event can trigger one.
+        let chord = ModMask::from(mask | 4);
+        x.connection
+            .grab_key(
+                false,
+                x.root,
+                chord,
+                self.insert,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            )?
+            .check()?;
+        x.connection
+            .ungrab_key(self.insert, x.root, chord)?
+            .check()?;
+        send_chord(x, self.control, self.insert)
+    }
+}
+
+fn send_chord(x: &X11, modifier: u8, key: u8) -> Result<()> {
     let result = (|| -> Result<()> {
         x.connection
             .xtest_fake_input(KEY_PRESS_EVENT, modifier, 0, x.root, 0, 0, 0)?
@@ -101,7 +159,7 @@ pub fn shift_pressed() -> bool {
 }
 
 pub fn shortcut_trigger_held(shortcut: &str) -> bool {
-    let Ok(parsed) = super::shortcut::parse(shortcut, false) else {
+    let Ok(parsed) = super::shortcut::parse(shortcut, true) else {
         return false;
     };
     let Ok(x) = X11::connect() else {

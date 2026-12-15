@@ -25,6 +25,12 @@ fn x11_unavailable_reason(language: LanguagePreference) -> Option<&'static str> 
     }
 }
 
+// Wayland can authorize the selection shortcut independently of X11 hotkeys.
+pub fn supports_shortcut_listening(language: LanguagePreference) -> bool {
+    global_shortcut_unavailable_reason(language).is_none()
+        || clipboard_platform::translation::selection_supported()
+}
+
 pub fn global_shortcut_unavailable_reason(_language: LanguagePreference) -> Option<&'static str> {
     #[cfg(target_os = "linux")]
     {

@@ -10,7 +10,7 @@ impl ClipboardView {
     pub(super) fn can_toggle_global_shortcuts(&self) -> bool {
         !self.shortcut_change_pending()
             && !self.translation.saving
-            && crate::capabilities::global_shortcut_unavailable_reason(self.language).is_none()
+            && crate::capabilities::supports_shortcut_listening(self.language)
     }
 
     pub(super) fn set_global_shortcuts_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -84,7 +84,7 @@ impl ClipboardView {
         errors.extend(self.refresh_paste_hotkey_registration());
         if let Err(error) = self
             .translation
-            .set_shortcut_listening(self.global_shortcuts_active())
+            .set_shortcut_listening(self.global_shortcuts.value)
         {
             errors.push(error.to_string());
         }
