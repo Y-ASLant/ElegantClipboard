@@ -6,13 +6,14 @@ use std::path::Path;
 impl History {
     /// Edit a text-like item only if it still has the content that was previewed.
     /// Rich text and URLs become plain text when their content changes.
+    /// Returns the committed content hash, or `None` for an unchanged item.
     pub fn edit_text(
         &self,
         id: i64,
         expected_hash: &str,
         new_text: &str,
         images_dir: &Path,
-    ) -> Result<bool> {
+    ) -> Result<Option<String>> {
         if new_text.trim().is_empty() {
             bail!("内容不能为空；如需删除，请使用删除按钮");
         }
@@ -30,7 +31,7 @@ impl History {
             bail!("记录内容已变化，请重新打开后编辑");
         }
         if item.text_content.as_deref() == Some(new_text) {
-            return Ok(false);
+            return Ok(None);
         }
 
         let hash = crate::clipboard::hash_with_prefix(b"text:", new_text.as_bytes());
@@ -71,7 +72,7 @@ impl History {
         drop(connection);
         let images = item.image_path.into_iter().collect();
         let _ = self.cleanup_media(images, Vec::new(), blobs, images_dir);
-        Ok(true)
+        Ok(Some(hash))
     }
 }
 
@@ -120,7 +121,11 @@ mod tests {
         history.toggle_favorite(id)?;
         history.toggle_pin(id, false)?;
         let hash = history.item(id)?.content_hash;
-        assert!(!history.edit_text(id, &hash, "original", dir.path())?);
+        assert!(
+            history
+                .edit_text(id, &hash, "original", dir.path())?
+                .is_none()
+        );
         assert!(history.edit_text(id, &hash, " ", dir.path()).is_err());
         assert!(
             history
@@ -132,7 +137,8 @@ mod tests {
                 .edit_text(id, "stale", "changed", dir.path())
                 .is_err()
         );
-        assert!(history.edit_text(id, &hash, "中文 edited", dir.path())?);
+        let committed = history.edit_text(id, &hash, "中文 edited", dir.path())?;
+        assert_eq!(committed, Some(history.item(id)?.content_hash));
         assert!(history.edit_text(id, &hash, "second", dir.path()).is_err());
         let item = history.item(id)?;
         assert_eq!(item.group_id, Some(group.id));
@@ -152,12 +158,12 @@ mod tests {
         let id = history.capture("https://example.com/old")?.unwrap();
         let item = history.item(id)?;
         assert_eq!(item.content_type, "url");
-        assert!(history.edit_text(
+        history.edit_text(
             id,
             &item.content_hash,
             "https://example.com/edited",
             dir.path(),
-        )?);
+        )?;
         assert_eq!(history.item(id)?.content_type, "text");
         drop(history);
 
@@ -174,9 +180,9 @@ mod tests {
         let images = dir.path().join("images");
         let id = history.capture_rich(Some("<b>hello</b>"), None, Some("hello"), &images)?;
         let hash = history.item(id)?.content_hash;
-        assert!(!history.edit_text(id, &hash, "hello", &images)?);
+        assert!(history.edit_text(id, &hash, "hello", &images)?.is_none());
         assert_eq!(history.item(id)?.content_type, "html");
-        assert!(history.edit_text(id, &hash, "hello again", &images)?);
+        history.edit_text(id, &hash, "hello again", &images)?;
         let item = history.item(id)?;
         assert_eq!(item.content_type, "text");
         assert!(item.html_content.is_none());
@@ -222,12 +228,12 @@ mod tests {
         assert_eq!(std::fs::read_dir(&blobs)?.count(), 2);
 
         let hash = history.item(alone)?.content_hash;
-        assert!(history.edit_text(alone, &hash, "edited alone", &images)?);
+        history.edit_text(alone, &hash, "edited alone", &images)?;
         assert!(history.native_formats_for_copy(alone)?.is_empty());
         assert_eq!(std::fs::read_dir(&blobs)?.count(), 1, "独有 blob 应回收");
 
         let hash_a = history.item(shared_a)?.content_hash;
-        assert!(history.edit_text(shared_a, &hash_a, "edited a", &images)?);
+        history.edit_text(shared_a, &hash_a, "edited a", &images)?;
         assert_eq!(
             std::fs::read_dir(&blobs)?.count(),
             1,

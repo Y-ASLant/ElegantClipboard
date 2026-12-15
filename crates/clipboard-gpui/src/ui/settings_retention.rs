@@ -93,9 +93,10 @@ impl SettingsWindowView {
                     .items_end()
                     .children(fields.iter().map(|&((zh, en), ref input)| {
                         let label = tr(language, zh, en);
+                        let input = settings_common::draft_state(input, pending, window, cx);
                         // Kit reserves a gap for the empty description below the input.
                         settings_field().gap_0().label(label).child(
-                            form_control(NumberInput::new(input), options.size())
+                            form_control(NumberInput::new(&input), options.size())
                                 .w_full()
                                 .accessibility_label(label)
                                 .placeholder(tr(language, "0 不限", "0 = unlimited"))

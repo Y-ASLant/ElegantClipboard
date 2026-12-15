@@ -94,8 +94,7 @@ impl ClipboardView {
                                 }
                             },
                             cx,
-                        )
-                        .when(legacy_radius.is_some(), |tabs| tabs.selected_index(usize::MAX)),
+                        ),
                     )
                     .when_some(legacy_radius, |content, value| {
                         content.child(settings_common::settings_description(

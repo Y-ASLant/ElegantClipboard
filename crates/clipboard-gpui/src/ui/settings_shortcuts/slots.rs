@@ -31,7 +31,7 @@ impl SettingsWindowView {
             .as_ref()
             .filter(|_| editor.is_none() || self.shortcut_capture_error.is_none())
             .map(|(message, error)| (SharedString::from(message.as_str()), *error));
-        SettingItem::render(move |options, _, cx| {
+        SettingItem::render(move |options, window, cx| {
             let settings = settings.clone();
             let owner = owner.clone();
             let disabled = pending || options.is_disabled();
@@ -50,7 +50,6 @@ impl SettingsWindowView {
                                 .flex_1()
                                 .min_w_0()
                                 .max_w(px(340.))
-                                .segmented()
                                 .selected_index(usize::from(favorite))
                                 .on_click(move |index: &usize, _, cx| {
                                     let next = *index == 1;
@@ -69,19 +68,24 @@ impl SettingsWindowView {
                                         });
                                     }
                                 })
-                                .last_empty_space(div().w_0())
-                                .children([
-                                    Tab::new().h(px(visual::CONTROL_HEIGHT)).flex_1().label(tr(
-                                        language,
-                                        "普通槽位",
-                                        "Recent slots",
-                                    )),
-                                    Tab::new().h(px(visual::CONTROL_HEIGHT)).flex_1().label(tr(
-                                        language,
-                                        "收藏槽位",
-                                        "Favorite slots",
-                                    )),
-                                ]),
+                                .children(
+                                    [
+                                        tr(language, "普通槽位", "Recent slots"),
+                                        tr(language, "收藏槽位", "Favorite slots"),
+                                    ]
+                                    .map(|label| {
+                                        Tab::new()
+                                            .h(px(visual::CONTROL_HEIGHT))
+                                            .flex_1()
+                                            .aria_label(label)
+                                            .child(visual::segmented::label(
+                                                label,
+                                                visual::FILTER_LABEL_SIZE
+                                                    .to_pixels(cx.theme().font_size),
+                                            ))
+                                    }),
+                                )
+                                .map(visual::segmented::render),
                         )
                         .child(
                             form_control(Button::new("disable-all"), options.size())
@@ -97,7 +101,9 @@ impl SettingsWindowView {
                         ),
                 )
                 .child(render_table(&table, disabled, cx))
-                .when_some(editor.as_ref(), |body, render| body.child(render(cx)))
+                .when_some(editor.as_ref(), |body, render| {
+                    body.child(render(window, cx))
+                })
                 .when_some(status.clone(), |body, (message, error)| {
                     let alert = if error {
                         Alert::error("paste-shortcut-status", message)

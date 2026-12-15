@@ -123,14 +123,18 @@ fn content_edits_invalidate_names_but_noops_and_metadata_changes_do_not() -> Res
     let hash = history.item(id)?.content_hash;
     history.toggle_pin(id, false)?;
     history.toggle_favorite(id)?;
-    assert!(!history.edit_text(id, &hash, "hello", directory.path())?);
+    assert!(
+        history
+            .edit_text(id, &hash, "hello", directory.path())?
+            .is_none()
+    );
     assert!(
         history
             .edit_text(id, "stale", "changed", directory.path())
             .is_err()
     );
     assert_eq!(history.item(id)?.formats, expected);
-    assert!(history.edit_text(id, &hash, "changed", directory.path())?);
+    history.edit_text(id, &hash, "changed", directory.path())?;
     assert!(history.item(id)?.formats.is_empty());
     drop(history);
     assert!(History::open(path)?.item(id)?.formats.is_empty());

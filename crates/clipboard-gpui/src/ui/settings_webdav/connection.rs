@@ -73,8 +73,10 @@ impl SettingsWindowView {
                 ),
             )
             .disabled(saving),
-            SettingItem::render(move |options, _, _| {
+            SettingItem::render(move |options, window, cx| {
                 settings_form(options).children(fields.iter().map(|&(field, ref input)| {
+                    let input =
+                        settings_common::draft_state(input, options.is_disabled(), window, cx);
                     let (zh, en) = field.label();
                     let title = label(zh, en);
                     let row = match field.connection_hint(language) {
@@ -90,7 +92,7 @@ impl SettingsWindowView {
                         None => settings_field().label(title),
                     };
                     row.child(
-                        form_control(Input::new(input), options.size())
+                        form_control(Input::new(&input), options.size())
                             .aria_label(title)
                             .disabled(options.is_disabled())
                             .when(field.masked(), |input| {
@@ -165,7 +167,9 @@ impl SettingsWindowView {
             items.push(
                 self.setting(
                     (zh, en),
-                    SettingField::render(move |options, _, _| {
+                    SettingField::render(move |options, window, cx| {
+                        let input =
+                            settings_common::draft_state(&input, options.is_disabled(), window, cx);
                         form_control(Input::new(&input), options.size())
                             .aria_label(label(zh, en))
                             .content_type(InputContentType::Password)

@@ -77,10 +77,9 @@ impl ClipboardView {
         let tabs = self.toolbar_tabs();
         let active = self.toolbar_tab_index(&tabs);
         let language = self.language;
-        // Kit 1.0 sizes the medium segmented rail, gaps and label padding in rem.
-        let rem = window.rem_size();
+        let rem = visual::segmented::REM;
         let slot = (available - visual::segmented_rail_chrome(tabs.len(), rem)) / tabs.len() as f32;
-        let font_size = visual::FILTER_LABEL_SIZE.to_pixels(rem);
+        let font_size = visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size());
         let label_padding = visual::segmented_label_padding(visual::SEGMENTED_MEDIUM_PADDING, rem);
         let fits = tabs.iter().all(|&tab| {
             let (label, _) = Self::toolbar_tab_text(tab, language);
@@ -89,10 +88,8 @@ impl ClipboardView {
         let filter = if fits {
             TabBar::new("history-category-tabs")
                 .w_full()
-                .segmented()
                 .h(px(visual::CONTROL_HEIGHT))
                 .max_width(slot)
-                .last_empty_space(div().w_0())
                 .selected_index(active)
                 .children(tabs.iter().map(|&tab| {
                     let (label, accessible) = Self::toolbar_tab_text(tab, language);
@@ -100,8 +97,8 @@ impl ClipboardView {
                         .min_w_0()
                         .w(slot)
                         .h(px(visual::CONTROL_HEIGHT))
-                        .label(label)
                         .aria_label(accessible)
+                        .child(visual::segmented::label(label, font_size))
                         .flex_1()
                 }))
                 .on_click(cx.listener(move |this, index: &usize, window, cx| {
@@ -109,7 +106,7 @@ impl ClipboardView {
                         this.select_toolbar_tab(tab, window, cx);
                     }
                 }))
-                .into_any_element()
+                .map(visual::segmented::render)
         } else {
             let (label, accessible) = Self::toolbar_tab_text(tabs[active], language);
             let owner = cx.weak_entity();

@@ -8,8 +8,7 @@ use gpui_kit::component::{
     popover::Popover,
 };
 
-const ROW_GAP: f32 = 2.;
-const ROW_HEIGHT: f32 = visual::CONTROL_HEIGHT + ROW_GAP;
+const ROW_HEIGHT: f32 = visual::CONTROL_HEIGHT + visual::DROPDOWN_ROW_GAP;
 
 #[derive(Default)]
 pub(super) struct SourcePicker {
@@ -179,7 +178,7 @@ impl ListDelegate for SourceList {
         Some(
             ListItem::new(index)
                 .h(px(visual::CONTROL_HEIGHT))
-                .my(px(ROW_GAP / 2.))
+                .my(px(visual::DROPDOWN_ROW_GAP / 2.))
                 .w_full()
                 .py_0()
                 .px_2()

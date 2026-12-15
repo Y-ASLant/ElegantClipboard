@@ -430,7 +430,7 @@ fn edited_text_stays_saved_when_old_image_cleanup_fails() -> Result<()> {
         params![blocked.to_string_lossy(), id],
     )?;
     let hash = history.item(id)?.content_hash;
-    assert!(history.edit_text(id, &hash, "after", &images)?);
+    history.edit_text(id, &hash, "after", &images)?;
     assert_eq!(history.text(id)?, "after");
     assert!(history.item(id)?.image_path.is_none());
     assert!(blocked.is_dir());

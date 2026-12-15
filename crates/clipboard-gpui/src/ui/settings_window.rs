@@ -321,47 +321,6 @@ impl SettingsWindowView {
         }
     }
 
-    pub(super) fn add_app_filter_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rule = self.app_filter_input.read(cx).value().trim().to_owned();
-        if rule.is_empty() {
-            return;
-        }
-        let Some(owner) = self.owner.upgrade() else {
-            return;
-        };
-        let accepted = owner.update(cx, |owner, cx| {
-            let Some(next) = owner.app_filter.value.clone().with_rule(&rule) else {
-                owner.set_feedback_message(
-                    tr(
-                        owner.language,
-                        "规则无效或已达到上限",
-                        "Invalid rule or rule limit reached",
-                    )
-                    .into(),
-                );
-                owner.is_error = true;
-                cx.notify();
-                return false;
-            };
-            if next == owner.app_filter.value {
-                return true;
-            }
-            // 上一轮还在保存时，pending 本来就是 true，不能当成这次已经收下。
-            let idle = !owner.app_filter.pending;
-            owner.save_app_filter(next, cx);
-            idle && owner.app_filter.pending
-        });
-        if accepted {
-            self.app_filter_error = false;
-            self.app_filter_input
-                .update(cx, |input, cx| input.set_value(String::new(), window, cx));
-            cx.notify();
-        } else {
-            self.app_filter_error = true;
-            cx.notify();
-        }
-    }
-
     fn commit_bounded(
         &mut self,
         input: &Entity<InputState>,
@@ -450,14 +409,20 @@ impl BoundedNumberInput {
         window: &mut Window,
         cx: &mut Context<SettingsWindowView>,
     ) -> bool {
-        let refresh = confirmed != self.last_value || (self.last_pending && !pending);
+        let finished = self.last_pending && !pending;
+        let refresh = confirmed != self.last_value || finished;
         self.last_value = confirmed;
         self.last_pending = pending;
         if refresh {
             let text = confirmed.to_string();
             if self.input.read(cx).value() != text {
-                self.input
-                    .update(cx, |input, cx| input.set_value(text, window, cx));
+                self.input.update(cx, |input, cx| {
+                    if finished {
+                        input.replace_all(text, window, cx);
+                    } else {
+                        input.set_value(text, window, cx);
+                    }
+                });
             }
         }
         refresh
@@ -510,10 +475,13 @@ impl NumberSlider {
         }
     }
 
-    pub(super) fn control(&self) -> impl Fn(&RenderOptions, &'static str) -> Div + use<> {
+    pub(super) fn control(
+        &self,
+    ) -> impl Fn(&RenderOptions, &'static str, &mut Window, &mut App) -> Div + use<> {
         let slider = self.slider.clone();
         let input = self.number.input.clone();
-        move |options, label| {
+        move |options, label, window, cx| {
+            let input = settings_common::draft_state(&input, options.is_disabled(), window, cx);
             h_flex()
                 .w_full()
                 .min_w_0()

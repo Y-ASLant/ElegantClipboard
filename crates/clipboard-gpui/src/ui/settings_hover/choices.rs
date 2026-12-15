@@ -1,8 +1,8 @@
+use super::super::list_surface::{ChoiceList, choice_index};
 use super::*;
 use gpui_kit::component::{
-    IndexPath,
     combobox::{Caret, Combobox, ComboboxEvent, ComboboxState},
-    searchable_list::{SearchableListItem, SearchableVec},
+    searchable_list::SearchableListItem,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,8 +47,8 @@ struct Choice {
 }
 
 impl Choice {
-    fn items(language: LanguagePreference) -> SearchableVec<Self> {
-        SearchableVec::new(Content::ALL.map(|content| Self { content, language }))
+    fn items(language: LanguagePreference) -> ChoiceList<Self> {
+        ChoiceList::new(Content::ALL.map(|content| Self { content, language }))
     }
 }
 
@@ -82,7 +82,7 @@ impl SearchableListItem for Choice {
 
 pub(in crate::ui) struct HoverChoices {
     owner: WeakEntity<ClipboardView>,
-    combo: Entity<ComboboxState<SearchableVec<Choice>>>,
+    combo: Entity<ComboboxState<ChoiceList<Choice>>>,
     language: LanguagePreference,
     // The owner retains its last confirmed value until the worker replies.
     requested: Option<HoverPreviewPreference>,
@@ -101,7 +101,7 @@ impl HoverChoices {
             .into_iter()
             .enumerate()
             .filter(|(_, content)| content.selected(state.hover_preference.value))
-            .map(|(index, _)| IndexPath::new(index))
+            .map(|(index, _)| choice_index(index))
             .collect();
         let combo = cx.new(|cx| {
             ComboboxState::new(Choice::items(language), selected, window, cx)

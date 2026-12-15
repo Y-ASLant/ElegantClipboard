@@ -54,6 +54,30 @@ pub(super) fn form_control<T: Styled + Sizable>(control: T, size: Size) -> T {
     control.with_size(size).h(px(visual::CONTROL_HEIGHT))
 }
 
+/// Kit 1.0 clears undo and redo on disable. Show a disabled snapshot only
+/// while the request is pending, leaving the live field and its history intact.
+pub(super) fn draft_state<'a>(
+    input: &'a Entity<InputState>,
+    disabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> std::borrow::Cow<'a, Entity<InputState>> {
+    if !disabled {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    let snapshot =
+        window.use_keyed_state(("pending-draft", input.entity_id()), cx, |window, cx| {
+            let state = input.read(cx);
+            let presentation = state.presentation();
+            let value = state.value();
+            InputState::new(window, cx)
+                .masked(presentation.is_masked())
+                .placeholder(presentation.placeholder().clone())
+                .default_value(value)
+        });
+    std::borrow::Cow::Owned(snapshot)
+}
+
 fn segmented_height(size: Size) -> Pixels {
     if matches!(size, Size::Large) {
         px(visual::CONTROL_HEIGHT_LARGE)
@@ -70,20 +94,23 @@ fn segmented_choice_with<T: Copy + PartialEq + 'static, const N: usize>(
     size: Size,
     cx: &App,
     apply: impl Fn(T, &mut App) + 'static,
-) -> TabBar {
+) -> AnyElement {
     let font_family = crate::design_system::ui_font_family(cx);
     let selected = choices.iter().position(|&(value, ..)| value == current);
     let values = choices.map(|(value, ..)| value);
     let height = segmented_height(size);
+    let font_size = if matches!(size, Size::Large) {
+        cx.theme().font_size
+    } else {
+        visual::FILTER_LABEL_SIZE.to_pixels(cx.theme().font_size)
+    };
     TabBar::new(id)
         .with_size(size)
         .h(height)
         .w_full()
         .min_w_0()
-        .segmented()
-        .last_empty_space(div().w_0())
         // An existing custom radius may not match any preset.
-        .when_some(selected, |bar, index| bar.selected_index(index))
+        .selected_index(selected.unwrap_or(usize::MAX))
         .on_click(move |&index, _, cx| {
             if Some(index) != selected {
                 apply(values[index], cx);
@@ -92,11 +119,11 @@ fn segmented_choice_with<T: Copy + PartialEq + 'static, const N: usize>(
         .children(choices.map(|(_, label, icon, unavailable)| {
             let tab = Tab::new()
                 .h(height)
-                .text_size(px(visual::TEXT_BODY))
                 .font_family(font_family.clone())
                 .aria_label(label)
                 .disabled(disabled || unavailable)
                 .flex_1();
+            let label = visual::segmented::label(label, font_size);
             // Tab::icon is icon-only; keep the label and icon inside the same indicator.
             match icon {
                 Some(icon) => tab.child(
@@ -105,9 +132,10 @@ fn segmented_choice_with<T: Copy + PartialEq + 'static, const N: usize>(
                         .child(Icon::new(icon).small())
                         .child(label),
                 ),
-                None => tab.label(label),
+                None => tab.child(label),
             }
         }))
+        .map(visual::segmented::render)
 }
 
 pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
@@ -117,7 +145,7 @@ pub(super) fn segmented_choice<T: Copy + PartialEq + 'static, const N: usize>(
     disabled: bool,
     cx: &App,
     apply: impl Fn(T, &mut App) + 'static,
-) -> TabBar {
+) -> AnyElement {
     segmented_choice_with(id, choices, current, disabled, Size::Medium, cx, apply)
 }
 
@@ -135,7 +163,7 @@ pub(super) fn choice_tabs<T, const N: usize>(
     current_of: impl Fn(&ClipboardView) -> T + 'static,
     apply: impl Fn(&mut ClipboardView, T, &mut Context<ClipboardView>) + 'static,
     cx: &App,
-) -> TabBar
+) -> AnyElement
 where
     T: Copy + PartialEq + 'static,
 {

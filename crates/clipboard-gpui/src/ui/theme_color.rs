@@ -285,7 +285,7 @@ impl ClipboardView {
         owner: &WeakEntity<Self>,
         disabled: bool,
         cx: &App,
-    ) -> TabBar {
+    ) -> AnyElement {
         let language = self.language;
         settings_common::choice_tabs(
             id,
@@ -310,7 +310,7 @@ impl ClipboardView {
     ) -> AnyElement {
         let language = self.language;
         let owner = cx.weak_entity();
-        let rem = window.rem_size();
+        let rem = visual::segmented::REM;
         let chrome = visual::segmented_rail_chrome(COLORS.len(), rem)
             + visual::segmented_label_padding(visual::SEGMENTED_LARGE_PADDING, rem)
                 * COLORS.len() as f32;
@@ -318,7 +318,7 @@ impl ClipboardView {
             width
                 + visual::toolbar_text_width(
                     color_name(language, color).into(),
-                    px(visual::TEXT_BODY),
+                    window.rem_size(),
                     window,
                     cx,
                 )
@@ -326,9 +326,7 @@ impl ClipboardView {
         // The segmented rail defaults to its first choice when none match.
         // A saved custom color instead needs the menu's unselected state.
         if required <= available && COLORS.contains(&self.theme_color) {
-            return self
-                .theme_color_tabs("onboarding-theme-color", &owner, pending, cx)
-                .into_any_element();
+            return self.theme_color_tabs("onboarding-theme-color", &owner, pending, cx);
         }
 
         let selected = self.theme_color;

@@ -158,25 +158,23 @@ pub(super) fn multi_toggle<const N: usize>(
         .outline()
         .w_full()
         .flex_wrap()
+        .gap(px(visual::SPACE_2))
         .children(
             options
                 .into_iter()
                 .enumerate()
                 .map(|(i, (icon, label, checked, disabled))| {
+                    // Let Kit measure each icon, label and padding as one unit.
+                    // Wrap whole toggles before distributing spare row width.
                     form_control(Toggle::new((id, i)), size)
-                        .line_height(relative(1.))
+                        .whitespace_nowrap()
                         .icon(Icon::new(icon))
                         .label(label)
                         .gap_1p5()
                         .checked(checked)
                         .disabled(disabled)
-                        .flex_1()
-                        .min_w_0()
-                        .when(N == 6, |item| item.flex_basis(relative(0.29)))
-                        .when(N == 5, |item| item.min_w(rems(7.)))
-                        .when(N == 4, |item| {
-                            item.flex_basis(relative(0.2)).min_w(rems(10.))
-                        })
+                        .flex_grow_1()
+                        .flex_shrink_0()
                         .when(disabled, |item| item.opacity(0.55))
                         .when(checked, |item| item.font_semibold())
                 }),
@@ -195,7 +193,7 @@ pub(super) fn segments<T: Copy + PartialEq + 'static, const N: usize>(
     disabled: bool,
     cx: &App,
     apply: impl Fn(T, &mut App) + 'static,
-) -> TabBar {
+) -> AnyElement {
     segmented_choice(
         id,
         choices.map(|(v, label)| (v, label, None, false)),

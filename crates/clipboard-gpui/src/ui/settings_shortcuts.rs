@@ -282,7 +282,7 @@ impl SettingsWindowView {
         target: ShortcutTarget,
         pending: bool,
         cx: &Context<Self>,
-    ) -> impl Fn(&App) -> Div + use<> {
+    ) -> impl Fn(&mut Window, &mut App) -> Div + use<> {
         let language = self.language;
         let label = target.label(language);
         let reveal = self.shortcut_tables.reveal_editor.clone();
@@ -294,7 +294,7 @@ impl SettingsWindowView {
             .map(SharedString::from);
         let listen = self.shortcut_listen_renderer("shortcut-recorder", language, cx);
         let settings = cx.weak_entity();
-        move |cx| {
+        move |window, cx| {
             let reveal = reveal.clone();
             let mut editor = v_flex()
                 .relative()
@@ -303,6 +303,10 @@ impl SettingsWindowView {
                 .gap_2()
                 .child(div().text_sm().font_medium().child(label.clone()));
             if let Some(input) = &input {
+                let input = settings_common::draft_state(input, pending, window, cx);
+                let action = |id: &'static str| {
+                    InputGroupButton::new(id).h(px(visual::CONTROL_HEIGHT_COMPACT))
+                };
                 let record = settings.clone();
                 let save = settings.clone();
                 let cancel = settings.clone();
@@ -314,15 +318,16 @@ impl SettingsWindowView {
                     .w_full()
                     .invalid(error.is_some())
                     .input(
-                        Input::new(input)
+                        Styled::h_full(Input::new(&input))
                             .aria_label(tr(language, "快捷键组合", "Shortcut combination"))
                             .disabled(pending),
                     )
                     .addon(
                         InputGroupAddon::new("shortcut-actions")
+                            .py_0()
                             .align(InputGroupAddonAlignment::InlineEnd)
                             .child(
-                                InputGroupButton::new("record")
+                                action("record")
                                     .outline()
                                     .label(tr(language, "录制", "Record"))
                                     .disabled(pending || recording)
@@ -333,7 +338,7 @@ impl SettingsWindowView {
                                     }),
                             )
                             .child(
-                                InputGroupButton::new("save")
+                                action("save")
                                     .outline()
                                     .label(tr(language, "保存", "Save"))
                                     .disabled(pending || recording)
@@ -344,7 +349,7 @@ impl SettingsWindowView {
                                     }),
                             )
                             .child(
-                                InputGroupButton::new("cancel")
+                                action("cancel")
                                     .label(tr(language, "取消", "Cancel"))
                                     .on_click(move |_, window, cx| {
                                         let _ = cancel.update(cx, |this, cx| {
@@ -398,13 +403,15 @@ impl SettingsWindowView {
                 ),
             )
             .disabled(!state.can_toggle_global_shortcuts()),
-            SettingItem::render(move |options, _, cx| {
+            SettingItem::render(move |options, window, cx| {
                 v_flex()
                     .w_full()
                     .min_w_0()
                     .gap_2()
                     .child(render_table(&table, options.is_disabled(), cx))
-                    .when_some(editor.as_ref(), |body, render| body.child(render(cx)))
+                    .when_some(editor.as_ref(), |body, render| {
+                        body.child(render(window, cx))
+                    })
             })
             .keywords(
                 [

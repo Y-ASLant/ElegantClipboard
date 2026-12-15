@@ -432,14 +432,14 @@ impl SettingsWindowView {
                     "右上角",
                     "Top right",
                 ],
-                move |options, _, cx| {
+                move |options, window, cx| {
                     let label = tr(language, preview_label.0, preview_label.1);
                     let owner = position_owner.clone();
                     settings_form(options)
                         .child(
                             settings_field()
                                 .label(label)
-                                .child(preview_lines(options, label)),
+                                .child(preview_lines(options, label, window, cx)),
                         )
                         .child(
                             settings_field()

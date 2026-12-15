@@ -1,5 +1,58 @@
 use super::*;
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
+use gpui_kit::component::searchable_list::{
+    SearchableListDelegate, SearchableListItem, SearchableVec,
+};
+
+// Kit paints the entire row in Select and Combobox. A one-item section keeps
+// the gap outside the hover and selection backgrounds, even after filtering.
+pub(super) struct ChoiceList<T>(SearchableVec<T>);
+
+impl<T: SearchableListItem> ChoiceList<T> {
+    pub(super) fn new(items: impl Into<Vec<T>>) -> Self {
+        Self(SearchableVec::new(items))
+    }
+}
+
+pub(super) fn choice_index(index: usize) -> IndexPath {
+    IndexPath::default().section(index)
+}
+
+impl<T: SearchableListItem + 'static> SearchableListDelegate for ChoiceList<T> {
+    type Item = T;
+
+    fn sections_count(&self, _: &App) -> usize {
+        self.0.items_count(0)
+    }
+
+    fn items_count(&self, section: usize) -> usize {
+        usize::from(section < self.0.items_count(0))
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&T> {
+        if ix.row != 0 {
+            return None;
+        }
+        self.0.item(IndexPath::new(ix.section))
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        Self::Item: SearchableListItem<Value = V>,
+        V: PartialEq,
+    {
+        self.0.position(value).map(|ix| choice_index(ix.row))
+    }
+
+    fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut App) -> Task<()> {
+        self.0.perform_search(query, window, cx)
+    }
+
+    fn render_section_header(&self, _: usize, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        Some(div().h(px(visual::DROPDOWN_ROW_GAP)).into_any_element())
+    }
+}
 
 pub(super) fn list_empty(icon: impl Into<Icon>, message: &'static str) -> Empty {
     Empty::new().header(

@@ -400,9 +400,9 @@ struct ClipboardView {
     editor_discard_open: bool,
     note_input: Entity<InputState>,
     note_original: Option<Rope>,
-    note_save_pending: bool,
+    note_save_pending: Option<Rope>,
     editor_source_hash: Option<String>,
-    editor_save_pending: bool,
+    editor_save_pending: Option<Rope>,
     editor_error: Option<String>,
     /// 可见区及预取区的图片路径，另保留拖动和悬停预览使用的资源。
     rendered_images: HashSet<PathBuf>,

@@ -1,4 +1,6 @@
 //! Shared spacing, control sizing and motion for the native UI.
+pub(crate) mod segmented;
+
 use clipboard_core::preferences::CardDensity;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
@@ -16,6 +18,7 @@ pub const SPACE_6: f32 = 24.;
 pub const CONTROL_HEIGHT: f32 = 32.;
 pub const CONTROL_HEIGHT_LARGE: f32 = 36.;
 pub const CONTROL_HEIGHT_COMPACT: f32 = 28.;
+pub const DROPDOWN_ROW_GAP: f32 = 2.;
 
 pub const TEXT_SMALL: f32 = 12.;
 pub const TEXT_BODY: f32 = 14.;

@@ -527,7 +527,7 @@ pub enum Event {
     TextEdited {
         id: i64,
         generation: u64,
-        result: Result<bool, String>,
+        result: Result<Option<String>, String>,
     },
     SavedAs {
         id: i64,

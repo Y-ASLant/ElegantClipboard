@@ -479,7 +479,7 @@ impl ClipboardView {
     ) -> bool {
         let orphaned_editor_failed = self.editor_window.is_none()
             && match kind {
-                FailureKind::EditText { .. } => self.editor_save_pending,
+                FailureKind::EditText { .. } => self.editor_save_pending.is_some(),
                 FailureKind::Todo => self.todo_edit_saving,
                 _ => false,
             };
@@ -535,7 +535,7 @@ impl ClipboardView {
                 }
             }
             FailureKind::EditText { .. } => {
-                self.editor_save_pending = false;
+                self.editor_save_pending = None;
                 self.editor_error = Some(message.clone());
                 window.refresh();
             }
@@ -563,8 +563,8 @@ impl ClipboardView {
             }
             FailureKind::Pause => self.pause_pending = false,
             FailureKind::Update => self.update_check = UpdateCheck::Failed,
-            FailureKind::Other if self.note_save_pending => {
-                self.note_save_pending = false;
+            FailureKind::Other if self.note_save_pending.is_some() => {
+                self.note_save_pending = None;
                 self.editor_error = Some(message.clone());
                 window.refresh();
             }

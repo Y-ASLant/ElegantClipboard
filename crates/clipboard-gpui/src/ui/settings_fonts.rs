@@ -1,3 +1,4 @@
+use super::list_surface::{ChoiceList, choice_index};
 use super::settings_common::{form_control, owner_state};
 use super::settings_fields::{SettingLabel, label_with_tooltip, settings_form};
 use super::*;
@@ -6,7 +7,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::form::Field;
 use gpui_kit::component::input::NumberInput;
-use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
+use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::setting::SettingItem;
 use gpui_kit::component::tooltip::Tooltip;
@@ -98,9 +99,9 @@ impl SearchableListItem for FontItem {
     }
 }
 
-pub(super) type FontSelectState = SelectState<SearchableVec<FontItem>>;
+pub(super) type FontSelectState = SelectState<ChoiceList<FontItem>>;
 
-fn font_items(default_label: &'static str, saved_family: &str) -> (SearchableVec<FontItem>, usize) {
+fn font_items(default_label: &'static str, saved_family: &str) -> (ChoiceList<FontItem>, usize) {
     let families = crate::fonts::system_font_families();
     let selected = if saved_family.is_empty() {
         Some(0)
@@ -127,7 +128,7 @@ fn font_items(default_label: &'static str, saved_family: &str) -> (SearchableVec
         family: name.clone(),
         label: name.clone(),
     }));
-    (SearchableVec::new(items), selected.unwrap_or(1))
+    (ChoiceList::new(items), selected.unwrap_or(1))
 }
 
 fn saved_family(fonts: &FontPreference, target: FontPickerTarget) -> &str {
@@ -160,19 +161,13 @@ impl SettingsWindowView {
         let saved = saved_family(fonts, target);
         let (items, selected) = font_items(target.default_label(language), saved);
         let select = cx.new(|cx| {
-            SelectState::new(
-                items,
-                Some(gpui_kit::component::IndexPath::new(selected)),
-                window,
-                cx,
-            )
-            .searchable(true)
+            SelectState::new(items, Some(choice_index(selected)), window, cx).searchable(true)
         });
         let owner = owner.clone();
         let subscription = cx.subscribe_in(
             &select,
             window,
-            move |_this, _select, event: &SelectEvent<SearchableVec<FontItem>>, _window, cx| {
+            move |_this, _select, event: &SelectEvent<ChoiceList<FontItem>>, _window, cx| {
                 let SelectEvent::Confirm(family) = event;
                 let _ = owner.update(cx, |owner, cx| {
                     let mut next = owner.fonts.value.clone();
@@ -241,7 +236,7 @@ impl SettingsWindowView {
         let can_reset = !pending && *fonts != FontPreference::default();
         let terms = roles.each_ref().map(|(role, ..)| role.labels());
         vec![
-            SettingItem::render(move |options, _, _| {
+            SettingItem::render(move |options, window, cx| {
                 let owner = owner.clone();
                 // Kit's group title is text-only. Anchor the action to its line above
                 // the 1 rem surface padding and 0.5 rem title gap.
@@ -274,6 +269,8 @@ impl SettingsWindowView {
                         let font_label = tr(language, font_zh, font_en);
                         let sample = tr(language, sample_zh, sample_en);
                         let size_label = tr(language, size_zh, size_en);
+                        let input =
+                            settings_common::draft_state(input, options.is_disabled(), window, cx);
                         settings_form(options)
                             .child(
                                 Field::new()
@@ -306,7 +303,7 @@ impl SettingsWindowView {
                                     .w(rems(11.))
                                     .label(format!("{size_label} · px"))
                                     .child(
-                                        form_control(NumberInput::new(input), options.size())
+                                        form_control(NumberInput::new(&input), options.size())
                                             .w_full()
                                             .accessibility_label(size_label)
                                             .disabled(options.is_disabled()),

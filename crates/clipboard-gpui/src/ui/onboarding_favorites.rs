@@ -129,10 +129,8 @@ impl OnboardingFavorites {
                 .into_any_element()
         } else {
             TabBar::new("onboarding-favorite-tabs")
-                .segmented()
                 .w_full()
                 .h(px(visual::CONTROL_HEIGHT))
-                .last_empty_space(div().w_0())
                 .selected_index(usize::from(self.favorites_only))
                 .children(
                     [
@@ -142,7 +140,11 @@ impl OnboardingFavorites {
                     .map(|label| {
                         Tab::new()
                             .h(px(visual::CONTROL_HEIGHT))
-                            .label(label)
+                            .aria_label(label)
+                            .child(visual::segmented::label(
+                                label,
+                                visual::FILTER_LABEL_SIZE.to_pixels(cx.theme().font_size),
+                            ))
                             .flex_1()
                     }),
                 )
@@ -150,7 +152,7 @@ impl OnboardingFavorites {
                     this.favorites_only = *index == 1;
                     cx.notify();
                 }))
-                .into_any_element()
+                .map(visual::segmented::render)
         }
     }
 

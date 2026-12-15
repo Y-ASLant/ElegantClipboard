@@ -285,8 +285,13 @@ impl SettingsWindowView {
         vec![
             self.setting(
                 delay_label,
-                SettingField::render(move |options, _, _| {
-                    delay_input(options, tr(language, delay_label.0, delay_label.1))
+                SettingField::render(move |options, window, cx| {
+                    delay_input(
+                        options,
+                        tr(language, delay_label.0, delay_label.1),
+                        window,
+                        cx,
+                    )
                 }),
             )
             .layout(Axis::Vertical)
@@ -314,8 +319,13 @@ impl SettingsWindowView {
             .disabled(pending),
             self.setting(
                 zoom_label,
-                SettingField::render(move |options, _, _| {
-                    zoom_input(options, tr(language, zoom_label.0, zoom_label.1))
+                SettingField::render(move |options, window, cx| {
+                    zoom_input(
+                        options,
+                        tr(language, zoom_label.0, zoom_label.1),
+                        window,
+                        cx,
+                    )
                 }),
             )
             .layout(Axis::Vertical)

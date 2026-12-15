@@ -224,7 +224,8 @@ impl SettingsWindowView {
         let input = self.translation.input(field).clone();
         self.setting(
             (zh, en),
-            SettingField::render(move |options, _, _| {
+            SettingField::render(move |options, window, cx| {
+                let input = settings_common::draft_state(&input, options.is_disabled(), window, cx);
                 form_control(Input::new(&input), options.size())
                     .aria_label(label)
                     .disabled(options.is_disabled())

@@ -95,6 +95,44 @@ impl FilterControls {
 }
 
 impl SettingsWindowView {
+    pub(super) fn add_app_filter_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rule = self.app_filter_input.read(cx).value().trim().to_owned();
+        if rule.is_empty() {
+            return;
+        }
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let accepted = owner.update(cx, |owner, cx| {
+            let Some(next) = owner.app_filter.value.clone().with_rule(&rule) else {
+                owner.set_feedback_message(
+                    tr(
+                        owner.language,
+                        "规则无效或已达到上限",
+                        "Invalid rule or rule limit reached",
+                    )
+                    .into(),
+                );
+                owner.is_error = true;
+                cx.notify();
+                return false;
+            };
+            if next == owner.app_filter.value {
+                return true;
+            }
+            // 上一轮还在保存时，pending 本来就是 true，不能当成这次已经收下。
+            let idle = !owner.app_filter.pending;
+            owner.save_app_filter(next, cx);
+            idle && owner.app_filter.pending
+        });
+        self.app_filter_error = !accepted;
+        if accepted {
+            self.app_filter_input
+                .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        }
+        cx.notify();
+    }
+
     pub(super) fn settings_app_filter_items(&self, cx: &mut Context<Self>) -> Vec<SettingItem> {
         let Some(owner) = owner_state(&self.owner, cx) else {
             return Vec::new();
@@ -152,9 +190,10 @@ impl SettingsWindowView {
                 ),
             )
             .disabled(pending),
-            SettingItem::render(move |options, _, cx| {
+            SettingItem::render(move |options, window, cx| {
                 let settings = settings.clone();
                 let disabled = options.is_disabled();
+                let input = settings_common::draft_state(&input, disabled, window, cx);
                 let size = options.size();
                 let picker = picker.clone();
                 let table = rules.clone();

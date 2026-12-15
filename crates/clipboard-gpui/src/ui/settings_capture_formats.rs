@@ -49,6 +49,7 @@ impl SettingsWindowView {
                 let count = owner.capture_formats.value.names.len();
                 let label = tr(language, "读取格式名单", "Read format list");
                 let title = SharedString::from(format!("{label} · {count}"));
+                let input = settings_common::draft_state(&input, options.is_disabled(), window, cx);
                 settings_kit::details(
                     "capture-formats", title, expanded, options, window, cx, |cx| {
                         let settings = settings.clone();

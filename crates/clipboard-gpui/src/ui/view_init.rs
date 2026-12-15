@@ -404,9 +404,9 @@ impl ClipboardView {
                 ))
             }),
             note_original: None,
-            note_save_pending: false,
+            note_save_pending: None,
             editor_source_hash: None,
-            editor_save_pending: false,
+            editor_save_pending: None,
             editor_error: None,
             rendered_images: HashSet::new(),
             image_visible_range: 0..0,

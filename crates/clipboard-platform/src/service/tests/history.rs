@@ -12,31 +12,38 @@ fn text_edit_refreshes_snapshot_and_reports_stale_content() -> Result<()> {
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
     assert!(matches!(next_event(&events), Event::Groups(_)));
     next_snapshot(&events, 0);
-    service.send(Command::EditText {
-        id,
-        expected_hash: hash.clone(),
-        new_text: "after edit".into(),
-        generation: 7,
-    })?;
-    assert_eq!(
-        next_snapshot(&events, 0)[0].preview.as_deref(),
-        Some("after edit")
-    );
+    let edit = |expected_hash: &str, text: &str, generation, changed| {
+        service
+            .send(Command::EditText {
+                id,
+                expected_hash: expected_hash.into(),
+                new_text: text.into(),
+                generation,
+            })
+            .unwrap();
+        if changed {
+            assert_eq!(next_snapshot(&events, 0)[0].preview.as_deref(), Some(text));
+        }
+        match next_event(&events) {
+            Event::TextEdited {
+                id: edited,
+                generation: received,
+                result,
+            } => {
+                assert_eq!((edited, received), (id, generation));
+                result
+            }
+            _ => panic!("expected edit acknowledgement"),
+        }
+    };
+    let committed = edit(&hash, "after edit", 7, true).unwrap().unwrap();
+    assert_eq!(edit(&committed, "after edit", 8, false), Ok(None));
     assert!(matches!(
-        next_event(&events),
-        Event::TextEdited { id: edited, generation: 7, result: Ok(true) } if edited == id
+        edit(&committed, "continued typing", 9, true),
+        Ok(Some(_))
     ));
-    service.send(Command::EditText {
-        id,
-        expected_hash: hash,
-        new_text: "stale overwrite".into(),
-        generation: 8,
-    })?;
-    assert!(matches!(
-        next_event(&events),
-        Event::TextEdited { result: Err(_), .. }
-    ));
-    assert_eq!(History::open(path)?.text(id)?, "after edit");
+    assert!(edit(&hash, "stale overwrite", 10, false).is_err());
+    assert_eq!(History::open(path)?.text(id)?, "continued typing");
     Ok(())
 }
 

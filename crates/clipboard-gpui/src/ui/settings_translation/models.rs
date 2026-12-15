@@ -8,7 +8,7 @@ use gpui_kit::component::{
     setting::{SettingField, SettingItem},
 };
 
-type ModelSelect = ComboboxState<SearchableVec<SharedString>>;
+type ModelSelect = ComboboxState<ChoiceList<SharedString>>;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Source {
@@ -147,7 +147,7 @@ impl SettingsWindowView {
         let count = ids.len();
         let items = ids.into_iter().map(SharedString::from).collect::<Vec<_>>();
         let select = cx.new(|cx| {
-            ComboboxState::new(SearchableVec::new(items), Vec::new(), window, cx).searchable(true)
+            ComboboxState::new(ChoiceList::new(items), Vec::new(), window, cx).searchable(true)
         });
         let subscription = cx.subscribe_in(&select, window, |this, select, event, window, cx| {
             let ComboboxEvent::Change(values) = event else {
@@ -172,7 +172,7 @@ impl SettingsWindowView {
                 return;
             }
             let input = this.translation.input(Field::Model(source.protocol));
-            input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            input.update(cx, |input, cx| input.replace_all(value.clone(), window, cx));
             select.update(cx, |select, cx| select.set_selected_values(&[], window, cx));
             cx.notify();
         });
@@ -252,7 +252,7 @@ impl SettingsWindowView {
         };
         self.setting(
             field.label(),
-            SettingField::render(move |options, _, _| {
+            SettingField::render(move |options, window, cx| {
                 let disabled = options.is_disabled();
                 let settings = settings.clone();
                 let refresh_button = move || {
@@ -274,7 +274,7 @@ impl SettingsWindowView {
                         })
                 };
                 let size = options.size();
-                let input = input.clone();
+                let input = settings_common::draft_state(&input, disabled, window, cx).into_owned();
                 let editor = move || {
                     Input::new(&input)
                         .with_size(size)
@@ -299,6 +299,12 @@ impl SettingsWindowView {
                             ))
                         })
                         .render_trigger(move |trigger, _, cx| {
+                            // Input::h only affects multiline editors. Fit the single-line
+                            // frame between the trigger's two 1 px borders at any rem size.
+                            let editor = Styled::h(editor(), px(visual::CONTROL_HEIGHT - 2.))
+                                .py_0()
+                                .appearance(false)
+                                .focus_bordered(false);
                             h_flex()
                                 .w_full()
                                 .min_w_0()
@@ -309,7 +315,7 @@ impl SettingsWindowView {
                                         .flex_1()
                                         .min_w_0()
                                         .on_click(|_, _, cx| cx.stop_propagation())
-                                        .child(editor().appearance(false).focus_bordered(false)),
+                                        .child(editor),
                                 )
                                 .child(
                                     h_flex()

@@ -483,7 +483,9 @@ impl SettingsWindowView {
         let interval = self
             .setting(
                 interval_label,
-                SettingField::render(move |options, _, _| {
+                SettingField::render(move |options, window, cx| {
+                    let interval =
+                        settings_common::draft_state(&interval, options.is_disabled(), window, cx);
                     form_control(NumberInput::new(&interval), options.size())
                         .stepper(false)
                         .placeholder("30–86400")
@@ -495,11 +497,13 @@ impl SettingsWindowView {
             )
             .disabled(saving);
         vec![
-            SettingItem::render(move |options, _, _| {
+            SettingItem::render(move |options, window, cx| {
                 settings_form(options).children(limits.iter().map(|&((zh, en), ref input)| {
+                    let input =
+                        settings_common::draft_state(input, options.is_disabled(), window, cx);
                     let title = label(zh, en);
                     settings_field().label(title).child(
-                        form_control(NumberInput::new(input), options.size())
+                        form_control(NumberInput::new(&input), options.size())
                             .stepper(false)
                             .placeholder(label("0 不限", "0 = unlimited"))
                             .accessibility_label(title)

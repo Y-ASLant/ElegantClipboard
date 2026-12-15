@@ -220,18 +220,17 @@ impl ClipboardView {
         cx.notify();
     }
 
-    fn onboarding_language_control(&self, cx: &mut Context<Self>) -> TabBar {
+    fn onboarding_language_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let pending = self.onboarding_saving();
         TabBar::new("onboarding-language")
-            .segmented()
             .h(px(visual::CONTROL_HEIGHT))
             .w(px(176.))
             .selected_index(usize::from(self.language == LanguagePreference::English))
             .children(["简体中文", "English"].map(|label| {
                 Tab::new()
                     .h(px(visual::CONTROL_HEIGHT))
-                    .label(label)
-                    .text_size(px(visual::TEXT_SMALL))
+                    .aria_label(label)
+                    .child(visual::segmented::label(label, px(visual::TEXT_SMALL)))
                     .disabled(pending)
                     .flex_1()
             }))
@@ -249,6 +248,7 @@ impl ClipboardView {
                     cx.notify();
                 }
             }))
+            .map(visual::segmented::render)
     }
 
     fn render_onboarding_step(

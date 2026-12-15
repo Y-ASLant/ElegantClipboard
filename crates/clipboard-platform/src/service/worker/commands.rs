@@ -171,7 +171,7 @@ impl Worker {
                     .history
                     .edit_text(id, &expected_hash, &new_text, &self.images_dir)
                     .map_err(|error| error.to_string());
-                if matches!(&result, Ok(true)) {
+                if matches!(&result, Ok(Some(_))) {
                     self.snapshot()?;
                 }
                 self.send_event(Event::TextEdited {

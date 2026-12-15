@@ -248,9 +248,8 @@ impl ContentEditorWindow {
             }
             saving
         } else {
-            let text = self.editor.read(cx).text(cx);
             owner.update(cx, |owner, cx| {
-                owner.save_content_editor(text, cx);
+                owner.save_content_editor(cx);
                 owner.editor_pending()
             })
         };

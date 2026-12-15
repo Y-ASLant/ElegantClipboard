@@ -1,3 +1,4 @@
+use super::list_surface::{ChoiceList, choice_index};
 use super::settings_common::owner_state;
 use super::settings_fields::{PROXY_URL_EXAMPLE, SettingLabel};
 use super::*;
@@ -5,8 +6,7 @@ use clipboard_platform::http_proxy::ProxyMode;
 use clipboard_platform::translation::{
     LlmConfig, LlmProtocol, TranslationConfig, TranslationLanguage, TranslationProvider,
 };
-use gpui_kit::component::IndexPath;
-use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
+use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 
 mod content;
@@ -189,7 +189,7 @@ impl SearchableListItem for ChoiceItem {
     }
 }
 
-pub(super) type ChoiceSelect = SelectState<SearchableVec<ChoiceItem>>;
+pub(super) type ChoiceSelect = SelectState<ChoiceList<ChoiceItem>>;
 
 pub(super) fn provider_key(provider: TranslationProvider) -> &'static str {
     provider_label(provider, LanguagePreference::English)
@@ -335,8 +335,8 @@ impl TranslationForm {
             .unwrap_or(0);
         cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(items),
-                Some(IndexPath::new(index)),
+                ChoiceList::new(items),
+                Some(choice_index(index)),
                 window,
                 cx,
             )
@@ -353,7 +353,7 @@ impl TranslationForm {
         cx.subscribe_in(
             select,
             window,
-            move |this, _, event: &SelectEvent<SearchableVec<ChoiceItem>>, window, cx| {
+            move |this, _, event: &SelectEvent<ChoiceList<ChoiceItem>>, window, cx| {
                 let SelectEvent::Confirm(value) = event;
                 let Some(value) = value else {
                     return;
@@ -393,18 +393,18 @@ impl TranslationForm {
         let target = self.target.code();
         if rebuild {
             self.provider_select.update(cx, |select, cx| {
-                select.set_items(SearchableVec::new(provider_items(language)), window, cx);
+                select.set_items(ChoiceList::new(provider_items(language)), window, cx);
             });
             self.source_select.update(cx, |select, cx| {
                 select.set_items(
-                    SearchableVec::new(language_items(&SOURCES, language)),
+                    ChoiceList::new(language_items(&SOURCES, language)),
                     window,
                     cx,
                 );
             });
             self.target_select.update(cx, |select, cx| {
                 select.set_items(
-                    SearchableVec::new(language_items(&TranslationLanguage::TARGETS, language)),
+                    ChoiceList::new(language_items(&TranslationLanguage::TARGETS, language)),
                     window,
                     cx,
                 );
