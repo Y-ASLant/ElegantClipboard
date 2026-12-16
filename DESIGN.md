@@ -136,7 +136,7 @@ The tokens above describe the baseline palette and measurements. Runtime colors,
 - Keep the search field, toolbar, and visible rows aligned. Show the target and count inside search, not in a second status area.
 - Give clipboard content more space than actions or metadata. Distinguish keyboard focus, selection, and hover even with motion disabled.
 - Use one accent family at a time. Reserve warning and danger colors for conditions that require attention.
-- Apply native window material once at the shell. Keep menus and dialogs legible over any desktop background.
+- Apply native window material once at the shell. Keep menus and dialogs legible over any desktop background. In Frosted/Mica mode the shell veil is low-alpha and content, hover, and selection layers stay translucent over the theme-matched Mica/Acrylic backdrop; verify text contrast against that layered surface. Background density scales the shell and content veils: 0 shows the pure backdrop with outline-only cards, the saved default 72 keeps the low-alpha layers, and 100 densifies them; control faces stay at a readable opacity across the range.
 
 ## Interaction
 

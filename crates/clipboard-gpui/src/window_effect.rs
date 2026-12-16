@@ -40,6 +40,7 @@ pub(crate) fn preview_opacity(opacity: u8, cx: &mut App) {
         opacity,
         ..current
     }));
+    crate::design_system::apply(cx);
 }
 
 /// 在应用初始化之后注册，晚于 gpui-component 的 `WindowState`。
@@ -77,13 +78,59 @@ pub(crate) fn register_root_plugin(cx: &mut App) {
     Root::register_plugin::<MaterialRootPlugin>(cx, |_, _| MaterialRootPlugin);
 }
 
+/// DWM material already carries the theme-matched tint. Keep the app's
+/// full-window veil subtle so Mica/Acrylic stays visible; the slider remains a
+/// relative 0..100 density within this budget.
+const MATERIAL_SHELL_MAX_ALPHA: f32 = 0.12;
+
 /// The shell owns the base tint; lightweight container surfaces are projected by the theme.
 pub(crate) fn shell_background(base: Hsla, preference: WindowEffectPreference) -> Hsla {
     if preference.effect == WindowEffect::Opaque {
         return base;
     }
     Hsla {
-        a: f32::from(preference.opacity) / 100.0,
+        a: f32::from(preference.opacity) / 100.0 * MATERIAL_SHELL_MAX_ALPHA,
         ..base
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MATERIAL_SHELL_MAX_ALPHA, shell_background};
+    use clipboard_core::preferences::{WindowEffect, WindowEffectPreference};
+    use gpui_kit::Hsla;
+
+    #[test]
+    fn material_shell_veil_stays_within_the_backdrop_budget() {
+        let base = Hsla {
+            h: 0.,
+            s: 0.,
+            l: 0.1,
+            a: 1.,
+        };
+        let opaque = shell_background(
+            base,
+            WindowEffectPreference {
+                effect: WindowEffect::Opaque,
+                opacity: 72,
+            },
+        );
+        assert_eq!(opaque.a, 1.);
+        let material = shell_background(
+            base,
+            WindowEffectPreference {
+                effect: WindowEffect::Mica,
+                opacity: 100,
+            },
+        );
+        assert!(material.a <= MATERIAL_SHELL_MAX_ALPHA);
+        let clear = shell_background(
+            base,
+            WindowEffectPreference {
+                effect: WindowEffect::Frosted,
+                opacity: 0,
+            },
+        );
+        assert_eq!(clear.a, 0.);
     }
 }

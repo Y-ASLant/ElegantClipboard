@@ -128,6 +128,7 @@ const OPTION_GAP: f32 = 6.;
 fn group_menu_width(
     options: &[GroupOption],
     selected: GroupChoice,
+    trigger_width: Pixels,
     viewport: Pixels,
     rem: Pixels,
     measure: impl Fn(SharedString) -> Pixels,
@@ -136,7 +137,9 @@ fn group_menu_width(
     let padding = px((MENU_PADDING + OPTION_PADDING) * 2.);
     // Kit's xsmall icons are 0.75rem. Only actions and the current group have one.
     let icon = rem * 0.75 + px(OPTION_GAP);
-    let mut width = px(0.);
+    // TopRight anchoring keeps the right edges together; never letting the menu
+    // narrow below the trigger keeps the left edges aligned in the same stroke.
+    let mut width = trigger_width.min(limit);
     for option in options {
         let mut row = padding + measure(option.title.clone());
         if option.icon.is_some() || option.choice == selected {
@@ -233,6 +236,7 @@ impl ClipboardView {
                 let menu_width = group_menu_width(
                     &options,
                     selected,
+                    width,
                     window.viewport_size().width,
                     window.rem_size(),
                     |title| {
@@ -387,7 +391,9 @@ mod tests {
     fn menu_fits_actions_and_selected_check_without_widening_past_the_page() {
         let options = group_options(&[], LanguagePreference::English, None);
         let width = |options: &[GroupOption], selected, label_width| {
-            group_menu_width(options, selected, px(320.), px(18.), |_| px(label_width))
+            group_menu_width(options, selected, px(0.), px(320.), px(18.), |_| {
+                px(label_width)
+            })
         };
         let other = GroupChoice::Existing(1);
         let plain = width(&options[..1], other, 80.);
@@ -397,6 +403,42 @@ mod tests {
         assert_eq!(
             width(&options, other, 500.),
             px(320. - 2. * super::PAGE_PADDING)
+        );
+    }
+
+    #[test]
+    fn menu_never_narrows_below_its_trigger() {
+        let options = group_options(&[], LanguagePreference::Chinese, None);
+        let trigger = px(132.);
+        let narrow_content = group_menu_width(
+            &options,
+            GroupChoice::Default,
+            trigger,
+            px(412.),
+            px(16.),
+            |_| px(56.),
+        );
+        assert_eq!(narrow_content, trigger);
+
+        let wide_content = group_menu_width(
+            &options,
+            GroupChoice::Default,
+            px(48.),
+            px(412.),
+            px(16.),
+            |_| px(400.),
+        );
+        assert_eq!(wide_content, px(412. - 2. * super::PAGE_PADDING));
+        assert_eq!(
+            group_menu_width(
+                &options,
+                GroupChoice::Default,
+                px(500.),
+                px(412.),
+                px(16.),
+                |_| px(56.),
+            ),
+            px(412. - 2. * super::PAGE_PADDING)
         );
     }
 }
