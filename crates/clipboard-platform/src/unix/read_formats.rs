@@ -69,8 +69,7 @@ pub(crate) fn is_restorable(name: &str) -> bool {
 }
 
 fn formats(clipboard: &ClipboardContext) -> Result<Vec<String>> {
-    clipboard
-        .available_formats()
+    super::read_content::retry_clipboard_read(|| clipboard.available_formats())
         .map_err(|error| anyhow!("读取剪贴板格式失败：{error}"))
 }
 

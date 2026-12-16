@@ -7,9 +7,13 @@ use crate::sequence::current_sequence;
 use anyhow::{Result, anyhow, bail};
 use clipboard_rs::{ClipboardContext, ClipboardHandler};
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex},
     thread,
+    time::Instant,
 };
+
+const SEQUENCE_OBSERVATION_LIMIT: usize = 32;
 
 #[derive(Default)]
 pub(super) struct CaptureState {
@@ -17,6 +21,41 @@ pub(super) struct CaptureState {
     pub(super) ignored_sequence: u32,
     pub(super) last_sequence: u32,
     pub(super) formats: clipboard_core::preferences::CaptureFormatPreference,
+    sequence_observations: VecDeque<(u32, Instant)>,
+}
+
+impl CaptureState {
+    pub(super) fn new(
+        paused: bool,
+        formats: clipboard_core::preferences::CaptureFormatPreference,
+    ) -> Self {
+        Self {
+            paused,
+            formats,
+            ..Default::default()
+        }
+    }
+
+    fn note_sequence_observation(&mut self, sequence: u32, at: Instant) {
+        if let Some(index) = self
+            .sequence_observations
+            .iter()
+            .position(|(known, _)| *known == sequence)
+        {
+            self.sequence_observations.remove(index);
+        }
+        self.sequence_observations.push_back((sequence, at));
+        while self.sequence_observations.len() > SEQUENCE_OBSERVATION_LIMIT {
+            self.sequence_observations.pop_front();
+        }
+    }
+
+    pub(super) fn sequence_observed_at(&self, sequence: u32) -> Option<Instant> {
+        self.sequence_observations
+            .iter()
+            .rev()
+            .find_map(|(known, at)| (*known == sequence).then_some(*at))
+    }
 }
 
 pub(super) fn lock_capture_state(
@@ -67,6 +106,7 @@ fn read_stable_capture(
 
 impl WatchHandler {
     pub(super) fn read_change(&mut self) -> Result<()> {
+        let observed_at = Instant::now();
         // Keep our own writes serialized with the entire snapshot, including retries.
         let mut state = lock_capture_state(&self.state)?;
         if state.paused {
@@ -80,6 +120,7 @@ impl WatchHandler {
         else {
             return Ok(());
         };
+        state.note_sequence_observation(sequence, observed_at);
         if let Some(content) = snapshot.content {
             // Wayland 无事件序号，首次轮询读到的是启动基线。
             let startup = state.last_sequence == 0
@@ -226,5 +267,23 @@ mod tests {
             read_stable_capture(&CaptureState::default(), || 0, || panic!("must not read"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn sequence_observations_keep_latest_time_within_bounded_history() {
+        let mut state = CaptureState::default();
+        let start = Instant::now();
+        state.note_sequence_observation(7, start);
+        state.note_sequence_observation(8, start + std::time::Duration::from_millis(1));
+        state.note_sequence_observation(7, start + std::time::Duration::from_millis(2));
+        assert_eq!(
+            state.sequence_observed_at(7),
+            Some(start + std::time::Duration::from_millis(2))
+        );
+        for sequence in 100..150 {
+            state.note_sequence_observation(sequence, start);
+        }
+        assert!(state.sequence_observations.len() <= SEQUENCE_OBSERVATION_LIMIT);
+        assert_eq!(state.sequence_observed_at(7), None);
     }
 }

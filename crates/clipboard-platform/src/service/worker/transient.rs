@@ -15,6 +15,8 @@ pub(crate) const MAX_PENDING: usize = 8;
 pub(crate) const MAX_ATTEMPTS: u8 = 3;
 /// 重读失败后的顺延间隔。
 const RETRY_DELAY: Duration = Duration::from_millis(250);
+/// 到期判定允许的调度误差；超出后不能把当前变化等同于窗口内覆盖。
+const CONFIRMATION_GRACE: Duration = Duration::from_millis(50);
 
 pub(crate) struct PendingCapture {
     pub(crate) sequence: u32,
@@ -23,6 +25,9 @@ pub(crate) struct PendingCapture {
     pub(crate) formats: Vec<String>,
     pub(crate) source: Option<source_app::SourceApp>,
     pub(crate) silent: bool,
+    /// 原始瞬时确认窗口结束时间；重试顺延不会改变该截止点。
+    pub(crate) window_end: Instant,
+    /// 下一次确认时间；仅在重读失败时顺延。
     pub(crate) due: Instant,
     pub(crate) attempts: u8,
     _permit: Option<CommandPermit>,
@@ -33,6 +38,8 @@ pub(crate) struct PendingCapture {
 /// 划词工具/Excel 碎片会快速改写剪贴板再还原：条目到期时若序列号已变，
 /// 重读当前内容判定——为空（被还原）或不同（被取代）则丢弃，相同则照常入库。
 /// 被自身写回（粘贴回贴）取代的条目仍入库，避免「复制后立刻从本应用粘贴」丢数据。
+/// 若 watcher 到窗口结束后才看到替代内容，或 worker 繁忙导致确认明显延迟，
+/// 则无法证明变化发生在窗口内，必须保守入库而不是丢弃合法复制。
 pub(crate) struct TransientWindow {
     pending: VecDeque<PendingCapture>,
 }
@@ -83,13 +90,15 @@ impl TransientWindow {
     }
 
     /// 取出到期条目并判定。`reread` 在 CaptureState 临界区内重读当前剪贴板，
-    /// 返回 (序列号, 当前内容, 格式名, 内容是否不可判定)。
+    /// 返回 (序列号, 当前内容, 格式名, 内容是否不可判定)。`sequence_observed_at`
+    /// 提供 watcher 首次看到某个序列号的时间，用来区分窗口内覆盖与确认延迟后的合法复制。
     /// 同一批次内缓存首次重读结果：序列号未变时后续条目直接复用，避免重复全量读取。
     /// 序列号未变时载荷不可信（读取可能静默失败），条目照常入库，不比较内容。
     pub(crate) fn poll_due(
         &mut self,
         now: Instant,
         ignored_sequence: u32,
+        sequence_observed_at: &dyn Fn(u32) -> Option<Instant>,
         reread: &mut dyn FnMut() -> Result<ConfirmationRead>,
     ) -> Vec<(PendingCapture, PollOutcome)> {
         let mut results = Vec::new();
@@ -110,16 +119,27 @@ impl TransientWindow {
                             // 自身写回是另一份剪贴板，不采用它的格式名。
                             PollOutcome::Deliver
                         } else {
-                            match content {
-                                // 读取无法判定内容（图片格式不可读等），保守保留。
-                                _ if *undecidable => PollOutcome::Deliver,
-                                // 内容为空/不同：被还原或取代，丢弃。
-                                None => PollOutcome::Discard,
-                                Some(current_content) if *current_content == entry.content => {
-                                    entry.formats.clone_from(formats);
-                                    PollOutcome::Deliver
+                            let replacement_in_window = sequence_observed_at(*current).map_or(
+                                now.saturating_duration_since(entry.window_end)
+                                    <= CONFIRMATION_GRACE,
+                                |seen_at| seen_at < entry.window_end,
+                            );
+                            if replacement_in_window {
+                                match content {
+                                    // 读取无法判定内容（图片格式不可读等），保守保留。
+                                    _ if *undecidable => PollOutcome::Deliver,
+                                    // 内容为空/不同：被还原或取代，丢弃。
+                                    None => PollOutcome::Discard,
+                                    Some(current_content) if *current_content == entry.content => {
+                                        entry.formats.clone_from(formats);
+                                        PollOutcome::Deliver
+                                    }
+                                    Some(_) => PollOutcome::Discard,
                                 }
-                                Some(_) => PollOutcome::Discard,
+                            } else {
+                                // worker 被阻塞后，当前变化可能已经发生在确认窗口之外。
+                                // 剪贴板管理器宁可多保留一次，也不能把合法复制误判成覆盖。
+                                PollOutcome::Deliver
                             }
                         }
                     }
@@ -162,6 +182,7 @@ pub(crate) fn new_pending(
         formats,
         source,
         silent,
+        window_end: now + TRANSIENT_WINDOW,
         due: now + TRANSIENT_WINDOW,
         attempts: 0,
         _permit: None,

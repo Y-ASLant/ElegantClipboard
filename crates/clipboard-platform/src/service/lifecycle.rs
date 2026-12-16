@@ -104,11 +104,10 @@ impl Service {
         let incoming = commands.clone();
         let capture_feedback = Arc::new(CaptureFeedback::default());
         let (events, outgoing) = async_channel::bounded(64);
-        let state = Arc::new(Mutex::new(CaptureState {
-            paused: initial_preferences.paused,
-            formats: initial_preferences.capture_formats.clone(),
-            ..Default::default()
-        }));
+        let state = Arc::new(Mutex::new(CaptureState::new(
+            initial_preferences.paused,
+            initial_preferences.capture_formats.clone(),
+        )));
         let stop = Arc::new(AtomicBool::new(false));
         let webdav_settings = SettingsRepository::new(&db);
         let (initial_webdav, webdav_available) = credentials::startup(
@@ -239,6 +238,10 @@ impl Service {
                             worker_feedback.error(error.to_string());
                         }
                     }
+                    // 已到期采集先于队列里的后续命令确认，避免 worker 繁忙时无限顺延。
+                    if !worker.transient.is_empty() {
+                        deliver_transient_due(&mut worker, &worker_feedback);
+                    }
                     let timeout = worker
                         .transient
                         .next_deadline()
@@ -275,6 +278,11 @@ impl Service {
                                 silent,
                             } = command
                             {
+                                let now = std::time::Instant::now();
+                                let observed_at = super::capture::lock_capture_state(&worker.state)
+                                    .ok()
+                                    .and_then(|state| state.sequence_observed_at(sequence))
+                                    .unwrap_or(now);
                                 for flushed in worker.transient.push(
                                     super::worker::transient::new_pending(
                                         sequence,
@@ -283,7 +291,7 @@ impl Service {
                                         formats,
                                         source,
                                         silent,
-                                        std::time::Instant::now(),
+                                        observed_at,
                                     )
                                     .hold_permit(permit),
                                 ) {
@@ -424,11 +432,13 @@ fn deliver_transient_due(worker: &mut Worker, feedback: &CaptureFeedback) {
             );
             Ok((sequence, content, formats, undecidable))
         };
-        for (entry, outcome) in
-            worker
-                .transient
-                .poll_due(std::time::Instant::now(), ignored_sequence, &mut reread)
-        {
+        let sequence_observed_at = |sequence| state.sequence_observed_at(sequence);
+        for (entry, outcome) in worker.transient.poll_due(
+            std::time::Instant::now(),
+            ignored_sequence,
+            &sequence_observed_at,
+            &mut reread,
+        ) {
             if matches!(outcome, super::worker::transient::PollOutcome::Deliver) {
                 deliver.push(entry);
             }

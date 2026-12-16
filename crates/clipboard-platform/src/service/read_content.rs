@@ -55,7 +55,24 @@ fn is_retryable_read_error<E: ToString>(error: &E) -> bool {
     .any(|code| message.contains(code))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn is_retryable_read_error<E: ToString>(error: &E) -> bool {
+    // 不能假设 NSPasteboard 的 changeCount 与 items/data 是同一原子快照：
+    // 轮询可能正好落在写入提交间隙，先看到序列号/类型但暂时读不到载荷。
+    let message = error.to_string();
+    [
+        "NSPasteboard#pasteboardItems errored",
+        "NSPasteboard#types errored",
+        "No string found",
+        "no data",
+        "no files",
+        "no image data",
+    ]
+    .iter()
+    .any(|text| message.contains(text))
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn is_retryable_read_error<E: ToString>(_: &E) -> bool {
     false
 }
@@ -328,6 +345,29 @@ mod tests {
         });
         assert!(calls > 1);
         assert_eq!(result, Err(format!("attempt {calls}: OSError(1418)")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pasteboard_write_commit_gaps_are_retried() {
+        use super::retry_clipboard_read;
+
+        for error in [
+            "NSPasteboard#pasteboardItems errored",
+            "NSPasteboard#types errored",
+            "No string found",
+            "no data",
+            "no files",
+            "no image data",
+        ] {
+            let mut calls = 0;
+            let result = retry_clipboard_read(|| {
+                calls += 1;
+                if calls == 1 { Err(error) } else { Ok(7) }
+            });
+            assert_eq!(result, Ok(7));
+            assert_eq!(calls, 2);
+        }
     }
 
     #[test]
