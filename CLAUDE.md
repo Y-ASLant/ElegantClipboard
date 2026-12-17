@@ -16,7 +16,7 @@ This branch is a Rust-only GPUI application for Windows, macOS, and Linux. Do no
 
 Dependency direction is `clipboard-gpui -> clipboard-platform -> clipboard-core`; `clipboard-gpui` also uses `clipboard-core` directly. Core must not depend on GPUI or any OS API. The tray lives in `clipboard-gpui`; the platform crate supplies the OS integration behind it.
 
-Version lives only in the root `Cargo.toml` `[workspace.package]` and `Cargo.lock`. Bump it with `scripts/bump-version.ps1`; a release tag must match, e.g. `v2.0.1`.
+Version lives in the root `Cargo.toml` `[workspace.package]` and `Cargo.lock`; release workflows regenerate the checked-in Scoop manifest. Bump it with `scripts/bump-version.ps1`; a release tag must match, e.g. `v2.0.1`.
 
 ## Runtime shape
 
@@ -61,7 +61,7 @@ cargo test -p clipboard-core --lib file_copy_cleanup --locked
 cargo test -p clipboard-platform --locked hotkey_change_is_acknowledged -- --test-threads=8
 ```
 
-Package only on the matching OS. `just package` builds the Windows x64 ZIP; `just package-unix` (macOS/Linux only) builds the DMG, or the Linux `.tar.gz`, `.deb`, and `.rpm`. Linux installers need `dpkg-dev` and `rpm`. Do not cross-build a Mac or Linux package from Windows.
+Package only on the matching OS. `just package` builds the Windows x64 ZIP and NSIS installer; `just package-unix` (macOS/Linux only) builds the DMG, or the Linux `.tar.gz`, `.deb`, and `.rpm`. Linux installers need `dpkg-dev` and `rpm`. Do not cross-build a Mac or Linux package from Windows.
 
 CI (`.github/workflows/gpui.yml`) runs the same checks on `windows-latest`, `ubuntu-24.04`, and `macos-15`. Linux tests run under `dbus-run-session -- xvfb-run -a`; the Windows and macOS test steps call `cargo test --workspace --locked` directly.
 

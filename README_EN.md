@@ -23,7 +23,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 - **Back up before upgrading.** Importing a 1.2.10 ZIP or restoring a newer backup under **Settings → Storage** replaces history and media in the current save location and restarts the app.
 - WebDAV requires HTTPS by default. On a trusted LAN you can approve HTTP for a specific URL when saving. This can expose login credentials. Digest is preferred over Basic. Upload replaces the remote snapshot. Download merges it into local history.
 - Sync uses a separate end-to-end encryption passphrase. Portable settings are opt-in and exclude passwords, API keys, and proxy credentials.
-- **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients and rotate affected passwords and API keys. Import missing history, then delete legacy files in **Settings → Sync**. Clear old versions and trash on the server separately.
+- **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients, rotate affected passwords and API keys, and clean server plaintext data following the [migration steps](docs/README.md#旧版同步迁移).
 - Enable translation and record a selection shortcut in **Settings → Translation**. Select text in another app, then press and release the shortcut. Online translation sends this text to your chosen provider.
 - Windows, macOS and X11 read the selection directly first. For apps that only support copying, ElegantClipboard tries a temporary copy and restores the original clipboard. It skips the copy if it cannot back up the clipboard safely. Confirm the preview before sending Linux selections or temporary copies on macOS.
 

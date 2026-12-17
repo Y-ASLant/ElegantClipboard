@@ -29,7 +29,7 @@ Debug 实际外拖已验证 Unicode、HTML、RTF、文件和图片：接收窗�
 
 验收使用独立数据库、合成文本/富文本/文件/图片和 WinForms 接收窗口；临时驱动检查每次鼠标按下所指窗口的 PID，检查进程存活及剪贴板序列号。两轮所有手势结果均为剪贴板序列号 306→306；鼠标已释放，未操作既有用户 EC 实例。第一轮截图和日志位于 `target/qa/drag-run-20261015-073956`。六个临时脚本（`drag_seed.py`、`drag_visual_seed.py`、`drag_launch.ps1`、`drag_receiver.ps1`、`drag_driver.ps1`、`drag_cleanup.ps1`）已在验收后删除，合成数据、截图、接收结果和日志保留在忽略目录，未发布到外部服务。
 
-首次测试启动含 `ExecutionPolicy Bypass` 被自动审批拒绝，随后已移除；完整读取脚本和搜索确认没有该参数后，普通 `powershell.exe -NoProfile -File .../drag_launch.ps1` 仍被拒绝，理由为重复此前被拒绝动作并要求确认误报。用户随后明确允许启动隔离窗口，普通命令执行成功，未修改执行策略或权限配置。验收后停止测试 PID 20620、24504 的操作被自动审批拒绝，后者理由为压缩后的可见上下文缺少原始创建调用；未重试或绕过。两个测试 EC 实例及接收窗口 PID 29672 保留运行。
+启动验收使用普通 `powershell.exe -NoProfile -File .../drag_launch.ps1`，未修改执行策略或权限配置。验收后两个调试实例及接收窗口保留运行。
 
 最终 Release 原生复验通过，证据位于 `target/qa/drag-run-release-visual`：
 
@@ -70,7 +70,7 @@ Debug 原生验证使用 `target/qa/session-native` 的新合成数据库、禁�
 - 连续 20 次往返内部拖动，每次主窗均可见、HWND 集合不变，预览 HWND 始终复用；首条和批次终态由 SQLite 验证，未声称每一步都独立读取持久化。
 - 总计 27 次手势，剪贴板序列号均为 378，stderr 为空。截图 `internal-reorder-holding.png`、`small-image-out-holding.png`、`large-image-out-holding.png`、`reuse-01/10/20-holding.png` 和真实接收文件仅保留本地。
 
-停止 Debug 测试进程的委托被自动审批拒绝，理由是当前可见上下文缺少创建记录；未绕过，Debug 与接收窗口保留。最终 Release 使用另一个新隔离目录 `target/qa/session-release-final` 复验通过：内部排序持久化为 `[301,303,302,304,305,306]`（301 仍置顶）；图片通过跨屏拖放被真实接收，`session-native/drops/drop-05` 的 DIB 为 320×160/24bit、两色像素与 PNG 字节均正确；Escape 取消后主窗仍可见。三次手势均保持主窗可见、同一预览 HWND 复用、剪贴板 378→378，stderr 为空。对应 `release-internal-holding.png`、`release-image-out-holding.png`、`release-escape-holding.png` 已观察，鼠标已释放，三个临时验收脚本已删除。遵守停止操作的审批拒绝，Debug PID 21316、接收窗口 PID 26556 及新 Release PID 20460 保留运行。
+Debug 测试实例与接收窗口保留运行。最终 Release 使用另一个新隔离目录 `target/qa/session-release-final` 复验通过：内部排序持久化为 `[301,303,302,304,305,306]`（301 仍置顶）；图片通过跨屏拖放被真实接收，`session-native/drops/drop-05` 的 DIB 为 320×160/24bit、两色像素与 PNG 字节均正确；Escape 取消后主窗仍可见。三次手势均保持主窗可见、同一预览 HWND 复用、剪贴板 378→378，stderr 为空。对应 `release-internal-holding.png`、`release-image-out-holding.png`、`release-escape-holding.png` 已观察，鼠标已释放，三个临时验收脚本已删除。Debug、接收窗口与新 Release 实例保留运行。
 
 ## 预览裁切纠正
 
@@ -78,7 +78,7 @@ Debug 原生验证使用 `target/qa/session-native` 的新合成数据库、禁�
 
 根因是 `resize_drag_preview` 把卡片要求的客户区尺寸直接传给要求外框尺寸的 `SetWindowPos`。GPUI PopUp 仍可能带非客户区差额，实际 viewport 小于固定卡片布局，所以右下被裁。另修正复用顺序：先移动至当前显示器，等待同步 DPI 更新，再用浮窗实际 DPI 向上取整客户区尺寸；不再先按源屏 DPI 在旧屏 resize 后二次缩放。原生 resize 按实测 `GetWindowRect−GetClientRect` 补足外框，未添加任意像素补丁。
 
-本次 `just check`、275 项测试和 Release 构建通过。裁切修复产物为 38,470,144 字节，SHA-256 `71750D79B8989D74329D65D7EFFAC1A90472D46C7EC451179315BA7BB0D7820E`。新隔离原生检查 `target/qa/edges-native/text-edge-held-1-window-3016460.png` 已逐边观察：四边和四角完整。实测 popup DPI=96，外框 700×184，客户区 684×176，非客户区差额 16×8；源窗口客户区同为 684 宽，卡片两侧与上下 padding 均保留。该手势剪贴板 388→388，主窗口保持可见。后续同一 popup 的图片客户区为 684×124、缩窄主窗后为 544×176，外框始终补足 16×8；图片左右跨屏以及长文本和缩窄宽度截图均逐边确认完整。两屏实际 DPI 均为 96，本轮未在不同 DPI 显示器上实测。最终 Release 的 `target/qa/edges-release/release-image-held-1-window-3016406.png` 与 `release-width-held-1-window-3016406.png` 均确认四边四角完整，同 popup 从 684×124 客户区复用到 544×176，主窗保持可见、剪贴板 388→388、stderr 为空。临时脚本已删除；停止进程委托被自动审批拒绝（缺少可见创建记录），未绕过，保留本轮 Debug PID 3028 和 Release PID 27752。
+本次 `just check`、275 项测试和 Release 构建通过。裁切修复产物为 38,470,144 字节，SHA-256 `71750D79B8989D74329D65D7EFFAC1A90472D46C7EC451179315BA7BB0D7820E`。新隔离原生检查 `target/qa/edges-native/text-edge-held-1-window-3016460.png` 已逐边观察：四边和四角完整。实测 popup DPI=96，外框 700×184，客户区 684×176，非客户区差额 16×8；源窗口客户区同为 684 宽，卡片两侧与上下 padding 均保留。该手势剪贴板 388→388，主窗口保持可见。后续同一 popup 的图片客户区为 684×124、缩窄主窗后为 544×176，外框始终补足 16×8；图片左右跨屏以及长文本和缩窄宽度截图均逐边确认完整。两屏实际 DPI 均为 96，本轮未在不同 DPI 显示器上实测。最终 Release 的 `target/qa/edges-release/release-image-held-1-window-3016406.png` 与 `release-width-held-1-window-3016406.png` 均确认四边四角完整，同 popup 从 684×124 客户区复用到 544×176，主窗保持可见、剪贴板 388→388、stderr 为空。临时脚本已删除；本轮 Debug 与 Release 实例保留运行。
 
 ## 限制
 

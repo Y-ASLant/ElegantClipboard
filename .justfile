@@ -15,7 +15,7 @@ clean:
 build:
     cargo build -p ElegantClipboard --release --locked
 
-# 构建 Windows x64 GPUI ZIP 包
+# 构建 Windows x64 GPUI ZIP 包和 NSIS 安装包
 package:
     pwsh.exe -NoProfile -File scripts/package-gpui-windows.ps1
 

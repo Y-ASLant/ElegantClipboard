@@ -21,7 +21,7 @@
 - 两档：`move_to_top`（现状：同哈希移顶不新建）与 `always_new`（同哈希也各存一条，靠时间线保留上下文）。
 - 存储为 GPUI 偏好 `gpui_dedup_strategy`；schema 种子里的 `dedup_strategy`/`text_dedup_mode` 行无消费者，保持原样不读。
 - `always_new` 跳过 `touch_by_hash` 与同文合并（两者都是去重形态）；哈希索引自迁移 8 起已非唯一，直接插入即可。
-- 设置页放在"数据"页保留策略旁，同屏可见。
+- 去重策略位于「设置 → 采集 → 去重」；保留策略位于「设置 → 存储」。
 
 ### 3. 文本转换复制/粘贴
 
@@ -36,7 +36,7 @@
 
 ### 5. 条目备注（note）
 
-- `clipboard_items` 新增 `note TEXT` 列（迁移 12），NULL = 无备注；上限 2000 字符，超限拒绝。
+- `clipboard_items` 新增 `note TEXT` 列，NULL = 无备注；上限 2000 字符，超限拒绝。
 - 备注参与关键词搜索（与 text_content/file_paths 同条件 LIKE）；搜索命中只来自内容时预览逻辑不变。
 - 备注从记录右键菜单进入独立编辑对话框，保存走 `SetNote` 命令并校验记录仍存在；已移除原完整预览页入口。列表卡片不显示备注，避免行高变化。
 
