@@ -316,7 +316,7 @@ mod tests {
                 new_pending(1, content, extra, formats, source, false, now).hold_permit(permit),
             );
             assert!(queue.try_send(capture("x")).is_err());
-            let outcomes = window.poll_due(now + TRANSIENT_WINDOW, 0, &mut || {
+            let outcomes = window.poll_due(now + TRANSIENT_WINDOW, 0, &|_| None, &mut || {
                 Ok((if deliver { 1 } else { 2 }, None, Vec::new(), false))
             });
             assert!(queue.try_send(capture("x")).is_err());
