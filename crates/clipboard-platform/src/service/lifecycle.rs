@@ -270,6 +270,7 @@ impl Service {
                             // 真实 watcher 的采集先进 300ms 瞬时确认窗口。
                             if let Command::ObservedCapture {
                                 sequence,
+                                observed_at,
                                 content,
                                 source,
                                 extra,
@@ -278,11 +279,8 @@ impl Service {
                                 silent,
                             } = command
                             {
-                                let now = std::time::Instant::now();
-                                let observed_at = super::capture::lock_capture_state(&worker.state)
-                                    .ok()
-                                    .and_then(|state| state.sequence_observed_at(sequence))
-                                    .unwrap_or(now);
+                                let window_start =
+                                    observed_at.unwrap_or_else(std::time::Instant::now);
                                 for flushed in worker.transient.push(
                                     super::worker::transient::new_pending(
                                         sequence,
@@ -291,7 +289,7 @@ impl Service {
                                         formats,
                                         source,
                                         silent,
-                                        observed_at,
+                                        window_start,
                                     )
                                     .hold_permit(permit),
                                 ) {

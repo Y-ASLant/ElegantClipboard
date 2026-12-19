@@ -79,6 +79,7 @@ fn monitor_types_change_applies_to_later_observed_captures() -> Result<()> {
     };
     service.send(Command::SetMonitorTypes(allowed))?;
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("ordinary text".into()),
         source: None,
         extra: Vec::new(),
@@ -88,6 +89,7 @@ fn monitor_types_change_applies_to_later_observed_captures() -> Result<()> {
         sequence: 0,
     })?;
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("https://example.com".into()),
         source: None,
         extra: Vec::new(),
@@ -132,6 +134,7 @@ fn app_filter_changes_apply_to_observed_sources() -> Result<()> {
         detail: None,
     };
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("blocked note".into()),
         source: Some(notepad.clone()),
         extra: Vec::new(),
@@ -141,6 +144,7 @@ fn app_filter_changes_apply_to_observed_sources() -> Result<()> {
         sequence: 0,
     })?;
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("unknown source".into()),
         source: None,
         extra: Vec::new(),
@@ -169,6 +173,7 @@ fn app_filter_changes_apply_to_observed_sources() -> Result<()> {
     };
     service.send(Command::SetAppFilter(Box::new(whitelist.clone())))?;
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("allowed note".into()),
         source: Some(notepad),
         extra: Vec::new(),
@@ -178,6 +183,7 @@ fn app_filter_changes_apply_to_observed_sources() -> Result<()> {
         sequence: 0,
     })?;
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("blocked browser".into()),
         source: Some(source_app::SourceApp {
             name: "Browser".into(),
@@ -224,6 +230,7 @@ fn observed_capture_persists_source_detail_in_history_label() -> Result<()> {
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
     next_snapshot(&events, 0);
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("detail label".into()),
         source: Some(source_app::SourceApp {
             name: "chrome".into(),
@@ -251,6 +258,7 @@ fn observed_captures_keep_the_source_with_each_record() -> Result<()> {
     next_snapshot(&events, 0);
 
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("source test".into()),
         source: Some(source_app::SourceApp {
             name: "Editor".into(),
@@ -271,6 +279,7 @@ fn observed_captures_keep_the_source_with_each_record() -> Result<()> {
     assert_eq!(items[0].formats, ["CF_UNICODETEXT"]);
 
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("source test".into()),
         source: Some(source_app::SourceApp {
             name: "Browser".into(),
@@ -313,6 +322,7 @@ fn observed_captures_keep_the_source_with_each_record() -> Result<()> {
         ),
     ] {
         service.send(Command::ObservedCapture {
+            observed_at: None,
             content,
             source: Some(source_app::SourceApp {
                 name: source.into(),
@@ -343,6 +353,7 @@ fn observed_capture_persists_a_cached_source_icon() -> Result<()> {
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
     next_snapshot(&events, 0);
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text("icon source test".into()),
         source: Some(source_app::SourceApp {
             name: "Notepad".into(),

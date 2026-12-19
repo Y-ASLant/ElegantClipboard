@@ -17,7 +17,7 @@ use clipboard_core::{
     },
     retention::RetentionPolicy,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 
 /// 按格式粘贴的目标格式（富文本条目）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,6 +335,8 @@ pub enum Command {
     },
     ObservedCapture {
         sequence: u32,
+        /// Timestamp captured by the watcher before queueing the snapshot.
+        observed_at: Option<Instant>,
         content: CapturedClipboard,
         source: Option<source_app::SourceApp>,
         extra: Vec<NativeFormatCapture>,
