@@ -9,7 +9,7 @@
 - **原生重写**：桌面端改用 Rust + GPUI，Windows、macOS 和 Linux 共用界面与核心，不再使用旧版前端运行时；提供 Windows x64 安装版与 ZIP、macOS DMG、Linux tar.gz、DEB 和 RPM。
 - 三平台默认数据目录统一为应用名称：Windows `%LOCALAPPDATA%\ElegantClipboard`、macOS `~/Library/Application Support/ElegantClipboard`、Linux `$XDG_DATA_HOME/elegantclipboard`；不再自动搬运 1.2.10 数据目录。
 - 普通文件只记录原始路径，不再保存文件副本；启动时清理旧 `staged` 副本并移除对应引用，备份不再携带副本，原件失效时明确报错。
-- 兼容 1.2.10：可导入旧版导出的 ZIP（保留额外字段和原生格式表），也兼容 v1–v3 新版备份；恢复会替换当前历史与媒体并重启。导入和恢复拒绝重复归档路径、超过 10 万项或展开超过 50 GiB 的备份。
+- 兼容 1.2.10：可导入旧版导出的 ZIP（保留额外字段和原生格式表），也兼容 v1–v3 新版备份；恢复会替换当前历史与媒体并重启。
 - 平台集成：Windows 原生剪贴板、OLE 拖放与 DWM 材质，macOS Carbon 热键、AppKit 拖放、辅助功能粘贴与 LaunchAgent，Linux X11（XRes/XTEST/XDND）与 Wayland data-control。Wayland 缺少协议时不降级到 XWayland 采集，全局唤出和划词翻译使用 GlobalShortcuts 门户，仅支持文件拖出，不支持模拟复制、自动粘贴、来源识别和精确定位。
 
 ### 历史、粘贴与数据管理
