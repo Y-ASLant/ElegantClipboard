@@ -51,12 +51,27 @@ jobs:
           pattern: package-*
           merge-multiple: true
           path: packages
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Extract complete release notes
+        shell: pwsh
+        run: |
+          $raw = Get-Content -LiteralPath docs/CHANGELOG.md -Raw
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $pattern = "(?ms)^## " + [regex]::Escape($version) + "\b.*?(?=^## |\z)"
+          $match = [regex]::Match($raw, $pattern)
+          if (-not $match.Success) {
+            throw "No complete changelog section found for $version"
+          }
+          Set-Content -LiteralPath release-notes.md -Value ($match.Value.Trim() + [Environment]::NewLine) -Encoding utf8NoBOM
       - name: Create draft release
         uses: softprops/action-gh-release@v3.0.3
         with:
           draft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: release-notes.md
           files: |
             packages/*.zip
             packages/*-setup.exe
