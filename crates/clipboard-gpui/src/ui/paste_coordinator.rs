@@ -1,5 +1,6 @@
 use super::paste_requests::PendingRequest;
 use clipboard_platform::{Command, CopyMode, CopyPurpose, paste_delivery::PasteWaitPolicy};
+use gpui_kit::Task;
 
 type Target = (isize, u32);
 
@@ -33,6 +34,8 @@ pub(super) struct PasteCoordinator {
     sequence: Option<Sequence>,
     merging: bool,
     handoff: bool,
+    restore_pending: bool,
+    delivery_task: Option<Task<()>>,
 }
 
 #[derive(Default)]
@@ -57,7 +60,23 @@ impl PasteCoordinator {
     }
 
     pub fn pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.restore_pending
+    }
+
+    pub fn set_delivery_task(&mut self, task: Task<()>) {
+        self.delivery_task = Some(task);
+    }
+
+    pub fn clear_delivery_task(&mut self) {
+        self.delivery_task = None;
+    }
+
+    pub fn begin_restore(&mut self) {
+        self.restore_pending = true;
+    }
+
+    pub fn finish_restore(&mut self) {
+        self.restore_pending = false;
     }
 
     pub fn quick_pending(&self) -> bool {
@@ -257,6 +276,7 @@ impl PasteCoordinator {
     }
 
     pub fn interrupt(&mut self, keep_request: Option<u64>) -> Interrupted {
+        self.restore_pending = false;
         let request_id = self
             .pending
             .request_id()

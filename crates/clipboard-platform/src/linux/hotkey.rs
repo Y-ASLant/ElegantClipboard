@@ -156,7 +156,7 @@ impl Hotkey {
         if super::x11::wayland_session()
             && let HotkeyPreference::Shortcut(value) = choice
         {
-            return portal::start(&parse(value, true)?, events);
+            return portal::start_selection(&parse(value, true)?, events);
         }
         Self::start(choice, events)
     }
@@ -166,6 +166,9 @@ impl Hotkey {
             bail!("Global shortcut is disabled");
         };
         let parsed = parse(value, true)?;
+        if super::x11::wayland_session() {
+            return portal::start_history(&parsed, events);
+        }
         let x = X11::connect_events()?;
         let key = x.keycode(parsed.key)?;
         let locks = lock_masks(&x)?;

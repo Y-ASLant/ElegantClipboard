@@ -10,10 +10,10 @@ pub fn wayland_session() -> bool {
 fn x11_unavailable_reason(language: LanguagePreference) -> Option<&'static str> {
     match language {
         LanguagePreference::Chinese if wayland_session() => Some(
-            "Wayland 不支持全局窗口查询、模拟粘贴和 X11 全局快捷键；请切换至 X11 会话使用这些功能。",
+            "Wayland 不支持全局窗口查询、模拟粘贴和 X11 剪贴板快捷键；请切换至 X11 会话使用这些功能。",
         ),
         LanguagePreference::English if wayland_session() => Some(
-            "Wayland does not permit global window inspection, synthetic paste, or X11 global shortcuts. Use an X11 session for these features.",
+            "Wayland does not permit global window inspection, synthetic paste, or X11 clipboard shortcuts. Use an X11 session for these features.",
         ),
         LanguagePreference::Chinese if std::env::var_os("DISPLAY").is_none() => {
             Some("没有可用的 X11 显示服务。")
@@ -34,7 +34,14 @@ pub fn supports_shortcut_listening(language: LanguagePreference) -> bool {
 pub fn global_shortcut_unavailable_reason(_language: LanguagePreference) -> Option<&'static str> {
     #[cfg(target_os = "linux")]
     {
-        x11_unavailable_reason(_language)
+        // Wayland uses the GlobalShortcuts portal. Registration can still fail
+        // when the compositor does not provide or authorize that portal, and
+        // the registration error is surfaced by the shortcut controller.
+        if wayland_session() {
+            None
+        } else {
+            x11_unavailable_reason(_language)
+        }
     }
     #[cfg(not(target_os = "linux"))]
     None

@@ -1,5 +1,16 @@
 use super::*;
 
+// Give synchronous and short asynchronous targets a chance to read the
+// injected clipboard before the optional restore. Sequence advancement stays
+// blocked during this grace period. The target protocol still has no read ack.
+const RESTORE_CLIPBOARD_GRACE: Duration = Duration::from_millis(100);
+
+enum DeliveryPoll {
+    Wait,
+    Stop,
+    Delivered { restore: bool },
+}
+
 impl ClipboardView {
     /// 替换剪贴板前先取消旧投递及其快照，新分配的请求保留到自己的投递结束。
     pub(super) fn interrupt_paste_except(&mut self, keep_request: Option<u64>) {
@@ -8,7 +19,7 @@ impl ClipboardView {
     }
 
     pub(super) fn apply_paste_interruption(&mut self, interrupted: paste_coordinator::Interrupted) {
-        self.paste_delivery_task = None;
+        self.paste_state.clear_delivery_task();
         if let Some(request_id) = interrupted.request_id {
             let _ = self.service.send(Command::CancelPaste { request_id });
         }
@@ -31,7 +42,7 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.paste_delivery_task = None;
+        self.paste_state.clear_delivery_task();
         if !paste::is_external_target(window, target) {
             self.interrupt_paste_except(None);
             self.set_feedback_message(
@@ -81,28 +92,63 @@ impl ClipboardView {
             sound::play(Sound::Paste);
         }
         let main_window = window.window_handle();
-        self.paste_delivery_task = Some(cx.spawn_in(window, async move |view, cx| {
+        let delivery_task = cx.spawn_in(window, async move |view, cx| {
             loop {
                 cx.background_executor().timer(paste::POLL_INTERVAL).await;
-                let finished =
-                    update_clipboard_window(&view, main_window, cx, |this, window, cx| {
-                        if !this.paste_state.delivering(request_id) {
-                            return true;
+                let result = update_clipboard_window(&view, main_window, cx, |this, window, cx| {
+                    if !this.paste_state.delivering(request_id) {
+                        return DeliveryPoll::Stop;
+                    }
+                    match pending.try_send(
+                        #[cfg(target_os = "linux")]
+                        this.key_interceptor.as_ref(),
+                    ) {
+                        Ok(false) => DeliveryPoll::Wait,
+                        Ok(true) => {
+                            if sound::enabled(
+                                this.audio.value,
+                                Sound::Paste,
+                                SoundTiming::AfterSuccess,
+                            ) {
+                                sound::play(Sound::Paste);
+                            }
+                            let restore = this.restore_clipboard.value;
+                            if restore {
+                                this.paste_state.begin_restore();
+                            }
+                            this.paste_delivered(request_id, cx);
+                            if let Some(id) = pasted_id.filter(|_| this.paste_move_to_top.value) {
+                                this.send(Command::BumpToTop(id), cx);
+                            }
+                            cx.notify();
+                            DeliveryPoll::Delivered { restore }
                         }
-                        match pending.try_send(
-                            #[cfg(target_os = "linux")]
-                            this.key_interceptor.as_ref(),
-                        ) {
-                            Ok(false) => return false,
-                            Ok(true) => {
-                                if sound::enabled(
-                                    this.audio.value,
-                                    Sound::Paste,
-                                    SoundTiming::AfterSuccess,
-                                ) {
-                                    sound::play(Sound::Paste);
-                                }
-                                this.paste_delivered(request_id, cx);
+                        Err(error) => {
+                            this.interrupt_paste_except(None);
+                            if hide_window {
+                                this.show_window(window, cx);
+                            }
+                            this.set_feedback_message(localize_service_message(
+                                this.language,
+                                error.to_string(),
+                            ));
+                            this.is_error = true;
+                            cx.notify();
+                            DeliveryPoll::Stop
+                        }
+                    }
+                });
+                let Ok(result) = result else {
+                    break;
+                };
+                match result {
+                    DeliveryPoll::Wait => continue,
+                    DeliveryPoll::Delivered { restore: true } => {
+                        cx.background_executor()
+                            .timer(RESTORE_CLIPBOARD_GRACE)
+                            .await;
+                        let _ = update_clipboard_window(&view, main_window, cx, |this, _, cx| {
+                            if this.restore_clipboard.value {
                                 this.send(
                                     Command::RestoreStashedClipboard {
                                         request_id,
@@ -110,30 +156,16 @@ impl ClipboardView {
                                     },
                                     cx,
                                 );
-                                if let Some(id) = pasted_id.filter(|_| this.paste_move_to_top.value)
-                                {
-                                    this.send(Command::BumpToTop(id), cx);
-                                }
                             }
-                            Err(error) => {
-                                this.interrupt_paste_except(None);
-                                if hide_window {
-                                    this.show_window(window, cx);
-                                }
-                                this.set_feedback_message(localize_service_message(
-                                    this.language,
-                                    error.to_string(),
-                                ));
-                                this.is_error = true;
-                            }
-                        }
-                        cx.notify();
-                        true
-                    });
-                if !matches!(finished, Ok(false)) {
-                    break;
+                            this.paste_state.finish_restore();
+                            cx.notify();
+                        });
+                        break;
+                    }
+                    DeliveryPoll::Delivered { restore: false } | DeliveryPoll::Stop => break,
                 }
             }
-        }));
+        });
+        self.paste_state.set_delivery_task(delivery_task);
     }
 }

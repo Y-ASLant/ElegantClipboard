@@ -10,7 +10,7 @@
 - 三平台默认数据目录统一为应用名称：Windows `%LOCALAPPDATA%\ElegantClipboard`、macOS `~/Library/Application Support/ElegantClipboard`、Linux `$XDG_DATA_HOME/elegantclipboard`；不再自动搬运 1.2.10 数据目录。
 - 普通文件只记录原始路径，不再保存文件副本；启动时清理旧 `staged` 副本并移除对应引用，备份不再携带副本，原件失效时明确报错。
 - 兼容 1.2.10：可导入旧版导出的 ZIP（保留额外字段和原生格式表），也兼容 v1–v3 新版备份；恢复会替换当前历史与媒体并重启。导入和恢复拒绝重复归档路径、超过 10 万项或展开超过 50 GiB 的备份。
-- 平台集成：Windows 原生剪贴板、OLE 拖放与 DWM 材质，macOS Carbon 热键、AppKit 拖放、辅助功能粘贴与 LaunchAgent，Linux X11（XRes/XTEST/XDND）与 Wayland data-control。Wayland 缺少协议时不降级到 XWayland 采集，仅支持文件拖出，不支持全局唤出、自动粘贴、来源识别和精确定位。
+- 平台集成：Windows 原生剪贴板、OLE 拖放与 DWM 材质，macOS Carbon 热键、AppKit 拖放、辅助功能粘贴与 LaunchAgent，Linux X11（XRes/XTEST/XDND）与 Wayland data-control。Wayland 缺少协议时不降级到 XWayland 采集，全局唤出和划词翻译使用 GlobalShortcuts 门户，仅支持文件拖出，不支持模拟复制、自动粘贴、来源识别和精确定位。
 
 ### 历史、粘贴与数据管理
 
@@ -61,7 +61,7 @@
 - 修复窄窗口下搜索栏空间、分组菜单展开、按来源筛选计数不一致/刷新后选错应用/查询失败无法重试，以及下拉框内按 `↓` 选择来源会跳回历史列表的问题。
 - 修复 macOS 从窗口区域开始拖拽时触发外部点击隐藏窗口、菜单栏图标显示、部分旧式剪贴板格式无法自动粘贴、右键菜单阴影与背景残留，以及自动粘贴未使用真实窗口身份的问题。
 - 修复 Linux X11 监听器共用事件连接导致的事件丢失、旧热键占用、拖放窗口残留和文件 URI 转义问题。
-- 修复序列粘贴首条请求误清队列、正常回贴误取消及等待期间重复推进；修复 Wayland/macOS 权限提示、CF_HTML 异常字节偏移、图片尺寸不一致时的 panic、Unix 单格式 RTF 漏解码、快速粘贴注册状态回滚、主热键与推进键冲突校验，以及延迟采集序列号问题。
+- 改善启用「粘贴后恢复原剪贴板」时的异步读取时序，粘贴快捷键发送后等待短暂宽限期，并阻止序列粘贴在恢复期间推进；修复序列粘贴首条请求误清队列、正常回贴误取消及等待期间重复推进；修复 Wayland/macOS 权限提示、CF_HTML 异常字节偏移、图片尺寸不一致时的 panic、Unix 单格式 RTF 漏解码、快速粘贴注册状态回滚、主热键与推进键冲突校验，以及延迟采集序列号问题。
 - 改善长图备注显示，修复改变预览字号时备注裁切、图片浮窗遮挡来源卡片，以及大字号下切换分组或定位模式时工具栏变高的问题；改善窄窗下设置表单、应用规则、提醒日历和编辑器布局；同步和模型获取说明移至悬停提示；修复 Windows 首次引导中的重复分隔线。
 
 [查看 `gpui` 分支相对 1.2.10 的改动](https://github.com/Y-ASLant/ElegantClipboard/compare/v1.2.10...gpui)

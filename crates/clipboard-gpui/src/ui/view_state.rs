@@ -202,7 +202,6 @@ pub(super) struct ClipboardView {
     pub(super) running_apps_pending: bool,
     pub(super) last_window_size: Option<WindowSizePreference>,
     pub(super) paste_state: paste_coordinator::PasteCoordinator,
-    pub(super) paste_delivery_task: Option<Task<()>>,
     /// 多选切换快捷键；空串停用。
     pub(super) batch_hotkey: PendingPref<String>,
     pub(super) reorder_pending: bool,

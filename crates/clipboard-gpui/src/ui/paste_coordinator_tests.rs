@@ -219,3 +219,22 @@ fn sequence_copy_failure_cancels_queue_without_accepting_old_failure_on_retry() 
     assert_eq!(state.sequence_remaining(), Some(2));
     assert_eq!(recv(&mut state, current), Some((3, 4)));
 }
+
+#[test]
+fn restore_grace_period_blocks_the_next_sequence_request() {
+    let mut state = PasteCoordinator::default();
+    assert!(state.start_sequence(vec![10, 20], (1, 2)));
+    let first = state.advance_sequence(wait()).unwrap();
+    let request_id = request(&first);
+    state.replace(&first);
+    assert_eq!(recv(&mut state, request_id), Some((1, 2)));
+    assert_eq!(state.complete_delivery(request_id), None);
+
+    state.begin_restore();
+    assert!(state.pending());
+    assert!(state.advance_sequence(wait()).is_none());
+
+    state.finish_restore();
+    assert!(!state.pending());
+    assert!(state.advance_sequence(wait()).is_some());
+}

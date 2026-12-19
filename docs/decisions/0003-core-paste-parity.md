@@ -10,7 +10,7 @@
 
 ### 1. 粘贴后恢复用户原剪贴板（默认关闭）
 
-- 受控原格式粘贴（`Command::Copy { mode: Original, purpose: Paste { request_id }, .. }`）写回条目前，worker 若开启恢复则先读取当前剪贴板完整快照（主内容 + 额外原生格式）暂存在 worker 内存；粘贴快捷键发送成功后由 UI 发 `RestoreStashedClipboard` 写回快照并抑制自捕获。
+- 受控原格式粘贴（`Command::Copy { mode: Original, purpose: Paste { request_id }, .. }`）写回条目前，worker 若开启恢复则先读取当前剪贴板完整快照（主内容 + 额外原生格式）暂存在 worker 内存；粘贴快捷键发送成功后，UI 等待 100ms 再发 `RestoreStashedClipboard` 写回快照，并在等待期间阻止下一条序列粘贴。该等待仍是有界缓冲，目标应用没有提供读取确认时不能保证所有异步应用都已消费剪贴板。
 - 默认**关闭**：写回快照与目标应用读取剪贴板存在时序竞争（SendInput 异步），开启恢复会牺牲"粘贴后再手动 Ctrl+V 一次"的场景。关闭时保持现状（剪贴板保留所贴条目）。
 - 快照不可得时跳过恢复，不影响粘贴。可读取的隐私标记内容仅用于恢复，不入库；`ExcludeClipboardContentFromMonitorProcessing` 阻止读取主内容时没有快照可恢复。
 - 快照归属到单次 `request_id` 与写后剪贴板序列，恢复命令必须匹配两者；当前剪贴板已被其他应用改写时拒绝恢复。Windows 在打开剪贴板的同一会话内核对序列并恢复，Unix 写前核对当前序列。

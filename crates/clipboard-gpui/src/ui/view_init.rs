@@ -518,7 +518,6 @@ impl ClipboardView {
             running_apps_pending: false,
             last_window_size: initial_window_size,
             paste_state: Default::default(),
-            paste_delivery_task: None,
             reorder_pending: false,
             drop_target: None,
             drag_motion: DragMotionState::default(),

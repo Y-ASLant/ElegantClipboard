@@ -35,6 +35,6 @@ Windows、macOS 和 Linux 原生剪贴板管理器。历史保存在本机，支
 | Windows x64 | 安装 `-setup.exe` 或解压整个 ZIP。将普通文本拖到桌面可生成 `.txt`。 |
 | macOS | 打开 DMG，将应用拖入「应用程序」。自动粘贴和划词翻译需要辅助功能权限。 |
 | Linux X11 | 提供 DEB、RPM 和 tar.gz。需要 Vulkan 驱动。划词翻译通过 XRes 校验来源，临时复制使用 `Ctrl+Insert`，与自动粘贴一样依赖 XTEST。 |
-| Linux Wayland | 采集需要 data-control。划词翻译还需主选区支持和 GlobalShortcuts 门户授权，快捷键以桌面分配为准。只能拖出文件，不支持模拟复制、自动粘贴、全局唤出、来源识别和精确定位。 |
+| Linux Wayland | 采集需要 data-control。全局唤出和划词翻译使用 GlobalShortcuts 门户，快捷键以桌面分配为准。只能拖出文件，不支持模拟复制、自动粘贴、来源识别和精确定位。 |
 
 [从源码运行与验证](docs/README.md#构建与验证) · [MIT 许可证](LICENSE)
