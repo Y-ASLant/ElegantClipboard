@@ -24,4 +24,4 @@ Windows 正文使用 Microsoft YaHei UI，颜色跟随 Kit 当前主题；选中
 - `ELEGANTCLIPBOARD_NO_MONITOR=1` 仅禁用采集，用户点击“复制”仍会主动写剪贴板。
 - 冒烟测试必须指定独立目录，自动禁用采集并在短暂运行后退出。
 
-参考：[Kit 官方入门](https://gpui-kit.com/docs/getting-started/)、本地锁文件与已下载的 gpui-kit/gpui-base 0.6.2 源码。
+参考：[Kit 官方入门](https://gpui-kit.com/docs/getting-started/)。

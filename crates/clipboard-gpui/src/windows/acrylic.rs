@@ -12,9 +12,8 @@
 
 use ::windows::Win32::Foundation::HWND;
 use ::windows::Win32::Graphics::Dwm::{
-    DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_HOSTBACKDROPBRUSH, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+    DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
 use ::windows::core::BOOL;
 use clipboard_core::preferences::{WindowEffect, WindowEffectPreference};
@@ -28,24 +27,56 @@ pub(crate) fn init_window_effect(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let effect = WindowEffectCapabilities::current()
-        .resolve(preference.effect)
-        .effect();
-    crate::window_effect::record(preference, effect, cx);
-    apply(preference.effect, window);
+    let backend = WindowEffectCapabilities::current().resolve(preference.effect);
+    let actual = if apply(backend, window, false).is_ok() {
+        backend.effect()
+    } else {
+        fallback_to_opaque(window, cx)
+    };
+    crate::window_effect::record(preference, actual, cx);
 }
 
-/// Only a material change reconfigures native windows; tint changes just repaint.
-pub(crate) fn apply_to_open_windows(effect: WindowEffect, window: &mut Window, cx: &mut App) {
-    apply(effect, window);
+/// Root windows share a theme. Commit a material only if every window accepted it.
+pub(crate) fn apply_to_open_windows(
+    effect: WindowEffect,
+    window: &mut Window,
+    cx: &mut App,
+) -> WindowEffect {
+    let backend = WindowEffectCapabilities::current().resolve(effect);
+    let transparent_target_ready = crate::window_effect::active(cx).effect != WindowEffect::Opaque;
+    if !apply_all(backend, window, cx, transparent_target_ready)
+        && backend != WindowEffectBackend::Opaque
+    {
+        return fallback_to_opaque(window, cx);
+    }
+    backend.effect()
+}
+
+fn fallback_to_opaque(window: &mut Window, cx: &mut App) -> WindowEffect {
+    // Clear even windows already updated before another HWND failed.
+    let _ = apply_all(WindowEffectBackend::Opaque, window, cx, false);
+    cx.refresh_windows();
+    WindowEffect::Opaque
+}
+
+fn apply_all(
+    backend: WindowEffectBackend,
+    window: &Window,
+    cx: &mut App,
+    transparent_target_ready: bool,
+) -> bool {
+    let mut all_applied = apply(backend, window, transparent_target_ready).is_ok();
     let current = window.window_handle().window_id();
     for handle in cx.windows() {
-        // Rootless preview/drag layers must remain transparent, never a monitor-wide backdrop.
         if handle.window_id() == current || handle.downcast::<gpui_kit::base::Root>().is_none() {
             continue;
         }
-        let _ = handle.update(cx, |_, window, _| apply(effect, window));
+        let updated = handle.update(cx, |_, window, _| {
+            apply(backend, window, transparent_target_ready)
+        });
+        all_applied &= updated.flatten().is_ok();
     }
+    all_applied
 }
 
 /// Match the OS material palette to the app theme, without touching frame geometry.
@@ -72,63 +103,41 @@ pub(crate) fn sync_theme(window: &Window, cx: &mut App) {
     }
 }
 
-/// 首次开窗或有效材质变化时调用；遮罩强度不参与原生窗口配置。
-pub(crate) fn apply(effect: WindowEffect, window: &mut Window) {
-    let capabilities = WindowEffectCapabilities::current();
-    let backend = capabilities.resolve(effect);
-    // GPUI's Transparent appearance installs a WCA accent policy rather than
-    // merely clearing alpha. Clear legacy accents before using the DWM backend.
-    if capabilities.supports_system_backdrop() {
-        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
-    }
-    window.set_background_appearance(appearance(backend));
-    let Some(hwnd) = super::window::window_hwnd(window) else {
-        return;
-    };
-    if capabilities.supports_system_backdrop()
-        && let Err(error) = set_dwm_attributes(hwnd, backend.effect())
-    {
-        tracing::error!(?effect, ?backend, %error, "failed to apply DWM background material");
-    }
-}
-
-fn appearance(backend: WindowEffectBackend) -> WindowBackgroundAppearance {
-    match backend {
-        WindowEffectBackend::Opaque => WindowBackgroundAppearance::Opaque,
+fn apply(
+    backend: WindowEffectBackend,
+    window: &Window,
+    transparent_target_ready: bool,
+) -> anyhow::Result<()> {
+    let backdrop = match backend {
+        WindowEffectBackend::Opaque => {
+            // Opaque clears the GPUI render target even if DWM cleanup fails.
+            window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            if !WindowEffectCapabilities::current().supports_system_backdrop() {
+                return Ok(());
+            }
+            DWMSBT_NONE
+        }
         WindowEffectBackend::LegacyAcrylic | WindowEffectBackend::NativeBlur => {
-            WindowBackgroundAppearance::Blurred
+            window.set_background_appearance(WindowBackgroundAppearance::Blurred);
+            return Ok(());
         }
-        // This appearance enables transparent GPUI rendering without a WCA accent.
-        // The actual Acrylic/Mica backdrop is applied below through DWM.
-        WindowEffectBackend::Acrylic | WindowEffectBackend::Mica => {
-            WindowBackgroundAppearance::MicaBackdrop
-        }
+        WindowEffectBackend::Acrylic => DWMSBT_TRANSIENTWINDOW,
+        WindowEffectBackend::Mica => DWMSBT_MAINWINDOW,
+    };
+    let hwnd = super::window::window_hwnd(window)
+        .ok_or_else(|| anyhow::anyhow!("Missing HWND for {backend:?}"))?;
+    if backend != WindowEffectBackend::Opaque && !transparent_target_ready {
+        // GPUI 0.3 Transparent installs a WCA accent. MicaBackdrop clears the
+        // render target to transparent and also requests Mica without reporting
+        // errors. Always finish with our checked write, including for Mica.
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        window.set_background_appearance(WindowBackgroundAppearance::MicaBackdrop);
     }
-}
-
-fn backdrop(effect: WindowEffect) -> DWM_SYSTEMBACKDROP_TYPE {
-    match effect {
-        WindowEffect::Opaque => DWMSBT_NONE,
-        WindowEffect::Frosted => DWMSBT_TRANSIENTWINDOW,
-        WindowEffect::Mica => DWMSBT_MAINWINDOW,
-    }
-}
-
-/// Explicit backdrop types cover the whole window without changing frame chrome.
-/// Main-window caption stripping lives in `suppress_system_caption`.
-fn set_dwm_attributes(hwnd: HWND, effect: WindowEffect) -> ::windows::core::Result<()> {
-    let enabled = effect != WindowEffect::Opaque;
-    let use_host_backdrop_brush = BOOL::from(enabled);
-    let backdrop_type = backdrop(effect);
-    // SAFETY: Values match their DWM attributes and live throughout each call.
-    unsafe {
-        set_attribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &use_host_backdrop_brush)?;
-        set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type)?;
-    }
-    tracing::debug!(
-        ?effect,
-        "applied DWM material without changing the resize frame"
-    );
+    // SAFETY: The live HWND receives a DWM_SYSTEMBACKDROP_TYPE for this attribute.
+    unsafe { set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop) }.inspect_err(
+        |error| tracing::error!(?backend, %error, "failed to apply DWM background material"),
+    )?;
+    tracing::debug!(?backend, "applied DWM background material");
     Ok(())
 }
 

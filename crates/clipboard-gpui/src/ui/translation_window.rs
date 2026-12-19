@@ -349,7 +349,6 @@ impl ClipboardView {
             let view = owner.read(cx);
             let title = tr(view.language, "翻译结果", "Translation result");
             let theme = view.theme;
-            let effect = view.window_effect.value;
             let main = view.main_window;
             let bounds = Bounds::centered(display_id, size(px(580.), px(380.)), cx);
             let options = WindowOptions {
@@ -367,7 +366,7 @@ impl ClipboardView {
             };
             let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 apply_theme(theme, window, cx);
-                acrylic::init_window_effect(effect, window, cx);
+                acrylic::init_window_effect(window_effect::active(cx), window, cx);
                 window.set_window_title(title);
                 cx.new(|cx| TranslationWindow::new(&owner, window, cx))
             });

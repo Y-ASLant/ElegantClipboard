@@ -79,9 +79,9 @@ pub(crate) fn register_root_plugin(cx: &mut App) {
 }
 
 /// DWM material already carries the theme-matched tint. Keep the app's
-/// full-window veil subtle so Mica/Acrylic stays visible; the slider remains a
-/// relative 0..100 density within this budget.
-const MATERIAL_SHELL_MAX_ALPHA: f32 = 0.12;
+/// full-window veil strong enough for readable content while leaving the
+/// Windows 11 backdrop visible. The slider maps 0..100 into this budget.
+const MATERIAL_SHELL_MAX_ALPHA: f32 = 0.32;
 
 /// The shell owns the base tint; lightweight container surfaces are projected by the theme.
 pub(crate) fn shell_background(base: Hsla, preference: WindowEffectPreference) -> Hsla {
@@ -123,7 +123,15 @@ mod tests {
                 opacity: 100,
             },
         );
-        assert!(material.a <= MATERIAL_SHELL_MAX_ALPHA);
+        assert_eq!(material.a, MATERIAL_SHELL_MAX_ALPHA);
+        let standard = shell_background(
+            base,
+            WindowEffectPreference {
+                effect: WindowEffect::Mica,
+                opacity: 72,
+            },
+        );
+        assert!((standard.a - 0.2304).abs() < f32::EPSILON);
         let clear = shell_background(
             base,
             WindowEffectPreference {

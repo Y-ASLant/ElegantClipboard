@@ -159,13 +159,9 @@ impl ClipboardView {
                 return cx.new(|cx| gpui_kit::base::Root::new(empty, window, cx));
             };
             let view = owner.read(cx);
-            let (theme, effect, title) = (
-                view.theme,
-                view.window_effect.value,
-                editor_title(view.language, todo),
-            );
+            let (theme, title) = (view.theme, editor_title(view.language, todo));
             apply_theme(theme, window, cx);
-            acrylic::init_window_effect(effect, window, cx);
+            acrylic::init_window_effect(window_effect::active(cx), window, cx);
             window.set_window_title(title);
             owner.update(cx, |view, cx| {
                 view.editor_window = Some(window.window_handle());

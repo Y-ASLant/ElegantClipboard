@@ -82,7 +82,6 @@ fn create(
     let view = owner.read(cx);
     let theme = view.theme;
     let language = view.language;
-    let window_effect = view.window_effect.value;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -104,7 +103,7 @@ fn create(
     let owner = owner.downgrade();
     gpui_kit::open_window(options, cx, move |window, cx| {
         apply_theme(theme, window, cx);
-        acrylic::init_window_effect(window_effect, window, cx);
+        acrylic::init_window_effect(window_effect::active(cx), window, cx);
         window.set_window_title(tr(language, "设置", "Settings"));
         window.on_window_should_close(cx, |window, _| {
             // Release cleanup clears only the matching owner handle.

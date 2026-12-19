@@ -28,7 +28,7 @@ impl OpacitySlider {
         let events = cx.subscribe_in(
             &state,
             window,
-            move |this, state, event: &SliderEvent, _, cx| {
+            move |this, state, event: &SliderEvent, window, cx| {
                 let raw = state.read(cx).value().start().round() as i32;
                 let opacity = raw.clamp(min, max) as u8;
                 let Some(owner) = this.owner.upgrade() else {
@@ -51,6 +51,14 @@ impl OpacitySlider {
                                 },
                                 cx,
                             );
+                            let saved = owner.window_effect.value.opacity;
+                            if !owner.window_effect.pending && opacity != saved {
+                                state.update(cx, |slider, cx| {
+                                    slider.set_value(f32::from(saved), window, cx);
+                                });
+                                window_effect::preview_opacity(saved, cx);
+                                cx.refresh_windows();
+                            }
                         });
                     }
                 }

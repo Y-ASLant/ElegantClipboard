@@ -4,7 +4,7 @@
 
 ## 构建与验证
 
-使用 Rust 1.100+ 和仓库中的 `Cargo.lock`。Windows 使用 MSVC，macOS 安装 Xcode Command Line Tools，Linux 系统依赖见 [CI 配置](../.github/workflows/gpui.yml)。打包脚本使用 PowerShell 7。
+使用与 [CI](../.github/workflows/gpui.yml) 一致的稳定版 Rust 和仓库中的 `Cargo.lock`。Windows 使用 MSVC，macOS 安装 Xcode Command Line Tools，Linux 按 CI 配置安装系统依赖。打包脚本使用 PowerShell 7。
 
 ```sh
 cargo run -p ElegantClipboard --locked
@@ -20,16 +20,15 @@ cargo run -p ElegantClipboard --locked
 | `just package` | 在 Windows x64 生成 ZIP 和 NSIS 安装包 |
 | `just package-unix` | 在 macOS 生成 DMG，或在 Linux 生成 tar.gz、DEB 和 RPM。Linux 需 `dpkg-dev`、`rpm`。 |
 
-原生窗口冒烟使用独立数据目录，不采集日常剪贴板。以下命令在单独的 PowerShell 会话中运行：
+手动验证原生界面时，先隔离数据目录并关闭自动采集。在单独的 PowerShell 会话运行：
 
 ```powershell
 $env:ELEGANTCLIPBOARD_DATA_DIR = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $env:ELEGANTCLIPBOARD_NO_MONITOR = '1'
-$env:ELEGANTCLIPBOARD_SMOKE_TEST = '1'
 cargo run -p ElegantClipboard --locked
 ```
 
-界面变更须实际操作原生窗口。Windows 的 `history_click_preserves` 测试会启动记事本并移动鼠标，只在隔离交互桌面运行。剪贴板往返示例 `isolated_clipboard_smoke` 会拒绝写入 `WinSta0`，不要并发运行。
+自动启动冒烟可另外设置 `ELEGANTCLIPBOARD_SMOKE_TEST=1`。应用会打开「存储」页并自动退出。关闭自动采集不阻止手动复制；需要验证真实剪贴板读写时，Windows 使用 `isolated_clipboard_smoke`，它拒绝写入 `WinSta0`，且不可并发运行。`history_click_preserves_external_foreground_and_allows_explicit_activation` 会启动记事本并移动鼠标，只在隔离交互桌面运行。
 
 ## 模块边界与维护约束
 
@@ -58,7 +57,7 @@ cargo run -p ElegantClipboard --locked
 - 保留天数和每组数量分别以 `0` 表示不限，仅清理未置顶且未收藏的记录。删除记录先提交数据库，再清理未被引用的受管附件，不能删除外部原件。
 - 旧版兼容基线为 1.2.10。由早期版本升级后导出的 ZIP 可保留额外字段和原生剪贴板格式；导入时恢复历史、分组、媒体及额外原生格式，跳过废弃字段、旧设置和 `staged` 副本，不修改原 ZIP。新版 ZIP 也包含可备份设置。导入和恢复会替换当前数据并重启，移动保存位置才需要空目录。
 - 「存储 → 整理」压缩当前数据库。若程序所在目录与当前保存位置不同，会自动识别 1.2.10 旧库，包括从早期版本升级后保留额外字段或旧分组表的库，无需先导入。确认后一次清理旧库、图片、图标、文件副本、旧配置、日志及旧版程序 `elegant-clipboard.exe`。旧库已清理时，可单独删除旧版程序，不动其他文件。选择「保留」不会改写旧库，也不影响当前库的整理。
-- 新备份使用 v3，恢复兼容 v1–v3。拒绝重复归档路径、超过 10 万项或展开超过 50 GiB 的备份。不要将连接凭据同步到其他设备。
+- 新备份使用 v3，恢复兼容 v1–v3。拒绝重复归档路径、超过 10 万项或展开超过 50 GiB 的备份。
 
 **复制、粘贴与外拖**
 
@@ -88,8 +87,8 @@ cargo run -p ElegantClipboard --locked
 
 1. 用 `pwsh -File scripts/bump-version.ps1 <版本>` 更新工作区版本和锁文件。将用户可见变化写入 [更新日志](CHANGELOG.md)。
 2. 推送 `gpui` 和同一提交上的 `v<版本>` 标签。预览版使用 `X.Y.Z-beta.N`，更新检查区分稳定版与预览版。
-3. [发布工作流](../.github/workflows/release.yml) 校验标签后调用三平台 CI，使用通过测试和启动冒烟的安装包创建草稿。核对六个附件再发布，预览版勾选 **Pre-release**，不标记为最新稳定版。
-4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)会下载 Windows ZIP 并更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)会下载 Windows 安装包并向 `microsoft/winget-pkgs` 提交更新 PR；预览版不更新清单。
+3. [发布工作流](../.github/workflows/release.yml) 校验标签并运行三平台 CI 后创建草稿。核对六个附件再发布。工作流根据标签自动标记预览版。
+4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)向 `microsoft/winget-pkgs` 提交清单 PR。预览版不更新清单。清单更新后再修改 README 的安装说明。
 
 ## 诊断与性能
 

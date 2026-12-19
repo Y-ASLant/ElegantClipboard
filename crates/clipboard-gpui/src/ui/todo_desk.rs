@@ -267,6 +267,8 @@ fn open_todo_desk_note(
             let theme = view.theme;
             window.set_window_title(editor_title(view.language, Some(draft)));
             apply_theme(theme, window, cx);
+            #[cfg(windows)]
+            acrylic::init_window_effect(window_effect::active(cx), window, cx);
             cx.new(|cx| {
                 let handle = window.window_handle();
                 let weak_owner = editor_owner.downgrade();

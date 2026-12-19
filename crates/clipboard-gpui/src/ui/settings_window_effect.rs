@@ -64,7 +64,14 @@ impl SettingsWindowView {
                 .disabled(pending),
         );
 
-        let warning = if !supported {
+        let actual = window_effect::active(cx).effect;
+        let warning = if actual != backend.effect() {
+            Some(tr(
+                language,
+                "Windows 未能应用所选材质，已切换为不透明背景。选择“无”后重新选择材质可重试。",
+                "Windows could not apply the material. Using an opaque background. Choose None and reselect the material to retry.",
+            ).to_owned())
+        } else if !supported {
             let saved = effect_label(language, preference.effect);
             let actual = effect_label(language, backend.effect());
             Some(match language {
@@ -97,7 +104,7 @@ impl SettingsWindowView {
             );
         }
 
-        if backend != WindowEffectBackend::Opaque {
+        if actual != WindowEffect::Opaque {
             let slider = self.window_opacity.state().clone();
             let density = self.window_opacity.displayed(cx).clamp(
                 i32::from(MIN_WINDOW_EFFECT_OPACITY),

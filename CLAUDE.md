@@ -1,10 +1,6 @@
-# CLAUDE.md
-
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 # ElegantClipboard development guide
 
-This branch is a Rust-only GPUI application for Windows, macOS, and Linux. Do not add Tauri, React, TypeScript, Node.js, WebView, or frontend build dependencies.
+ElegantClipboard is a Rust-only GPUI application for Windows, macOS, and Linux. Do not add Tauri, React, TypeScript, Node.js, WebView, or frontend build dependencies.
 
 ## Workspace
 
@@ -16,7 +12,7 @@ This branch is a Rust-only GPUI application for Windows, macOS, and Linux. Do no
 
 Dependency direction is `clipboard-gpui -> clipboard-platform -> clipboard-core`; `clipboard-gpui` also uses `clipboard-core` directly. Core must not depend on GPUI or any OS API. The tray lives in `clipboard-gpui`; the platform crate supplies the OS integration behind it.
 
-Version lives in the root `Cargo.toml` `[workspace.package]` and `Cargo.lock`; release workflows regenerate the checked-in Scoop manifest. Bump it with `scripts/bump-version.ps1`; a release tag must match, e.g. `v2.0.1`.
+Version and distribution steps are in [the release guide](docs/README.md#发布).
 
 ## Runtime shape
 
@@ -44,7 +40,7 @@ Use the component that matches the interaction, not just its appearance. Do not 
 
 ## Commands
 
-Recipes live in the hidden `.justfile`. `just check`, `just test`, and `just build` cover the normal workflow:
+Recipes live in [`.justfile`](.justfile):
 
 ```powershell
 just check    # source-size, rustfmt, cargo check, clippy -D warnings
@@ -61,8 +57,6 @@ cargo test -p clipboard-core --lib file_copy_cleanup --locked
 cargo test -p clipboard-platform --locked hotkey_change_is_acknowledged -- --test-threads=8
 ```
 
-Package only on the matching OS. `just package` builds the Windows x64 ZIP and NSIS installer; `just package-unix` (macOS/Linux only) builds the DMG, or the Linux `.tar.gz`, `.deb`, and `.rpm`. Linux installers need `dpkg-dev` and `rpm`. Do not cross-build a Mac or Linux package from Windows.
-
-CI (`.github/workflows/gpui.yml`) runs the same checks on `windows-latest`, `ubuntu-24.04`, and `macos-15`. Linux tests run under `dbus-run-session -- xvfb-run -a`; the Windows and macOS test steps call `cargo test --workspace --locked` directly.
+Build packages on the matching OS. See [build and verification](docs/README.md#构建与验证) for platform prerequisites, packaging, and isolated smoke tests.
 
 Tests must use isolated temporary data and must not write to the user's real clipboard unless the test explicitly documents and contains that scope.

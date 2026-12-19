@@ -409,28 +409,24 @@ impl ClipboardView {
         match result {
             Ok(preference) => {
                 if preference != self.window_effect.value {
-                    let capabilities =
-                        clipboard_platform::window_effect::WindowEffectCapabilities::current();
-                    let material_changed = capabilities.resolve(preference.effect)
-                        != capabilities.resolve(self.window_effect.value.effect);
-                    self.window_effect.value = preference;
-                    window_effect::record(
-                        preference,
-                        capabilities.resolve(preference.effect).effect(),
-                        cx,
-                    );
-                    if material_changed {
+                    let actual = if preference.effect != self.window_effect.value.effect {
                         self.close_hover_preview("window_material_changed", cx);
-                        acrylic::apply_to_open_windows(preference.effect, window, cx);
-                        // Appearance changes can restore GPUI frame chrome; main stays frameless.
+                        let effect = acrylic::apply_to_open_windows(preference.effect, window, cx);
                         acrylic::suppress_system_caption(window);
-                    }
+                        effect
+                    } else {
+                        window_effect::active(cx).effect
+                    };
+                    self.window_effect.value = preference;
+                    window_effect::record(preference, actual, cx);
                     cx.refresh_windows();
                 }
                 self.is_error = false;
                 cx.notify();
             }
             Err(error) => {
+                window_effect::preview_opacity(self.window_effect.value.opacity, cx);
+                cx.refresh_windows();
                 self.set_feedback_message(format!(
                     "{}: {error}",
                     tr(
