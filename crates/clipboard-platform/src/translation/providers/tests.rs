@@ -136,10 +136,12 @@ fn openai_accepts_base_and_full_chat_endpoints() {
             head.lines()
                 .any(|line| line.eq_ignore_ascii_case("Authorization: Bearer key-for-fixture"))
         );
-        assert!(
-            head.lines()
-                .any(|line| line.eq_ignore_ascii_case("User-Agent: ElegantClipboard/2.0.0"))
-        );
+        assert!(head.lines().any(|line| {
+            line.eq_ignore_ascii_case(concat!(
+                "User-Agent: ElegantClipboard/",
+                env!("CARGO_PKG_VERSION")
+            ))
+        }));
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["model"], "compatible-test-model");
         assert!(
