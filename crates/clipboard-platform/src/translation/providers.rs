@@ -20,6 +20,7 @@ enum LlmRoute<'a> {
 }
 
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
+const CLIENT_USER_AGENT: &str = concat!("ElegantClipboard/", env!("CARGO_PKG_VERSION"));
 
 // Keep the request target, credentials, source text, and server data out of surfaced errors.
 type Result<T, E = TranslationError> = std::result::Result<T, E>;
@@ -92,6 +93,7 @@ fn proxy(mode: ProxyMode, address: &str, endpoint: &Url) -> Result<Option<ureq::
 fn agent(mode: ProxyMode, address: &str, endpoint: &Url) -> Result<Agent> {
     Ok(Agent::config_builder()
         .proxy(proxy(mode, address, endpoint)?)
+        .user_agent(CLIENT_USER_AGENT)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_resolve(Some(Duration::from_secs(15)))
