@@ -189,8 +189,7 @@ impl Playback {
             } else {
                 1 + elapsed.as_millis() / NORMAL.as_millis()
             };
-            if frame.status != ToastTransitionStatus::Present
-                || countdown_tick_due(elapsed, target)
+            if frame.status != ToastTransitionStatus::Present || countdown_tick_due(elapsed, target)
             {
                 window.request_animation_frame();
             }

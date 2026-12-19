@@ -237,18 +237,12 @@ impl Layout {
         } else {
             preference.position
         };
-        let chrome = px(
-            2. * (visual::SPACE_3 + visual::BORDER_WIDTH)
-                + ring
-                + visual::SPACE_2
-                + close_width,
-        );
-        let max_width = px(if detailed {
-            DETAILED_MAX_WIDTH
-        } else {
-            288.
-        })
-        .min(work.size.width - px((EDGE_INSET + SHADOW) * 2.));
+        let chrome = px(2. * (visual::SPACE_3 + visual::BORDER_WIDTH)
+            + ring
+            + visual::SPACE_2
+            + close_width);
+        let max_width = px(if detailed { DETAILED_MAX_WIDTH } else { 288. })
+            .min(work.size.width - px((EDGE_INSET + SHADOW) * 2.));
         ensure!(max_width > chrome, "No room for notification text");
         let style = gpui_kit::TextStyle {
             font_family: cx.theme().font_family.clone(),
