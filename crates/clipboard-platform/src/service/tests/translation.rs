@@ -13,18 +13,21 @@ fn translation_disabled_does_not_send_clipboard_history_or_selection() -> Result
     let database = Database::new(directory.path().join("clipboard.db"))?;
     let history = History::new(&database);
     let row = history.capture("private history fixture")?.unwrap();
+    let endpoint = format!("http://{}/v1", server.local_addr()?);
     SettingsRepository::new(&database).set_batch(&[
-        ("translate_provider", "deeplx"),
-        (
-            "translate_deeplx_endpoint",
-            &format!("http://{}/translate", server.local_addr()?),
-        ),
+        ("translate_provider", "openai"),
+        ("translate_openai_endpoint", &endpoint),
+        ("translate_openai_api_key", "fixture-key"),
+        ("translate_openai_model", "fixture-model"),
+        ("translate_selection_enabled", "true"),
+        ("translate_selection_shortcut", "Ctrl+Alt+T"),
         ("translate_proxy_mode", "none"),
     ])?;
     drop(history);
     drop(database);
 
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
+    assert_eq!(service.initial_translation.openai.endpoint, endpoint);
     for (id, source) in [
         (1, TranslationSource::History(row)),
         (2, TranslationSource::Selection((0, 0))),

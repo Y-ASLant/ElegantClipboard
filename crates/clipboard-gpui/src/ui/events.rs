@@ -322,8 +322,9 @@ impl ClipboardView {
             }
             Event::DiagnosticsEnabledSaved(result) => self.apply_diagnostics_enabled_saved(result),
             Event::RunAsAdminSaved(result) => self.apply_run_as_admin_saved(result),
+            Event::AutoCheckUpdateSaved(result) => self.apply_auto_check_update_saved(result),
             Event::UpdateChecked(result) => self.apply_update_checked(result, cx),
-            Event::UpdateDownloaded(result) => self.apply_update_downloaded(result, cx),
+            Event::UpdateDownload(task, event) => self.apply_update_download(&task, event, cx),
             Event::UpdateInstallStarted(result) => self.apply_update_install_started(result, cx),
             Event::MonitorTypesSaved(result) => self.apply_monitor_types_saved(result),
             Event::CaptureFormatsSaved(result) => self.apply_capture_formats_saved(result),

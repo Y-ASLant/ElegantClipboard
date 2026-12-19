@@ -125,6 +125,10 @@ impl ClipboardView {
                         TrayCommand::Settings => {
                             this.open_settings_window(SettingsPage::General, cx)
                         }
+                        TrayCommand::CheckUpdate => {
+                            this.open_settings_window(SettingsPage::About, cx);
+                            this.start_update_check(cx);
+                        }
                         TrayCommand::Restart => this.restart_application(window, cx),
                         TrayCommand::Quit => this.request_app_exit(window, cx),
                     },

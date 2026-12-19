@@ -7,6 +7,17 @@ use super::{
 };
 use crate::{credentials::Profile, http_proxy::ProxyMode};
 
+const OBSOLETE_CREDENTIALS: &[&str] = &[
+    "translate_deeplx_endpoint",
+    "translate_google_api_key",
+    "translate_baidu_app_id",
+    "translate_baidu_secret_key",
+];
+const DISABLED_FLAGS: &[(&str, &str)] = &[
+    ("plugin_translate_enabled", "false"),
+    ("translate_enabled", "false"),
+];
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct LlmConfig {
     pub endpoint: String,
@@ -22,10 +33,6 @@ pub struct TranslationConfig {
     pub automatic: bool,
     pub source_language: TranslationLanguage,
     pub target_language: TranslationLanguage,
-    pub deeplx_endpoint: String,
-    pub google_api_key: String,
-    pub baidu_app_id: String,
-    pub baidu_secret_key: String,
     pub openai: LlmConfig,
     pub openai_responses: LlmConfig,
     pub anthropic: LlmConfig,
@@ -40,14 +47,10 @@ impl Default for TranslationConfig {
         Self {
             enabled: false,
             record_translation: false,
-            provider: TranslationProvider::Microsoft,
+            provider: TranslationProvider::Llm(LlmProtocol::ChatCompletions),
             automatic: true,
             source_language: TranslationLanguage::Auto,
             target_language: TranslationLanguage::Chinese,
-            deeplx_endpoint: String::new(),
-            google_api_key: String::new(),
-            baidu_app_id: String::new(),
-            baidu_secret_key: String::new(),
             openai: LlmConfig::default(),
             openai_responses: LlmConfig::default(),
             anthropic: LlmConfig::default(),
@@ -80,8 +83,7 @@ impl TranslationConfig {
         let provider_key = get("translate_provider")?;
         let provider = TranslationProvider::ALL
             .into_iter()
-            .find(|provider| provider.key() == provider_key)
-            .unwrap_or(TranslationProvider::Microsoft);
+            .find(|provider| provider.key() == provider_key);
         let source_language = TranslationLanguage::from_code(&get("translate_source_language")?);
         let target_language = TranslationLanguage::from_code(&get("translate_target_language")?)
             .filter(|lang| *lang != TranslationLanguage::Auto);
@@ -95,17 +97,17 @@ impl TranslationConfig {
             String::new()
         };
         let mut secrets = Profile::Translation.load(repo)?;
+        // 降级版本可能只写回已移除的凭据，也必须触发明文清理和账户停用。
+        for key in OBSOLETE_CREDENTIALS {
+            secrets.get(key)?;
+        }
         let mut config = Self {
-            enabled,
+            enabled: enabled && provider.is_some(),
             record_translation: get_bool("translate_record_translation")?,
-            provider,
+            provider: provider.unwrap_or(TranslationProvider::Llm(LlmProtocol::ChatCompletions)),
             automatic,
             source_language: source_language.unwrap_or(TranslationLanguage::Auto),
             target_language: target_language.unwrap_or(TranslationLanguage::Chinese),
-            deeplx_endpoint: secrets.get("translate_deeplx_endpoint")?,
-            google_api_key: secrets.get("translate_google_api_key")?,
-            baidu_app_id: secrets.get("translate_baidu_app_id")?,
-            baidu_secret_key: secrets.get("translate_baidu_secret_key")?,
             openai: LlmConfig {
                 endpoint: secrets.get("translate_openai_endpoint")?,
                 api_key: secrets.get("translate_openai_api_key")?,
@@ -130,32 +132,26 @@ impl TranslationConfig {
             proxy_url: secrets.get("translate_proxy_url")?,
             selection_shortcut,
         };
+        // Never apply an old provider's consent to a different saved account.
+        let unsupported = enabled && provider.is_none();
         if secrets.legacy() {
-            // A legacy save made after migration may select a different
-            // provider. Do not use its enable flags with the sealed account.
-            let public: &[(&str, &str)] = if secrets.has_record() {
+            let public = if unsupported || secrets.has_record() {
                 config.enabled = false;
-                &[
-                    ("plugin_translate_enabled", "false"),
-                    ("translate_enabled", "false"),
-                ]
+                DISABLED_FLAGS
             } else {
                 &[]
             };
-            Profile::Translation.save(repo, &config.credentials(), public, &[])?;
+            Profile::Translation.save(repo, &config.credentials(), public, OBSOLETE_CREDENTIALS)?;
             repo.checkpoint()?;
+        } else if unsupported {
+            repo.set_batch(DISABLED_FLAGS)?;
         }
         Ok(config)
     }
 
-    // Treat the entire endpoint as sensitive: DeepLX tokens can be path
-    // segments, and changing a provider URL redirects its API key.
-    fn credentials(&self) -> [(&'static str, &str); 13] {
+    // Treat the entire endpoint as sensitive: changing a provider URL redirects its API key.
+    fn credentials(&self) -> [(&'static str, &str); 9] {
         [
-            ("translate_deeplx_endpoint", self.deeplx_endpoint.trim()),
-            ("translate_google_api_key", self.google_api_key.trim()),
-            ("translate_baidu_app_id", self.baidu_app_id.trim()),
-            ("translate_baidu_secret_key", self.baidu_secret_key.trim()),
             ("translate_openai_endpoint", self.openai.endpoint.trim()),
             ("translate_openai_api_key", self.openai.api_key.trim()),
             (
@@ -216,7 +212,7 @@ impl TranslationConfig {
                 ),
                 ("translate_selection_shortcut", selection_shortcut),
             ],
-            &[],
+            OBSOLETE_CREDENTIALS,
         )
     }
 

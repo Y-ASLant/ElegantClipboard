@@ -121,13 +121,8 @@ impl SettingsWindowView {
             ])
             .disabled(saving),
         ];
-        let provider_fields: &[Field] = match form.provider {
-            TranslationProvider::Microsoft | TranslationProvider::GoogleFree => &[],
-            TranslationProvider::GoogleApi => &[Field::GoogleApiKey],
-            TranslationProvider::Baidu => &[Field::BaiduAppId, Field::BaiduSecretKey],
-            TranslationProvider::DeepLx => &[Field::DeepLxEndpoint],
-            TranslationProvider::Llm(protocol) => &Field::llm(protocol),
-        };
+        let TranslationProvider::Llm(protocol) = form.provider;
+        let provider_fields = Field::llm(protocol);
         // Provider changes can reuse a row index. Retain the input per credential
         // so a field can never inherit another credential's setter or text.
         items.extend(provider_fields.iter().map(|&field| match field {
@@ -230,10 +225,9 @@ impl SettingsWindowView {
                     .aria_label(label)
                     .disabled(options.is_disabled())
                     .map(|input| field.size_control(input, options.layout()))
-                    .when(
-                        matches!(field, Field::Endpoint(_) | Field::DeepLxEndpoint),
-                        |input| input.content_type(InputContentType::Url),
-                    )
+                    .when(matches!(field, Field::Endpoint(_)), |input| {
+                        input.content_type(InputContentType::Url)
+                    })
                     .when(field.masked(), |input| {
                         input.content_type(InputContentType::Password)
                     })

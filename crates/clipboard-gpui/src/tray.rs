@@ -19,6 +19,7 @@ pub enum TrayCommand {
     TogglePause,
     ToggleShortcuts,
     Settings,
+    CheckUpdate,
     Restart,
     Quit,
 }
@@ -51,6 +52,7 @@ pub fn create(sender: async_channel::Sender<TrayCommand>, state: MenuState) -> R
             "toggle-pause" => Some(TrayCommand::TogglePause),
             "toggle-shortcuts" => Some(TrayCommand::ToggleShortcuts),
             "settings" => Some(TrayCommand::Settings),
+            "check-update" => Some(TrayCommand::CheckUpdate),
             "restart" => Some(TrayCommand::Restart),
             "quit" => Some(TrayCommand::Quit),
             _ => None,
@@ -167,6 +169,12 @@ fn create_menu(state: MenuState) -> Result<Menu> {
             None,
         ),
         &MenuItem::with_id("settings", label("设置", "Settings"), true, None),
+        &MenuItem::with_id(
+            "check-update",
+            label("检查更新", "Check for updates"),
+            true,
+            None,
+        ),
         &MenuItem::with_id(
             "restart",
             label("重启程序", "Restart application"),

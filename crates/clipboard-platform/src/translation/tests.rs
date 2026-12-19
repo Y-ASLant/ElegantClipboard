@@ -54,7 +54,7 @@ fn legacy_enable_flags_and_shortcut_are_independent() -> anyhow::Result<()> {
         ("translate_language_mode", "manual"),
         ("translate_source_language", "ja"),
         ("translate_target_language", "en"),
-        ("translate_provider", "google_free"),
+        ("translate_provider", "openai"),
     ])?;
     let config = TranslationConfig::load(&repo)?;
     assert!(!config.enabled);
@@ -62,7 +62,6 @@ fn legacy_enable_flags_and_shortcut_are_independent() -> anyhow::Result<()> {
     assert!(!config.automatic);
     assert_eq!(config.source_language, TranslationLanguage::Japanese);
     assert_eq!(config.target_language, TranslationLanguage::English);
-    assert_eq!(config.provider, TranslationProvider::GoogleFree);
 
     repo.set_batch(&[
         ("plugin_translate_enabled", "true"),
@@ -77,12 +76,79 @@ fn legacy_enable_flags_and_shortcut_are_independent() -> anyhow::Result<()> {
 }
 
 #[test]
+fn unsupported_provider_never_activates_a_saved_llm_account() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&db);
+    let saved = TranslationConfig {
+        openai: LlmConfig {
+            api_key: "inactive-key".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    saved.save(&repo)?;
+    for provider in [
+        "microsoft",
+        "google_free",
+        "google_api",
+        "baidu",
+        "deeplx",
+        "unknown",
+        "",
+    ] {
+        repo.set_batch(&[
+            ("translate_provider", provider),
+            ("plugin_translate_enabled", "true"),
+            ("translate_enabled", "true"),
+        ])?;
+        let config = TranslationConfig::load(&repo)?;
+        assert!(!config.enabled, "{provider}");
+        assert_eq!(config.openai.api_key, saved.openai.api_key);
+        repo.set("translate_provider", "openai")?;
+        assert!(!TranslationConfig::load(&repo)?.enabled);
+    }
+    Ok(())
+}
+
+#[test]
+fn obsolete_plaintext_alone_triggers_cleanup_and_blocks_downgrade_reactivation()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&db);
+    let obsolete = [
+        ("translate_google_api_key", "old-key"),
+        ("translate_deeplx_endpoint", "https://example.org/old-token"),
+        ("translate_baidu_app_id", "old-id"),
+        ("translate_baidu_secret_key", "old-secret"),
+    ];
+    repo.set_batch(&obsolete)?;
+    TranslationConfig::load(&repo)?;
+    for (key, _) in obsolete {
+        assert!(repo.get(key)?.is_none(), "{key}");
+    }
+    let mut config = TranslationConfig::default();
+    config.openai.api_key = "saved-key".into();
+    config.save(&repo)?;
+    repo.set_batch(&[
+        ("translate_google_api_key", "downgrade-key"),
+        ("plugin_translate_enabled", "true"),
+        ("translate_enabled", "true"),
+    ])?;
+    assert!(TranslationConfig::load(&repo)? == config);
+    assert!(repo.get("translate_google_api_key")?.is_none());
+    assert!(!TranslationConfig::load(&repo)?.enabled);
+    Ok(())
+}
+
+#[test]
 fn drafts_persist_but_invalid_enable_never_overwrites_saved_settings() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Database::new(dir.path().join("settings.db"))?;
     let repo = SettingsRepository::new(&db);
     let mut draft = TranslationConfig {
-        provider: TranslationProvider::DeepLx,
+        provider: TranslationProvider::Llm(LlmProtocol::ChatCompletions),
         proxy: ProxyMode::None,
         ..TranslationConfig::default()
     };
@@ -91,14 +157,17 @@ fn drafts_persist_but_invalid_enable_never_overwrites_saved_settings() -> anyhow
     draft.record_translation = true;
     assert_eq!(
         draft.save(&repo).unwrap_err().downcast_ref(),
-        Some(&TranslationError::MissingEndpoint)
+        Some(&TranslationError::MissingCredentials)
     );
     let saved = TranslationConfig::load(&repo)?;
     assert!(!saved.enabled);
     assert!(!saved.record_translation);
 
-    draft.provider = TranslationProvider::Microsoft;
-    draft.deeplx_endpoint = "not an endpoint".into();
+    draft.openai = LlmConfig {
+        endpoint: "https://example.org/v1".into(),
+        api_key: "fixture-key".into(),
+        model: "fixture-model".into(),
+    };
     draft.selection_shortcut = "Ctrl+Alt+T".into();
     draft.save(&repo)?;
     let saved = TranslationConfig::load(&repo)?;
@@ -162,13 +231,6 @@ fn migration_seals_provider_urls_and_keys_without_discarding_inactive_providers(
     let repo = SettingsRepository::new(&db);
     let fields = [
         (
-            "translate_deeplx_endpoint",
-            "https://deeplx.example.org/token-in-path/translate",
-        ),
-        ("translate_google_api_key", "private-google"),
-        ("translate_baidu_app_id", "private-app-id"),
-        ("translate_baidu_secret_key", "private-baidu"),
-        (
             "translate_openai_endpoint",
             "https://chat.example.org/?token=private-chat",
         ),
@@ -208,11 +270,8 @@ fn migration_seals_provider_urls_and_keys_without_discarding_inactive_providers(
     );
     let mut reopened = TranslationConfig::load(&repo)?;
     assert!(reopened == migrated);
-    assert_eq!(reopened.deeplx_endpoint, fields[0].1);
-    assert_eq!(reopened.baidu_secret_key, fields[3].1);
-    assert_eq!(reopened.proxy_url, fields[12].1);
+    assert_eq!(reopened.proxy_url, fields[8].1);
     reopened.openai.api_key = "a".repeat(8_192);
-    reopened.google_api_key.clear();
     reopened.save(&repo)?;
     assert!(TranslationConfig::load(&repo)? == reopened);
     assert!(migrated.check_credentials(&repo).is_err());
@@ -257,9 +316,13 @@ fn gemini_model_cannot_rewrite_paths_or_silently_disagree_with_endpoint() {
 #[test]
 fn malformed_endpoint_errors_never_report_url_credentials() {
     let config = TranslationConfig {
-        provider: TranslationProvider::DeepLx,
+        provider: TranslationProvider::Llm(LlmProtocol::ChatCompletions),
         proxy: ProxyMode::None,
-        deeplx_endpoint: "https://private-user:private-password@example.com/translate".into(),
+        openai: LlmConfig {
+            endpoint: "https://private-user:private-password@example.com/translate".into(),
+            api_key: "private-key".into(),
+            model: "private-model".into(),
+        },
         ..TranslationConfig::default()
     };
     let error = config.translate("private-source").err().unwrap();

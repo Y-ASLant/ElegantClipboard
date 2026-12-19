@@ -440,8 +440,11 @@ impl Worker {
                     Event::RunAsAdminSaved,
                 );
             }
+            Command::SetAutoCheckUpdate(enabled) => {
+                return self.handle_set_auto_check_update(enabled);
+            }
             Command::CheckUpdate => return self.handle_check_update(),
-            Command::DownloadUpdate(release) => return self.handle_download_update(release),
+            Command::DownloadUpdate(task) => return self.handle_download_update(task),
             Command::InstallUpdate(path) => return self.handle_install_update(path),
             Command::SetAppFilter(preference) => return self.handle_set_app_filter(preference),
             Command::SetWindowEffect(preference) => {

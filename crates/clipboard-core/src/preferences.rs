@@ -61,6 +61,7 @@ const SEQUENCE_HOTKEY_KEY: &str = "gpui_sequence_paste_hotkey";
 const BATCH_HOTKEY_KEY: &str = "gpui_batch_mode_hotkey";
 const DIAGNOSTICS_KEY: &str = "gpui_diagnostics_enabled";
 const RUN_AS_ADMIN_KEY: &str = "gpui_run_as_admin";
+const AUTO_CHECK_UPDATE_KEY: &str = "gpui_auto_check_update";
 
 pub struct Preferences {
     repository: SettingsRepository,
@@ -514,6 +515,15 @@ impl Preferences {
 
     pub fn set_run_as_admin(&self, enabled: bool) -> Result<()> {
         self.set_bool_pref(RUN_AS_ADMIN_KEY, enabled)
+    }
+
+    /// 启动后自动检查更新，默认开启。
+    pub fn auto_check_update(&self) -> Result<bool> {
+        self.bool_pref(AUTO_CHECK_UPDATE_KEY, true)
+    }
+
+    pub fn set_auto_check_update(&self, enabled: bool) -> Result<()> {
+        self.set_bool_pref(AUTO_CHECK_UPDATE_KEY, enabled)
     }
 
     /// 序列粘贴推进键（决策 0004）；空串表示停用。默认 Ctrl+Shift+G。

@@ -70,6 +70,7 @@ const BACKUP_KEYS: &[&str] = &[
     BATCH_HOTKEY_KEY,
     DIAGNOSTICS_KEY,
     RUN_AS_ADMIN_KEY,
+    AUTO_CHECK_UPDATE_KEY,
 ];
 
 pub(crate) fn prune_non_gpui_settings(connection: &Connection) -> Result<()> {

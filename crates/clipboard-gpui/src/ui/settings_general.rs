@@ -197,10 +197,27 @@ impl SettingsWindowView {
                 ),
             )
             .disabled(state.autostart.pending);
+        let auto_check_update = self
+            .setting(
+                ("启动后自动检查更新", "Check for updates on startup"),
+                self.owner_switch(
+                    |owner| owner.auto_check_update.value,
+                    |owner, enabled, cx| {
+                        owner.save_pending(
+                            |owner| &mut owner.auto_check_update,
+                            true,
+                            enabled,
+                            Command::SetAutoCheckUpdate,
+                            cx,
+                        );
+                    },
+                ),
+            )
+            .disabled(state.auto_check_update.pending);
         #[cfg(windows)]
-        return vec![autostart, self.run_as_admin_item(state)];
+        return vec![autostart, auto_check_update, self.run_as_admin_item(state)];
         #[cfg(not(windows))]
-        vec![autostart]
+        vec![autostart, auto_check_update]
     }
 
     #[cfg(windows)]

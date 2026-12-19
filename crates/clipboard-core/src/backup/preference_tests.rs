@@ -131,6 +131,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
         },
         diagnostics_enabled: true,
         run_as_admin: cfg!(windows),
+        auto_check_update: false,
         onboarding_completed: true,
     };
     preferences.set_theme(expected.theme)?;
@@ -172,6 +173,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     preferences.set_window_effect(expected.window_effect)?;
     preferences.set_diagnostics_enabled(expected.diagnostics_enabled)?;
     preferences.set_run_as_admin(expected.run_as_admin)?;
+    preferences.set_auto_check_update(expected.auto_check_update)?;
     preferences.set_onboarding_completed()?;
 
     // Both a saved size and disabling size persistence must survive a backup.

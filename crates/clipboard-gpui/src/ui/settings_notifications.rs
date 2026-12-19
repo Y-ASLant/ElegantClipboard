@@ -131,7 +131,6 @@ impl SettingsWindowView {
                 &mut p.translation
             }),
             (("待办提醒", "TODO reminders"), |p| &mut p.reminders),
-            #[cfg(windows)]
             (("版本更新", "App updates"), |p| &mut p.updates),
             (("其他操作结果", "Other operation results"), |p| {
                 &mut p.activity

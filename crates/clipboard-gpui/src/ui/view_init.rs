@@ -226,6 +226,7 @@ impl ClipboardView {
             diagnostics.set_enabled(diagnostics_enabled);
         }
         let run_as_admin = service.initial_preferences.run_as_admin;
+        let auto_check_update = service.initial_preferences.auto_check_update;
         #[cfg(windows)]
         let is_admin = clipboard_platform::elevation::is_elevated().unwrap_or(false);
         let monitor_types = service.initial_preferences.monitor_types;
@@ -507,6 +508,7 @@ impl ClipboardView {
             diagnostics_enabled: PendingPref::new(diagnostics_enabled),
             diagnostics: startup.diagnostics.clone(),
             run_as_admin: PendingPref::new(run_as_admin),
+            auto_check_update: PendingPref::new(auto_check_update),
             #[cfg(windows)]
             is_admin,
             update_check: UpdateCheck::Idle,
@@ -550,6 +552,7 @@ impl ClipboardView {
             card_drag_scroll_task: None,
             window_size_task: None,
         };
+        view.schedule_startup_update_check(cx);
         view.refresh_global_shortcuts(&mut startup_errors);
         if !startup_errors.is_empty() {
             view.set_feedback_message(startup_errors.join("；"));

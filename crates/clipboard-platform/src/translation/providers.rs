@@ -1,10 +1,9 @@
 use std::time::Duration;
 
-use md5::{Digest, Md5};
 use serde::Serialize;
 use serde_json::Value;
 use ureq::{Agent, http};
-use url::{Url, form_urlencoded};
+use url::Url;
 
 use super::{
     MAX_TRANSLATION_BYTES, TranslationConfig, TranslationError, TranslationLanguage,
@@ -20,17 +19,7 @@ enum LlmRoute<'a> {
     Models,
 }
 
-const EDGE_AUTH: &str = "https://edge.microsoft.com/translate/auth";
-const EDGE_TRANSLATE: &str = "https://api-edge.cognitive.microsofttranslator.com/translate";
-const EDGE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
-const GOOGLE_FREE: &str = "https://translate.googleapis.com/translate_a/single";
-const GOOGLE_API: &str = "https://translation.googleapis.com/language/translate/v2";
-const BAIDU: &str = "https://fanyi-api.baidu.com/api/trans/vip/translate";
-const GOOGLE_FREE_BYTES: usize = 2_000;
-const BAIDU_BYTES: usize = 6_000;
-const GOOGLE_API_CHARACTERS: usize = 5_000;
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
-const MAX_TOKEN_BYTES: u64 = 8 * 1024;
 
 // Keep the request target, credentials, source text, and server data out of surfaced errors.
 type Result<T, E = TranslationError> = std::result::Result<T, E>;
@@ -48,106 +37,30 @@ pub(super) fn translate(
     from: TranslationLanguage,
     to: TranslationLanguage,
 ) -> Result<String> {
-    use TranslationProvider::{Baidu, DeepLx, GoogleApi, GoogleFree, Llm, Microsoft};
+    let TranslationProvider::Llm(protocol) = config.provider;
 
-    check_size(config.provider, text)?;
+    check_size(text)?;
     let endpoint = endpoint(config)?;
     let translation_agent = agent(config.proxy, &config.proxy_url, &endpoint)?;
-    let request = match config.provider {
-        Microsoft => {
-            let auth = Url::parse(EDGE_AUTH).expect("static Edge auth URL");
-            let request = request(http::Method::GET, &auth)
-                .header(http::header::USER_AGENT, EDGE_USER_AGENT)
-                .body(Vec::new())
-                .map_err(|_| TranslationError::InvalidEndpoint)?;
-            let raw = receive(
-                &agent(config.proxy, &config.proxy_url, &auth)?,
-                request,
-                MAX_TOKEN_BYTES,
-            )?;
-            let token = std::str::from_utf8(&raw)
-                .map_err(|_| TranslationError::InvalidResponse)?
-                .trim();
-            if token.len() < 20 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
-                return Err(TranslationError::InvalidResponse);
-            }
-            microsoft_request(endpoint, text, from, to, token)?
-        }
-        GoogleFree => google_free_request(endpoint, text, from, to)?,
-        GoogleApi => google_api_request(endpoint, text, from, to, config.google_api_key.trim())?,
-        Baidu => {
-            let salt = chrono::Utc::now().timestamp_millis().to_string();
-            baidu_request(
-                endpoint,
-                text,
-                from,
-                to,
-                config.baidu_app_id.trim(),
-                config.baidu_secret_key.trim(),
-                &salt,
-            )?
-        }
-        DeepLx => deeplx_request(endpoint, text, from, to)?,
-        Llm(protocol) => protocol.request(config.llm(protocol), &endpoint, text, from, to)?,
-    };
+    let request = protocol.request(config.llm(protocol), &endpoint, text, from, to)?;
     let data = receive(&translation_agent, request, MAX_RESPONSE_BYTES)?;
     parse_translation(config.provider, &data)
 }
 
-fn check_size(provider: TranslationProvider, text: &str) -> Result<()> {
-    let byte_limit = match provider {
-        // Worst-case percent encoding is 3x, leaving room for the rest of the URL on GET.
-        TranslationProvider::GoogleFree => GOOGLE_FREE_BYTES,
-        TranslationProvider::Baidu => BAIDU_BYTES,
-        _ => MAX_TRANSLATION_BYTES,
-    };
-    if text.len() > byte_limit {
+fn check_size(text: &str) -> Result<()> {
+    if text.len() > MAX_TRANSLATION_BYTES {
         return Err(TranslationError::TooLong {
-            limit: byte_limit,
+            limit: MAX_TRANSLATION_BYTES,
             bytes: true,
-        });
-    }
-    if provider == TranslationProvider::GoogleApi
-        && text.len() > GOOGLE_API_CHARACTERS
-        && text.chars().take(GOOGLE_API_CHARACTERS + 1).count() > GOOGLE_API_CHARACTERS
-    {
-        return Err(TranslationError::TooLong {
-            limit: GOOGLE_API_CHARACTERS,
-            bytes: false,
         });
     }
     Ok(())
 }
 
 fn endpoint(config: &TranslationConfig) -> Result<Url> {
-    use TranslationProvider::{Baidu, DeepLx, GoogleApi, GoogleFree, Llm, Microsoft};
-
-    let fixed = match config.provider {
-        Microsoft => EDGE_TRANSLATE,
-        GoogleFree => GOOGLE_FREE,
-        GoogleApi => {
-            require(config.google_api_key.trim())?;
-            GOOGLE_API
-        }
-        Baidu => {
-            require(config.baidu_app_id.trim())?;
-            require(config.baidu_secret_key.trim())?;
-            BAIDU
-        }
-        DeepLx => return custom_endpoint(config.deeplx_endpoint.trim()),
-        Llm(protocol) => {
-            let llm = config.llm(protocol);
-            return protocol.url_for(&llm.endpoint, &llm.api_key, LlmRoute::Translate(&llm.model));
-        }
-    };
-    Ok(Url::parse(fixed).expect("static translation endpoint"))
-}
-
-fn require(value: &str) -> Result<()> {
-    if value.is_empty() {
-        return Err(TranslationError::MissingCredentials);
-    }
-    Ok(())
+    let TranslationProvider::Llm(protocol) = config.provider;
+    let llm = config.llm(protocol);
+    protocol.url_for(&llm.endpoint, &llm.api_key, LlmRoute::Translate(&llm.model))
 }
 
 fn custom_endpoint(raw: &str) -> Result<Url> {
@@ -241,235 +154,14 @@ fn chinese_code(lang: TranslationLanguage, chinese: &'static str) -> &'static st
     }
 }
 
-fn microsoft_request(
-    mut endpoint: Url,
-    text: &str,
-    from: TranslationLanguage,
-    to: TranslationLanguage,
-    token: &str,
-) -> Result<Request> {
-    #[derive(Serialize)]
-    struct Text<'a> {
-        #[serde(rename = "Text")]
-        text: &'a str,
-    }
-    endpoint
-        .query_pairs_mut()
-        .append_pair("api-version", "3.0")
-        .append_pair("to", chinese_code(to, "zh-Hans"));
-    if from != TranslationLanguage::Auto {
-        endpoint
-            .query_pairs_mut()
-            .append_pair("from", chinese_code(from, "zh-Hans"));
-    }
-    json_request(
-        request(http::Method::POST, &endpoint)
-            .header(http::header::AUTHORIZATION, bearer(token)?)
-            .header(http::header::USER_AGENT, EDGE_USER_AGENT),
-        [Text { text }],
-    )
-}
-
-fn google_free_request(
-    mut endpoint: Url,
-    text: &str,
-    from: TranslationLanguage,
-    to: TranslationLanguage,
-) -> Result<Request> {
-    endpoint.query_pairs_mut().extend_pairs([
-        ("client", "gtx"),
-        ("sl", chinese_code(from, "zh-CN")),
-        ("tl", chinese_code(to, "zh-CN")),
-        ("dt", "t"),
-        ("q", text),
-    ]);
-    request(http::Method::GET, &endpoint)
-        .body(Vec::new())
-        .map_err(|_| TranslationError::InvalidEndpoint)
-}
-
-fn google_api_request(
-    mut endpoint: Url,
-    text: &str,
-    from: TranslationLanguage,
-    to: TranslationLanguage,
-    api_key: &str,
-) -> Result<Request> {
-    #[derive(Serialize)]
-    struct Body<'a> {
-        q: &'a str,
-        target: &'static str,
-        format: &'static str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        source: Option<&'static str>,
-    }
-    endpoint.query_pairs_mut().append_pair("key", api_key);
-    json_request(
-        request(http::Method::POST, &endpoint),
-        Body {
-            q: text,
-            target: chinese_code(to, "zh-CN"),
-            format: "text",
-            source: (from != TranslationLanguage::Auto).then(|| chinese_code(from, "zh-CN")),
-        },
-    )
-}
-
-fn baidu_code(lang: TranslationLanguage) -> &'static str {
-    use TranslationLanguage::*;
-    match lang {
-        Japanese => "jp",
-        Korean => "kor",
-        French => "fra",
-        Vietnamese => "vie",
-        Spanish => "spa",
-        Arabic => "ara",
-        _ => lang.code(),
-    }
-}
-
-fn baidu_request(
-    endpoint: Url,
-    text: &str,
-    from: TranslationLanguage,
-    to: TranslationLanguage,
-    app_id: &str,
-    secret_key: &str,
-    salt: &str,
-) -> Result<Request> {
-    let mut digest = Md5::new();
-    for part in [app_id, text, salt, secret_key] {
-        digest.update(part.as_bytes());
-    }
-    let digest = digest.finalize();
-    let mut signature = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        signature.push(b"0123456789abcdef"[(byte >> 4) as usize] as char);
-        signature.push(b"0123456789abcdef"[(byte & 0xf) as usize] as char);
-    }
-    let body = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs([
-            ("q", text),
-            ("from", baidu_code(from)),
-            ("to", baidu_code(to)),
-            ("appid", app_id),
-            ("salt", salt),
-            ("sign", signature.as_str()),
-        ])
-        .finish()
-        .into_bytes();
-    request(http::Method::POST, &endpoint)
-        .header(
-            http::header::CONTENT_TYPE,
-            "application/x-www-form-urlencoded",
-        )
-        .body(body)
-        .map_err(|_| TranslationError::InvalidEndpoint)
-}
-
-fn deeplx_code(lang: TranslationLanguage) -> &'static str {
-    use TranslationLanguage::*;
-    match lang {
-        Auto => "",
-        Chinese => "ZH",
-        English => "EN",
-        Japanese => "JA",
-        Korean => "KO",
-        Thai => "TH",
-        French => "FR",
-        German => "DE",
-        Russian => "RU",
-        Vietnamese => "VI",
-        Spanish => "ES",
-        Portuguese => "PT",
-        Arabic => "AR",
-        Italian => "IT",
-    }
-}
-
-fn deeplx_request(
-    endpoint: Url,
-    text: &str,
-    from: TranslationLanguage,
-    to: TranslationLanguage,
-) -> Result<Request> {
-    #[derive(Serialize)]
-    struct Body<'a> {
-        text: &'a str,
-        source_lang: &'static str,
-        target_lang: &'static str,
-    }
-    json_request(
-        request(http::Method::POST, &endpoint),
-        Body {
-            text,
-            source_lang: deeplx_code(from),
-            target_lang: deeplx_code(to),
-        },
-    )
-}
-
 fn parse_translation(provider: TranslationProvider, bytes: &[u8]) -> Result<String> {
-    use TranslationProvider::{Baidu, DeepLx, GoogleApi, GoogleFree, Llm, Microsoft};
+    let TranslationProvider::Llm(protocol) = provider;
     let mut value: Value =
         serde_json::from_slice(bytes).map_err(|_| TranslationError::InvalidResponse)?;
     if value.get("error").is_some_and(|error| !error.is_null()) {
         return Err(TranslationError::Rejected);
     }
-    let text = match provider {
-        Microsoft => take_text(&mut value, "/0/translations/0/text")?,
-        GoogleApi => take_text(&mut value, "/data/translations/0/translatedText")?,
-        GoogleFree => {
-            let segments = value
-                .get(0)
-                .and_then(Value::as_array)
-                .ok_or(TranslationError::InvalidResponse)?;
-            let mut text = String::new();
-            for segment in segments {
-                match segment.get(0) {
-                    Some(Value::String(part)) => text.push_str(part),
-                    // The API may append a segment with a null translation for metadata.
-                    Some(Value::Null) => (),
-                    _ => return Err(TranslationError::InvalidResponse),
-                }
-            }
-            text
-        }
-        Baidu => {
-            if value.get("error_code").is_some() {
-                return Err(TranslationError::Rejected);
-            }
-            let results = value
-                .get("trans_result")
-                .and_then(Value::as_array)
-                .ok_or(TranslationError::InvalidResponse)?;
-            let mut text = String::new();
-            for (index, line) in results.iter().enumerate() {
-                if index != 0 {
-                    text.push('\n');
-                }
-                text.push_str(
-                    line.get("dst")
-                        .and_then(Value::as_str)
-                        .ok_or(TranslationError::InvalidResponse)?,
-                );
-            }
-            text
-        }
-        DeepLx => {
-            if let Some(code) = value.get("code") {
-                let code = code.as_u64().ok_or(TranslationError::InvalidResponse)?;
-                if !(200..300).contains(&code) {
-                    return Err(TranslationError::Rejected);
-                }
-            }
-            match take_text(&mut value, "/data") {
-                Ok(data) if !data.trim().is_empty() => data,
-                _ => take_text(&mut value, "/alternatives/0")?,
-            }
-        }
-        Llm(protocol) => protocol.translation(&mut value)?,
-    };
+    let text = protocol.translation(&mut value)?;
     if text.trim().is_empty() {
         return Err(TranslationError::InvalidResponse);
     }

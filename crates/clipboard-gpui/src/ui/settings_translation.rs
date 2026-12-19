@@ -14,10 +14,6 @@ mod models;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
-    DeepLxEndpoint,
-    GoogleApiKey,
-    BaiduAppId,
-    BaiduSecretKey,
     Endpoint(LlmProtocol),
     ApiKey(LlmProtocol),
     Model(LlmProtocol),
@@ -34,28 +30,16 @@ impl Field {
     }
 
     fn all() -> impl Iterator<Item = Self> {
-        let common = [
-            Self::DeepLxEndpoint,
-            Self::GoogleApiKey,
-            Self::BaiduAppId,
-            Self::BaiduSecretKey,
-            Self::ProxyUrl,
-        ];
-        let models = TranslationProvider::ALL
-            .into_iter()
-            .filter_map(|provider| match provider {
-                TranslationProvider::Llm(protocol) => Some(Self::llm(protocol)),
-                _ => None,
-            });
+        let common = [Self::ProxyUrl];
+        let models = TranslationProvider::ALL.into_iter().map(|provider| {
+            let TranslationProvider::Llm(protocol) = provider;
+            Self::llm(protocol)
+        });
         common.into_iter().chain(models.flatten())
     }
 
     fn saved(self, config: &TranslationConfig) -> &str {
         match self {
-            Self::DeepLxEndpoint => &config.deeplx_endpoint,
-            Self::GoogleApiKey => &config.google_api_key,
-            Self::BaiduAppId => &config.baidu_app_id,
-            Self::BaiduSecretKey => &config.baidu_secret_key,
             Self::Endpoint(protocol) => &config.llm(protocol).endpoint,
             Self::ApiKey(protocol) => &config.llm(protocol).api_key,
             Self::Model(protocol) => &config.llm(protocol).model,
@@ -65,10 +49,6 @@ impl Field {
 
     fn label(self) -> SettingLabel {
         match self {
-            Self::DeepLxEndpoint => ("DeepLX 接口地址", "DeepLX endpoint"),
-            Self::GoogleApiKey => ("Google API 密钥", "Google API key"),
-            Self::BaiduAppId => ("百度应用 ID", "Baidu App ID"),
-            Self::BaiduSecretKey => ("百度密钥", "Baidu secret key"),
             Self::Endpoint(_) => ("接口地址", "API endpoint"),
             Self::ApiKey(_) => ("API 密钥", "API key"),
             Self::Model(_) => ("模型", "Model"),
@@ -78,10 +58,6 @@ impl Field {
 
     fn placeholder(self) -> &'static str {
         match self {
-            Self::DeepLxEndpoint => "http://localhost:1188/translate",
-            Self::GoogleApiKey => "AIza…",
-            Self::BaiduAppId => "20240101…",
-            Self::BaiduSecretKey => "Secret Key",
             Self::Endpoint(protocol) => protocol.default_endpoint(),
             Self::ApiKey(LlmProtocol::Anthropic) => "sk-ant-…",
             Self::ApiKey(LlmProtocol::Gemini) => "AIza…",
@@ -102,32 +78,21 @@ impl Field {
     }
 
     fn is_api_key(self) -> bool {
-        matches!(
-            self,
-            Self::GoogleApiKey | Self::BaiduSecretKey | Self::ApiKey(_)
-        )
+        matches!(self, Self::ApiKey(_))
     }
 
     fn masked(self) -> bool {
-        self.is_api_key() || matches!(self, Self::BaiduAppId | Self::ProxyUrl)
+        self.is_api_key() || matches!(self, Self::ProxyUrl)
     }
 }
 
-fn provider_label(provider: TranslationProvider, language: LanguagePreference) -> &'static str {
-    match provider {
-        TranslationProvider::Microsoft => tr(language, "微软翻译", "Microsoft Translator"),
-        TranslationProvider::GoogleFree => {
-            tr(language, "谷歌翻译（免费）", "Google Translate (free)")
-        }
-        TranslationProvider::GoogleApi => tr(language, "谷歌翻译（API）", "Google Translate (API)"),
-        TranslationProvider::Baidu => tr(language, "百度翻译", "Baidu Translate"),
-        TranslationProvider::DeepLx => "DeepLX",
-        TranslationProvider::Llm(protocol) => match protocol {
-            LlmProtocol::ChatCompletions => "OpenAI Chat Completions",
-            LlmProtocol::Responses => "OpenAI Responses",
-            LlmProtocol::Anthropic => "Anthropic Messages",
-            LlmProtocol::Gemini => "Gemini generateContent",
-        },
+fn provider_label(provider: TranslationProvider) -> &'static str {
+    let TranslationProvider::Llm(protocol) = provider;
+    match protocol {
+        LlmProtocol::ChatCompletions => "OpenAI Chat Completions",
+        LlmProtocol::Responses => "OpenAI Responses",
+        LlmProtocol::Anthropic => "Anthropic Messages",
+        LlmProtocol::Gemini => "Gemini generateContent",
     }
 }
 
@@ -195,15 +160,15 @@ impl SearchableListItem for ChoiceItem {
 pub(super) type ChoiceSelect = SelectState<ChoiceList<ChoiceItem>>;
 
 pub(super) fn provider_key(provider: TranslationProvider) -> &'static str {
-    provider_label(provider, LanguagePreference::English)
+    provider_label(provider)
 }
 
-pub(super) fn provider_items(language: LanguagePreference) -> Vec<ChoiceItem> {
+pub(super) fn provider_items() -> Vec<ChoiceItem> {
     TranslationProvider::ALL
         .into_iter()
         .map(|provider| ChoiceItem {
             value: provider_key(provider).into(),
-            label: provider_label(provider, language).into(),
+            label: provider_label(provider).into(),
         })
         .collect()
 }
@@ -263,12 +228,8 @@ impl TranslationForm {
                 (field, (input, change))
             })
             .collect();
-        let provider_select = Self::bind_select(
-            provider_items(language),
-            provider_key(config.provider),
-            window,
-            cx,
-        );
+        let provider_select =
+            Self::bind_select(provider_items(), provider_key(config.provider), window, cx);
         let source_select = Self::bind_select(
             language_items(&SOURCES, language),
             config.source_language.code(),
@@ -396,7 +357,7 @@ impl TranslationForm {
         let target = self.target.code();
         if rebuild {
             self.provider_select.update(cx, |select, cx| {
-                select.set_items(ChoiceList::new(provider_items(language)), window, cx);
+                select.set_items(ChoiceList::new(provider_items()), window, cx);
             });
             self.source_select.update(cx, |select, cx| {
                 select.set_items(
@@ -488,10 +449,6 @@ impl TranslationForm {
             automatic: self.automatic,
             source_language: self.source,
             target_language: self.target,
-            deeplx_endpoint: text(Field::DeepLxEndpoint),
-            google_api_key: text(Field::GoogleApiKey),
-            baidu_app_id: text(Field::BaiduAppId),
-            baidu_secret_key: text(Field::BaiduSecretKey),
             openai: llm(LlmProtocol::ChatCompletions),
             openai_responses: llm(LlmProtocol::Responses),
             anthropic: llm(LlmProtocol::Anthropic),

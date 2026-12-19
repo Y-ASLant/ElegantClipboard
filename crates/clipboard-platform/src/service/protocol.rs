@@ -1,6 +1,7 @@
 use super::{DataSizeInfo, LegacyInstallation, TranslationCommand, TranslationEvent};
+use crate::source_app;
+use crate::update::{DownloadEvent, DownloadTask, UpdateStatus};
 use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
-use crate::{source_app, update::ReleaseInfo};
 use anyhow::Result;
 use clipboard_core::{
     ContentCategory, DeletionOutcome, NativeFormatCapture, PreviewContent, TextTransform, Todo,
@@ -17,7 +18,7 @@ use clipboard_core::{
     },
     retention::RetentionPolicy,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 /// 按格式粘贴的目标格式（富文本条目）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,19 +350,13 @@ pub enum Command {
     SetDiagnosticsEnabled(bool),
     /// 以管理员身份启动；仅 Windows 生效。
     SetRunAsAdmin(bool),
+    SetAutoCheckUpdate(bool),
     /// 检查 GitHub Releases 是否有新版本。
     CheckUpdate,
     /// 下载 `CheckUpdate` 发现的安装包到数据目录。
-    DownloadUpdate(ReleaseInfo),
+    DownloadUpdate(Arc<DownloadTask>),
     /// 启动已下载的安装器（仅 Windows）。
     InstallUpdate(PathBuf),
-}
-
-/// `CheckUpdate` 的结果：已最新或发现新版本。
-#[derive(Debug, Clone)]
-pub enum UpdateStatus {
-    Current,
-    Available(ReleaseInfo),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -548,8 +543,9 @@ pub enum Event {
     FontsSaved(Result<FontPreference, String>),
     DiagnosticsEnabledSaved(Result<bool, String>),
     RunAsAdminSaved(Result<bool, String>),
+    AutoCheckUpdateSaved(Result<bool, String>),
     UpdateChecked(Result<UpdateStatus, String>),
-    UpdateDownloaded(Result<PathBuf, String>),
+    UpdateDownload(Arc<DownloadTask>, DownloadEvent),
     UpdateInstallStarted(Result<(), String>),
     LanguageSaved(Result<LanguagePreference, String>),
     GlobalShortcutsEnabledSaved(Result<bool, String>),

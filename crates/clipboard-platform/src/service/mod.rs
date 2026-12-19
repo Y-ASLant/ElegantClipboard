@@ -33,7 +33,7 @@ mod translation;
 mod watcher;
 mod worker;
 
-pub use crate::update::ReleaseInfo;
+pub use crate::update::{ReleaseInfo, UpdateStatus};
 pub use data::{
     DataSizeInfo, InstanceBusy, import_legacy_backup_data, resolve_data_directory,
     restore_backup_data, show_existing_instance,
@@ -46,7 +46,7 @@ pub use data_directory::{
 pub use lifecycle::Service;
 pub use protocol::{
     CapturedClipboard, Command, CopyFormat, CopyMode, CopyPurpose, Event, FailureKind,
-    LegacyMigrationStatus, ResetApplicationScope, UpdateStatus,
+    LegacyMigrationStatus, ResetApplicationScope,
 };
 pub use translation::{TranslationCommand, TranslationEvent, TranslationSource};
 

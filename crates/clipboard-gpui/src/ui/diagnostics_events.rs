@@ -15,6 +15,18 @@ impl ClipboardView {
         true
     }
 
+    pub(super) fn apply_auto_check_update_saved(&mut self, result: Result<bool, String>) -> bool {
+        self.acknowledge_save(
+            result,
+            |this| &mut this.auto_check_update,
+            (
+                "保存自动检查更新设置失败",
+                "Failed to save update check setting",
+            ),
+        );
+        true
+    }
+
     pub(super) fn apply_run_as_admin_saved(&mut self, result: Result<bool, String>) -> bool {
         let notice = match result.as_ref() {
             Ok(true) => Some((

@@ -45,6 +45,7 @@ pub struct PreferenceSnapshot {
     pub window_effect: WindowEffectPreference,
     pub diagnostics_enabled: bool,
     pub run_as_admin: bool,
+    pub auto_check_update: bool,
     pub onboarding_completed: bool,
 }
 
@@ -91,6 +92,7 @@ impl Preferences {
             window_effect: self.window_effect()?,
             diagnostics_enabled: self.diagnostics_enabled()?,
             run_as_admin: self.run_as_admin()?,
+            auto_check_update: self.auto_check_update()?,
             onboarding_completed: self.onboarding_completed()?,
         })
     }

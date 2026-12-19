@@ -9,8 +9,7 @@ pub enum ProjectLink {
     Author,
     Repository,
     Issues,
-    /// 发布页。非 Windows 的「检查更新」打开它；Windows 走应用内更新，变体只为匹配完整。
-    #[cfg_attr(windows, expect(dead_code, reason = "Windows checks updates in-app"))]
+    /// 发布页；检查更新失败或非 Windows 查看新版本时打开。
     Releases,
 }
 

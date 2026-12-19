@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     http_proxy::ProxyMode,
-    translation::TranslationConfig,
+    translation::{LlmConfig, TranslationConfig},
     webdav::{WebDavConfig, WebDavConnection},
 };
 use clipboard_core::database::Database;
@@ -91,7 +91,10 @@ fn downgrade_saves_cannot_reactivate_sealed_accounts_or_leave_plaintext() -> Res
     dav.auto_sync = false;
     dav.save(&repo)?;
     let translation = TranslationConfig {
-        google_api_key: "sealed-key".into(),
+        openai: LlmConfig {
+            api_key: "sealed-key".into(),
+            ..LlmConfig::default()
+        },
         ..TranslationConfig::default()
     };
     translation.save(&repo)?;
@@ -104,7 +107,7 @@ fn downgrade_saves_cannot_reactivate_sealed_accounts_or_leave_plaintext() -> Res
         ("webdav_password", "other-password"),
         ("plugin_translate_enabled", "true"),
         ("translate_enabled", "true"),
-        ("translate_google_api_key", "other-key"),
+        ("translate_openai_api_key", "other-key"),
     ])?;
 
     dav.legacy_warning = true;
@@ -112,7 +115,7 @@ fn downgrade_saves_cannot_reactivate_sealed_accounts_or_leave_plaintext() -> Res
         assert!(WebDavConfig::load(&repo)? == dav);
         assert!(TranslationConfig::load(&repo)? == translation);
     }
-    for key in ["webdav_url", "webdav_password", "translate_google_api_key"] {
+    for key in ["webdav_url", "webdav_password", "translate_openai_api_key"] {
         assert!(repo.get(key)?.is_none());
     }
     Ok(())
@@ -268,7 +271,10 @@ fn tampered_substituted_or_missing_keys_never_revert_to_plaintext() -> Result<()
     config.save(&a)?;
     assert_ne!(a.get(slot)?.unwrap(), record);
     let translation = TranslationConfig {
-        google_api_key: "private-google".into(),
+        openai: LlmConfig {
+            api_key: "private-openai".into(),
+            ..LlmConfig::default()
+        },
         ..TranslationConfig::default()
     };
     translation.save(&a)?;
@@ -313,7 +319,10 @@ fn disabled_draft_and_reset_do_not_reuse_credentials() -> Result<()> {
     config.encryption_passphrase.clear();
     assert!(config.save(&repo).is_err());
     let translated = TranslationConfig {
-        google_api_key: "translation-only".into(),
+        openai: LlmConfig {
+            api_key: "translation-only".into(),
+            ..LlmConfig::default()
+        },
         ..TranslationConfig::default()
     };
     translated.save(&repo)?;

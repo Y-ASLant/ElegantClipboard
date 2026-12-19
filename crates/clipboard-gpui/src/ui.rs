@@ -505,6 +505,7 @@ struct ClipboardView {
     diagnostics_enabled: PendingPref<bool>,
     diagnostics: Option<std::sync::Arc<crate::diagnostics::Diagnostics>>,
     run_as_admin: PendingPref<bool>,
+    auto_check_update: PendingPref<bool>,
     #[cfg(windows)]
     is_admin: bool,
     update_check: UpdateCheck,
