@@ -1,7 +1,7 @@
 //! A single nonactivating desktop window, independent of the clipboard panel.
 mod motion;
 
-use crate::{native::window as native_window, popup_geometry::EDGE_INSET, visual};
+use crate::{native::window as native_window, popup_geometry::EDGE_INSET, ui::Button, visual};
 use anyhow::{Context as _, Result, ensure};
 use clipboard_core::preferences::{
     NotificationCorner, NotificationPosition, NotificationPreference, NotificationStyle,
@@ -10,7 +10,7 @@ use clipboard_platform::external_drag;
 use gpui_kit::{
     assets::IconName,
     base::Toast,
-    component::{ActiveTheme, Icon, progress::ProgressCircle},
+    component::{ActiveTheme, Icon, Sizable, button::ButtonVariants, progress::ProgressCircle},
     prelude::FluentBuilder,
     *,
 };
@@ -57,7 +57,7 @@ pub(super) fn show(
         let result = match layout {
             Ok(layout) => {
                 let duration = Duration::from_secs(u64::from(preference.duration_secs));
-                present(layout, title, &message, duration, generation, cx).await
+                present(layout, &message, duration, generation, cx).await
             }
             Err(error) => Err(error),
         };
@@ -82,7 +82,6 @@ pub(super) fn show(
 
 async fn present(
     layout: Layout,
-    title: &'static str,
     message: &SharedString,
     duration: Duration,
     generation: u64,
@@ -96,7 +95,6 @@ async fn present(
                 window.remove_window();
                 return false;
             };
-            popup.title = title;
             popup.message = message.clone();
             playback.renew(generation, duration, window, cx);
             cx.notify();
@@ -109,7 +107,6 @@ async fn present(
 
     let popup = Popup {
         layout,
-        title,
         message: message.clone(),
         playback: None,
     };
@@ -181,13 +178,15 @@ async fn present(
 
 struct Popup {
     layout: Layout,
-    title: &'static str,
     message: SharedString,
     playback: Option<motion::Playback>,
 }
 
 const SHADOW: f32 = visual::SPACE_6;
 const RING: f32 = 26.;
+const CLOSE_WIDTH: f32 = 28.;
+const DETAILED_MIN_WIDTH: f32 = 360.;
+const DETAILED_MAX_WIDTH: f32 = 520.;
 const RING_STROKE: f32 = 2.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -224,12 +223,32 @@ impl Layout {
         let detailed = preference.style == NotificationStyle::Detailed;
         let font_size = cx.theme().font_size;
         let line_height = (font_size * 1.5).ceil();
-        let lines = if detailed { 4 } else { 2 };
+        let lines = 2;
+        let ring = RING;
+        let close_width = if detailed && !preference.mouse_passthrough {
+            CLOSE_WIDTH + visual::SPACE_2
+        } else {
+            0.
+        };
 
-        // Size the native hit area to this message, not to four potential lines.
-        let chrome = px(2. * (visual::SPACE_3 + visual::BORDER_WIDTH) + RING + visual::SPACE_2);
-        let max_width = px(if detailed { 356. } else { 288. })
-            .min(work.size.width - px((EDGE_INSET + SHADOW) * 2.));
+        // Detailed notifications use a wide, top-centered summary strip.
+        let position = if detailed {
+            NotificationPosition::TopCenter
+        } else {
+            preference.position
+        };
+        let chrome = px(
+            2. * (visual::SPACE_3 + visual::BORDER_WIDTH)
+                + ring
+                + visual::SPACE_2
+                + close_width,
+        );
+        let max_width = px(if detailed {
+            DETAILED_MAX_WIDTH
+        } else {
+            288.
+        })
+        .min(work.size.width - px((EDGE_INSET + SHADOW) * 2.));
         ensure!(max_width > chrome, "No room for notification text");
         let style = gpui_kit::TextStyle {
             font_family: cx.theme().font_family.clone(),
@@ -242,7 +261,11 @@ impl Layout {
             Some(max_width - chrome),
             Some(lines),
         )?;
-        let mut width = if detailed { max_width } else { chrome };
+        let mut width = if detailed {
+            px(DETAILED_MIN_WIDTH).min(max_width)
+        } else {
+            chrome
+        };
         let mut rows = 0;
         for line in &text {
             width = width.max(chrome + line.width().ceil());
@@ -253,22 +276,18 @@ impl Layout {
         } else {
             visual::SPACE_2
         });
-        let header = if detailed {
-            line_height + px(visual::SPACE_1)
-        } else {
-            px(0.)
-        };
+        let header = px(0.);
         let preferred = size(
             width.min(max_width) + px(SHADOW * 2.),
             (line_height * rows.clamp(1, lines) as f32 + header).max(px(RING))
                 + (padding_y + px(visual::BORDER_WIDTH + SHADOW)) * 2.,
         );
-        let bounds = popup_bounds(work, preferred, preference.position)?;
+        let bounds = popup_bounds(work, preferred, position)?;
         Ok(Self {
             display_id: display.id(),
             bounds,
             scale,
-            position: preference.position,
+            position,
             corner_radius: preference.corner_radius,
             mouse_passthrough: preference.mouse_passthrough,
             detailed,
@@ -402,48 +421,51 @@ impl Render for Popup {
                     ),
             );
         let text = div()
+            .flex_1()
             .min_w_0()
+            .whitespace_normal()
+            .line_clamp(layout.lines)
+            .text_ellipsis()
+            .child(self.message.clone());
+        let toast = Toast::new("desktop-notice")
+            .transition_status(frame.status)
             .flex()
-            .flex_col()
-            .gap(px(visual::SPACE_1))
-            .when(layout.detailed, |this| {
-                this.child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(self.title),
-                )
+            .items_center()
+            .size_full()
+            .gap(px(visual::SPACE_2))
+            .px(px(visual::SPACE_3))
+            .py(layout.padding_y)
+            .rounded(radius)
+            .border(px(visual::BORDER_WIDTH))
+            .border_color(if framed { theme.popover } else { theme.border })
+            .bg(theme.popover)
+            .when(!framed, |toast| {
+                toast.shadow(visual::notification_shadow(theme.is_dark()))
             })
-            .child(
-                div()
-                    .whitespace_normal()
-                    .line_clamp(layout.lines)
-                    .text_ellipsis()
-                    .child(self.message.clone()),
-            );
-        host.when(!framed, |host| host.p(px(SHADOW))).child(
-            Toast::new("desktop-notice")
-                .transition_status(frame.status)
-                .flex()
-                .items_center()
-                .size_full()
-                .gap(px(visual::SPACE_2))
-                .px(px(visual::SPACE_3))
-                .py(layout.padding_y)
-                .rounded(radius)
-                .border(px(visual::BORDER_WIDTH))
-                .border_color(if framed { theme.popover } else { theme.border })
-                .bg(theme.popover)
-                .when(!framed, |toast| {
-                    toast.shadow(visual::notification_shadow(theme.is_dark()))
-                })
-                .font_family(theme.font_family.clone())
-                .text_size(theme.font_size)
-                .line_height(layout.line_height)
-                .text_color(theme.popover_foreground)
-                .child(countdown)
-                .child(text),
-        )
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size)
+            .line_height(layout.line_height)
+            .text_color(theme.popover_foreground)
+            .child(countdown)
+            .child(text);
+        let toast = if layout.detailed && !layout.mouse_passthrough {
+            toast.child(
+                Button::new("desktop-notice-close")
+                    .ghost()
+                    .small()
+                    .w(px(CLOSE_WIDTH))
+                    .h(px(CLOSE_WIDTH))
+                    .px(px(0.))
+                    .flex_none()
+                    .label("×")
+                    .on_click(cx.listener(|_, _, window, _| {
+                        window.remove_window();
+                    })),
+            )
+        } else {
+            toast
+        };
+        host.when(!framed, |host| host.p(px(SHADOW))).child(toast)
     }
 }
 
