@@ -7,6 +7,7 @@ use crate::native::window::NotificationMotion;
 use anyhow::Result;
 use gpui_kit::{Context, Task, Window, base::ToastTransitionStatus};
 use std::{
+    cell::Cell,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -17,6 +18,7 @@ const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 pub(super) struct Surface {
     window: NotificationMotion,
     travel: (f32, f32),
+    last_frame: Cell<Option<(i32, i32, u8)>>,
     pub native_frame: bool,
 }
 
@@ -43,6 +45,7 @@ impl Surface {
         let surface = Self {
             window: NotificationMotion::new(handle)?,
             travel: (x, y),
+            last_frame: Cell::new(None),
             native_frame,
         };
         if !reduced {
@@ -53,8 +56,17 @@ impl Surface {
 
     fn place(&self, opacity: f32) -> Result<()> {
         let offset = |travel: f32| (travel * (1. - opacity)).round() as i32;
-        self.window
-            .apply(offset(self.travel.0), offset(self.travel.1), opacity)
+        let frame = (
+            offset(self.travel.0),
+            offset(self.travel.1),
+            (opacity.clamp(0., 1.) * 255.).round() as u8,
+        );
+        if self.last_frame.get() == Some(frame) {
+            return Ok(());
+        }
+        self.window.apply(frame.0, frame.1, opacity)?;
+        self.last_frame.set(Some(frame));
+        Ok(())
     }
 }
 
@@ -167,9 +179,9 @@ impl Playback {
         let now = Instant::now();
         let mut frame = self.clock.at(now);
         if !self.clock.reduced && frame.remaining > 0. {
-            window.request_animation_frame();
-            // ProgressCircle interpolates over NORMAL. Give it the next
-            // endpoint instead of restarting its transition on every paint.
+            // ProgressCircle requests frames while its value transition is
+            // active. Request only the boundary frame for the next endpoint;
+            // stationary notifications no longer redraw at 60 FPS.
             let elapsed = now.duration_since(self.clock.started);
             let steps = self.clock.duration.as_millis() / NORMAL.as_millis();
             let target = if elapsed < STEP {
@@ -177,6 +189,11 @@ impl Playback {
             } else {
                 1 + elapsed.as_millis() / NORMAL.as_millis()
             };
+            if frame.status != ToastTransitionStatus::Present
+                || countdown_tick_due(elapsed, target)
+            {
+                window.request_animation_frame();
+            }
             frame.remaining = steps.saturating_sub(target) as f32 / steps as f32;
         }
         frame
@@ -209,6 +226,15 @@ impl Clock {
             remaining,
         }
     }
+}
+
+fn countdown_tick_due(elapsed: Duration, target: u128) -> bool {
+    let next_target = if target == 0 {
+        STEP
+    } else {
+        NORMAL.mul_f32(target as f32)
+    };
+    elapsed.saturating_add(STEP) >= next_target
 }
 
 #[cfg(test)]
@@ -259,5 +285,12 @@ mod tests {
         assert_eq!(sample(1000).remaining, 0.5);
         assert_eq!(sample(1999).opacity, 1.);
         assert_eq!(sample(2000).remaining, 0.);
+    }
+
+    #[test]
+    fn stationary_countdown_requests_only_its_next_endpoint_frame() {
+        assert!(!super::countdown_tick_due(Duration::from_millis(300), 2));
+        assert!(super::countdown_tick_due(Duration::from_millis(390), 2));
+        assert!(super::countdown_tick_due(Duration::from_millis(5), 0));
     }
 }

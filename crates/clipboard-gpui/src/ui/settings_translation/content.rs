@@ -75,50 +75,51 @@ impl SettingsWindowView {
         let proxy = form.proxy;
         let set_proxy = Self::change_translation_draft(cx, |form, value| form.proxy = value);
         let mut items = vec![
-            SettingItem::render(move |options, _, cx| {
-                settings_form(options)
-                    .child(
-                        settings_field().label(provider_label_text).child(
-                            form_control(Select::new(&provider_select), options.size())
-                                .w_full()
-                                .min_w_0()
-                                .disabled(options.is_disabled())
-                                .accessibility_label(provider_label_text)
-                                .empty(move |_, _| {
-                                    list_surface::search_empty(tr(
-                                        language,
-                                        "没有匹配的服务",
-                                        "No matching providers",
-                                    ))
-                                })
-                                .search_placeholder(tr(language, "搜索服务", "Search providers")),
-                        ),
-                    )
-                    .child(
-                        settings_field()
-                            .label(tr(language, "代理模式", "Proxy mode"))
-                            .child(segments(
-                                "settings-translation-proxy",
-                                [ProxyMode::System, ProxyMode::None, ProxyMode::Custom]
-                                    .map(|mode| (mode, proxy_label(mode, language))),
-                                proxy,
-                                options.is_disabled(),
-                                cx,
-                                set_proxy.clone(),
-                            )),
-                    )
+            SettingItem::render(move |options, _, _| {
+                settings_form(options).child(
+                    settings_field().label(provider_label_text).child(
+                        form_control(Select::new(&provider_select), options.size())
+                            .w_full()
+                            .min_w_0()
+                            .disabled(options.is_disabled())
+                            .accessibility_label(provider_label_text)
+                            .empty(move |_, _| {
+                                list_surface::search_empty(tr(
+                                    language,
+                                    "没有匹配的服务",
+                                    "No matching providers",
+                                ))
+                            })
+                            .search_placeholder(tr(language, "搜索服务", "Search providers")),
+                    ),
+                )
             })
             .keywords([
                 "翻译服务",
                 "Translation provider",
-                "代理模式",
-                "Proxy mode",
                 "OpenAI Chat Completions",
                 "OpenAI Responses",
                 "Anthropic Messages",
                 "Claude",
                 "Gemini generateContent",
             ])
+            .disabled(saving),
+            SettingItem::render(move |options, _, cx| {
+                settings_form(options).child(
+                    settings_field()
+                        .label(tr(language, "代理模式", "Proxy mode"))
+                        .child(segments(
+                            "settings-translation-proxy",
+                            [ProxyMode::System, ProxyMode::None, ProxyMode::Custom]
+                                .map(|mode| (mode, proxy_label(mode, language))),
+                            proxy,
+                            options.is_disabled(),
+                            cx,
+                            set_proxy.clone(),
+                        )),
+                )
+            })
+            .keywords(["代理模式", "Proxy mode"])
             .disabled(saving),
         ];
         let TranslationProvider::Llm(protocol) = form.provider;

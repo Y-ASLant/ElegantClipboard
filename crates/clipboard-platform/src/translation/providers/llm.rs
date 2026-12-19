@@ -8,7 +8,8 @@ use serde::Serialize;
 impl LlmProtocol {
     pub fn default_endpoint(self) -> &'static str {
         match self {
-            Self::ChatCompletions | Self::Responses => "https://api.openai.com/v1",
+            Self::ChatCompletions => "https://api.deepseek.com/v1",
+            Self::Responses => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1",
         }
