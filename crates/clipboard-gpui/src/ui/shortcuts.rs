@@ -14,7 +14,8 @@ impl ClipboardView {
     }
 
     pub(super) fn set_global_shortcuts_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.global_shortcuts,
             self.can_toggle_global_shortcuts(),
             enabled,
@@ -33,7 +34,8 @@ impl ClipboardView {
         cx: &mut Context<Self>,
     ) -> bool {
         let previous = self.global_shortcuts.value;
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.global_shortcuts,
             (
@@ -145,7 +147,8 @@ impl ClipboardView {
     pub(super) fn select_batch_hotkey(&mut self, shortcut: String, cx: &mut Context<Self>) {
         match normalize_paste_shortcut(&shortcut) {
             Ok(shortcut) => {
-                self.save_pending(
+                SettingsController::save_pending(
+                    self,
                     |this| &mut this.batch_hotkey,
                     true,
                     shortcut,

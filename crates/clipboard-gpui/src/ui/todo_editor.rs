@@ -46,7 +46,7 @@ impl ClipboardView {
             || self.editor.id.is_some()
             || self.editor_window.is_some()
             || self.todo_draft.is_some()
-            || matches!(self.update_check, UpdateCheck::Installing)
+            || matches!(self.update_controller.state, UpdateCheck::Installing)
     }
 
     pub(super) fn open_todo_editor(

@@ -109,6 +109,7 @@ pub struct Group {
 }
 
 /// 剪贴板条目仓库（读写分离）
+#[derive(Clone)]
 pub struct ClipboardRepository {
     write_conn: Arc<Mutex<Connection>>,
     read_conn: Arc<Mutex<Connection>>,

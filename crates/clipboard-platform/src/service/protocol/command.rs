@@ -1,14 +1,10 @@
-use super::{DataSizeInfo, LegacyInstallation, TranslationCommand, TranslationEvent};
+use super::super::{LegacyInstallation, TranslationCommand};
+use super::types::{CopyMode, CopyPurpose, ResetApplicationScope};
 use crate::source_app;
-use crate::update::{DownloadEvent, DownloadTask, UpdateStatus};
-use crate::webdav::{WebDavAction, WebDavConfig, WebDavReport};
-use anyhow::Result;
+use crate::update::DownloadTask;
+use crate::webdav::{WebDavAction, WebDavConfig};
 use clipboard_core::{
-    ContentCategory, DeletionOutcome, NativeFormatCapture, PreviewContent, TextTransform, Todo,
-    TodoDeskNote, TodoReminder, TodoStatus,
-    backup::BackupReport,
-    database::{ClipboardItem, Group},
-    legacy_migration::LegacyMigrationReport,
+    ContentCategory, NativeFormatCapture, TodoStatus,
     preferences::{
         AppFilterPreference, AudioPreference, CaptureFormatPreference, CardCornerPreference,
         CornerRadiusPreference, DedupStrategy, DisplayPreference, FontPreference, HotkeyPreference,
@@ -19,83 +15,6 @@ use clipboard_core::{
     retention::RetentionPolicy,
 };
 use std::{path::PathBuf, sync::Arc};
-
-/// 按格式粘贴的目标格式（富文本条目）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyFormat {
-    Html,
-    Rtf,
-}
-
-/// 选择写入剪贴板的内容集合；各平台负责实际写入。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyMode {
-    Original,
-    PlainText,
-    Paths,
-    Files,
-    /// 单一富文本格式；缺少该格式时报错，不降级。
-    Html,
-    Rtf,
-    Transform(TextTransform),
-}
-
-impl From<CopyFormat> for CopyMode {
-    fn from(format: CopyFormat) -> Self {
-        match format {
-            CopyFormat::Html => Self::Html,
-            CopyFormat::Rtf => Self::Rtf,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyPurpose {
-    Copy,
-    Paste { request_id: u64 },
-}
-
-impl CopyPurpose {
-    pub fn request_id(self) -> Option<u64> {
-        match self {
-            Self::Copy => None,
-            Self::Paste { request_id } => Some(request_id),
-        }
-    }
-}
-
-/// 重置应用弹窗勾选项。默认勾选设置与保存位置，历史需用户显式勾选。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResetApplicationScope {
-    pub settings: bool,
-    pub data_location: bool,
-    pub history: bool,
-}
-
-impl Default for ResetApplicationScope {
-    fn default() -> Self {
-        Self::recommended()
-    }
-}
-
-impl ResetApplicationScope {
-    pub const fn recommended() -> Self {
-        Self {
-            settings: true,
-            data_location: true,
-            history: false,
-        }
-    }
-
-    pub const fn any(self) -> bool {
-        self.settings || self.data_location || self.history
-    }
-
-    pub const fn needs_restart(self) -> bool {
-        self.settings || self.data_location
-    }
-}
-
 pub enum Command {
     Query {
         search: String,
@@ -399,7 +318,7 @@ pub enum FailureKind {
 }
 
 impl Command {
-    pub(super) fn failure_kind(&self) -> Option<FailureKind> {
+    pub(crate) fn failure_kind(&self) -> Option<FailureKind> {
         match self {
             Self::PrepareExternalDrag { .. }
             | Self::Capture(_)
@@ -459,176 +378,4 @@ impl Command {
             _ => Some(FailureKind::Other),
         }
     }
-}
-
-pub enum Event {
-    ExternalDragPrepared {
-        token: u64,
-        result: Result<crate::external_drag::PreparedExternalDrag, String>,
-    },
-    ShowWindow,
-    Groups(Vec<Group>),
-    GroupCreated(Result<Group, String>),
-    GroupReordered {
-        from: i64,
-        result: Result<(), String>,
-    },
-    GroupRenamed(Result<Group, String>),
-    GroupDeleted(Result<usize, String>),
-    ItemMoved {
-        id: i64,
-        result: Result<(), String>,
-    },
-    Snapshot {
-        items: Vec<ClipboardItem>,
-        total: i64,
-        offset: i64,
-        structural: bool,
-        all_page: Option<(Vec<ClipboardItem>, i64)>,
-        generation: u64,
-    },
-    HistorySources {
-        generation: u64,
-        result: Result<Vec<clipboard_core::HistorySource>, String>,
-    },
-    Status(String),
-    ClipboardCaptured,
-    Copied {
-        id: i64,
-        purpose: CopyPurpose,
-        clipboard_sequence: u32,
-        warning: Option<String>,
-    },
-    Merged {
-        purpose: CopyPurpose,
-        clipboard_sequence: u32,
-        item_count: usize,
-    },
-    Reordered {
-        from: i64,
-        generation: u64,
-        result: Result<(), String>,
-    },
-    Preview {
-        id: i64,
-        generation: u64,
-        result: Result<PreviewContent, String>,
-    },
-    HoverPreview {
-        id: i64,
-        generation: u64,
-        result: Result<PreviewContent, String>,
-    },
-    TextEdited {
-        id: i64,
-        generation: u64,
-        result: Result<Option<String>, String>,
-    },
-    SavedAs {
-        id: i64,
-        result: Result<PathBuf, String>,
-    },
-    ItemDeleted {
-        id: i64,
-        outcome: DeletionOutcome,
-    },
-    HistoryCleared(Result<DeletionOutcome, String>),
-    AllHistoryCleared(Result<DeletionOutcome, String>),
-    BatchDeleted(Result<DeletionOutcome, String>),
-    Paused(bool),
-    ThemeSaved(Result<ThemePreference, String>),
-    ThemeColorSaved(Result<ThemeColor, String>),
-    CornerRadiusSaved(Result<CornerRadiusPreference, String>),
-    CardCornerSaved(Result<CardCornerPreference, String>),
-    FontsSaved(Result<FontPreference, String>),
-    DiagnosticsEnabledSaved(Result<bool, String>),
-    RunAsAdminSaved(Result<bool, String>),
-    AutoCheckUpdateSaved(Result<bool, String>),
-    UpdateChecked(Result<UpdateStatus, String>),
-    UpdateDownload(Arc<DownloadTask>, DownloadEvent),
-    UpdateInstallStarted(Result<(), String>),
-    LanguageSaved(Result<LanguagePreference, String>),
-    GlobalShortcutsEnabledSaved(Result<bool, String>),
-    HotkeySaved(Result<HotkeyPreference, String>),
-    PanelKeyboardCaptureSaved(Result<bool, String>),
-    WindowSizeSaved(Result<WindowSizePreference, String>),
-    PersistWindowSizeSaved(Result<bool, String>),
-    AutoResetStateSaved(Result<bool, String>),
-    DragAutoHideSaved(Result<bool, String>),
-    SearchAutoFocusSaved(Result<bool, String>),
-    SearchAutoClearSaved(Result<bool, String>),
-    PasteCloseWindowSaved(Result<bool, String>),
-    PasteKeySaved(Result<PasteKeyPreference, String>),
-    PasteDeliveryModeSaved(Result<PasteDeliveryMode, String>),
-    PasteMoveToTopSaved(Result<bool, String>),
-    QuickPasteEnabledSaved(Result<bool, String>),
-    PasteShortcutsSaved(Result<Box<PasteShortcutConfig>, String>),
-    QuickPasteResolved {
-        request_id: u64,
-        result: Result<i64, String>,
-    },
-    WindowPositionSaved(Result<WindowPositionPreference, String>),
-    HoverPreviewSaved(Result<HoverPreviewPreference, String>),
-    DisplaySaved(Result<DisplayPreference, String>),
-    AudioSaved(Result<AudioPreference, String>),
-    NotificationsSaved(Result<NotificationPreference, String>),
-    TodoPreferenceSaved(Result<TodoPreference, String>),
-    RetentionSaved(Result<(RetentionPolicy, DeletionOutcome), String>),
-    MonitorTypesSaved(Result<MonitorTypesPreference, String>),
-    CaptureFormatsSaved(Result<CaptureFormatPreference, String>),
-    AppFilterSaved(Result<Box<AppFilterPreference>, String>),
-    WindowEffectSaved(Result<WindowEffectPreference, String>),
-    DedupStrategySaved(Result<DedupStrategy, String>),
-    RestoreClipboardSaved(Result<bool, String>),
-    SequenceHotkeySaved(Result<String, String>),
-    BatchHotkeySaved(Result<String, String>),
-    NoteSaved(Result<i64, String>),
-    /// 恢复完成；Ok(false) 包括无匹配快照、已取消或剪贴板已改变。
-    ClipboardRestored(Result<bool, String>),
-    RunningApps(Vec<source_app::RunningApp>),
-    Todos(Vec<Todo>),
-    /// 按待办 ID 排序的便签位置。`placed` 标记刚保存的显式摆放。
-    TodoDeskNotes {
-        notes: Vec<TodoDeskNote>,
-        placed: Option<i64>,
-    },
-    /// 已写入的待办 ID；列表刷新另发 `Todos`。
-    TodoSaved(i64),
-    TodoDayChanged,
-    TodoReminders(Vec<TodoReminder>),
-    OnboardingCompleted(Result<(), String>),
-    LegacyMigrationCompleted(Result<LegacyMigrationReport, String>),
-    AutostartSaved(Result<bool, String>),
-    DataSize(Result<DataSizeInfo, String>),
-    DailyCounts(Result<Vec<(String, i64)>, String>),
-    DatabaseOptimized(DataSizeInfo, Result<Option<LegacyInstallation>, String>),
-    LegacyInstallationCleaned,
-    ApplicationSettingsReset(Result<ResetApplicationScope, String>),
-    BackupExported(Result<BackupReport, String>),
-    WebDavConfigured(Result<Box<WebDavConfig>, String>),
-    WebDavStarted {
-        action: WebDavAction,
-        automatic: bool,
-    },
-    WebDavFinished {
-        action: WebDavAction,
-        automatic: bool,
-        last_sync: Option<String>,
-        result: Result<WebDavReport, String>,
-    },
-    Translation(TranslationEvent),
-    BackgroundError(String),
-    CommandFailed {
-        kind: FailureKind,
-        message: String,
-    },
-    Error(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LegacyMigrationStatus {
-    pub pending: bool,
-    pub staged_bytes: u64,
-    pub staged_count: u64,
-    pub residual_payloads: u64,
 }

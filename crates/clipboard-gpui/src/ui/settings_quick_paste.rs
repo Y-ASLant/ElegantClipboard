@@ -67,7 +67,8 @@ impl SettingsWindowView {
                         }),
                         state.paste_key.value,
                         self.update_owner(|owner, key, cx| {
-                            owner.save_pending(
+                            SettingsController::save_pending(
+                                owner,
                                 |owner| &mut owner.paste_key,
                                 crate::capabilities::paste_key_supported(key),
                                 key,

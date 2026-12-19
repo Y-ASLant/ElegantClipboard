@@ -24,7 +24,8 @@ impl SettingsWindowView {
             if owner.notifications.pending || next == owner.notifications.value {
                 return;
             }
-            owner.save_pending(
+            SettingsController::save_pending(
+                owner,
                 |view| &mut view.notifications,
                 true,
                 next,

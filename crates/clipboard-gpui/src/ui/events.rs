@@ -136,7 +136,8 @@ impl ClipboardView {
             Event::ThemeSaved(result) => self.apply_theme_saved(result, window, cx),
             Event::ThemeColorSaved(result) => self.apply_theme_color_saved(result, cx),
             Event::CornerRadiusSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.corner_radius,
                     ("圆角保存失败", "Failed to save corner radius"),
@@ -145,7 +146,8 @@ impl ClipboardView {
                 true
             }
             Event::CardCornerSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.card_corner,
                     ("卡片圆角保存失败", "Failed to save card corners"),
@@ -168,7 +170,8 @@ impl ClipboardView {
                 self.apply_persist_window_size_saved(result, window, cx)
             }
             Event::AutoResetStateSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.auto_reset_state,
                     ("保存隐藏设置失败", "Failed to save hide setting"),
@@ -176,7 +179,8 @@ impl ClipboardView {
                 true
             }
             Event::DragAutoHideSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.drag_auto_hide,
                     (
@@ -187,7 +191,8 @@ impl ClipboardView {
                 true
             }
             Event::SearchAutoFocusSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.search_auto_focus,
                     ("保存搜索焦点失败", "Failed to save search focus"),
@@ -195,7 +200,8 @@ impl ClipboardView {
                 true
             }
             Event::SearchAutoClearSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.search_auto_clear,
                     ("保存搜索清空失败", "Failed to save search clearing"),
@@ -203,7 +209,8 @@ impl ClipboardView {
                 true
             }
             Event::PanelKeyboardCaptureSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.panel_keyboard_capture,
                     (
@@ -216,7 +223,8 @@ impl ClipboardView {
                 true
             }
             Event::PasteCloseWindowSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.paste_close_window,
                     (
@@ -227,7 +235,8 @@ impl ClipboardView {
                 true
             }
             Event::PasteKeySaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.paste_key,
                     ("保存粘贴按键失败", "Failed to save paste key"),
@@ -236,7 +245,8 @@ impl ClipboardView {
             }
             Event::PasteDeliveryModeSaved(result) => {
                 let refresh = result.is_ok();
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.paste_delivery_mode,
                     ("保存粘贴投递模式失败", "Failed to save paste delivery mode"),
@@ -248,7 +258,8 @@ impl ClipboardView {
                 true
             }
             Event::PasteMoveToTopSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.paste_move_to_top,
                     (
@@ -259,7 +270,8 @@ impl ClipboardView {
                 true
             }
             Event::DedupStrategySaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.dedup_strategy,
                     ("保存去重策略失败", "Failed to save dedup strategy"),
@@ -267,7 +279,8 @@ impl ClipboardView {
                 true
             }
             Event::RestoreClipboardSaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.restore_clipboard,
                     (
@@ -281,7 +294,8 @@ impl ClipboardView {
                 self.finish_shortcut_change(ShortcutChangeKind::Sequence, result.err())
             }
             Event::BatchHotkeySaved(result) => {
-                self.acknowledge_save(
+                SettingsController::acknowledge_save(
+                    self,
                     result,
                     |this| &mut this.batch_hotkey,
                     ("保存多选快捷键失败", "Failed to save multi-select shortcut"),
@@ -367,6 +381,10 @@ impl ClipboardView {
                 last_sync,
                 result,
             } => self.apply_webdav_finished(action, automatic, last_sync, result, cx),
+            Event::HistoryRefreshRequested => {
+                self.reload_current_history(cx);
+                true
+            }
             Event::Translation(event) => self.apply_translation_event(event, window, cx),
             Event::DatabaseOptimized(size, legacy) => {
                 self.database_maintenance_pending = false;
@@ -563,7 +581,7 @@ impl ClipboardView {
                 self.reset_settings_error = Some(message.clone());
             }
             FailureKind::Pause => self.pause_pending = false,
-            FailureKind::Update => self.update_check = UpdateCheck::Failed,
+            FailureKind::Update => self.update_controller.state = UpdateCheck::Failed,
             FailureKind::Other if self.note_save_pending.is_some() => {
                 self.note_save_pending = None;
                 self.editor_error = Some(message.clone());

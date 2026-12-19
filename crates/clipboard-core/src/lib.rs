@@ -140,6 +140,7 @@ pub struct HistorySource {
     pub count: i64,
 }
 
+#[derive(Clone)]
 pub struct History {
     repo: ClipboardRepository,
     db: Database,

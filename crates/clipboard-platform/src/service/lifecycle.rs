@@ -231,9 +231,7 @@ impl Service {
                         if let Err(error) = worker.tick_webdav() {
                             worker_feedback.error(error.to_string());
                         }
-                        if let Err(error) = worker.tick_translation() {
-                            worker_feedback.error(error.to_string());
-                        }
+
                         if let Err(error) = worker.flush_capture_snapshot() {
                             worker_feedback.error(error.to_string());
                         }

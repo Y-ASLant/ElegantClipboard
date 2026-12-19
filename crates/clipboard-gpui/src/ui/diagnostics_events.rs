@@ -7,7 +7,8 @@ impl ClipboardView {
         {
             diagnostics.set_enabled(*enabled);
         }
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.diagnostics_enabled,
             ("保存日志记录设置失败", "Failed to save diagnostics setting"),
@@ -16,7 +17,8 @@ impl ClipboardView {
     }
 
     pub(super) fn apply_auto_check_update_saved(&mut self, result: Result<bool, String>) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.auto_check_update,
             (
@@ -39,7 +41,8 @@ impl ClipboardView {
             )),
             Err(_) => None,
         };
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.run_as_admin,
             (

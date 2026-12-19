@@ -1,12 +1,15 @@
 use super::{Event, Worker};
 use crate::webdav::{
-    DEVICE_KEY, LAST_SYNC_KEY, WebDavAction, WebDavConfig, WebDavJob, WebDavReport, WebDavTransfer,
+    DEVICE_KEY, LAST_SYNC_KEY, WebDavAction, WebDavConfig, WebDavJob, WebDavReport,
 };
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use clipboard_core::database::SettingsRepository;
 use std::{
-    sync::{Arc, atomic::AtomicBool},
-    thread::{self, JoinHandle},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -14,15 +17,9 @@ pub(in crate::service) struct WebDavWorker {
     config: Arc<WebDavConfig>,
     settings: SettingsRepository,
     credentials_available: bool,
-    job: Option<RunningJob>,
+    busy: Arc<AtomicBool>,
     next_upload: Option<Instant>,
     stop: Arc<AtomicBool>,
-}
-
-struct RunningJob {
-    action: WebDavAction,
-    automatic: bool,
-    handle: JoinHandle<Result<WebDavTransfer>>,
 }
 
 fn next_upload(config: &WebDavConfig, now: Instant) -> Option<Instant> {
@@ -48,13 +45,13 @@ impl WebDavWorker {
             config: Arc::new(config),
             settings,
             credentials_available,
-            job: None,
+            busy: Arc::new(AtomicBool::new(false)),
             stop,
         }
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.job.is_some()
+        self.busy.load(Ordering::Acquire)
     }
 
     pub(super) fn reset(&mut self) {
@@ -117,31 +114,62 @@ impl Worker {
             };
             let config = Arc::clone(config);
             let stop = self.webdav.stop.clone();
-            let handle = thread::Builder::new()
+            let busy = Arc::clone(&self.webdav.busy);
+            let events = self.events.clone();
+            let history = self.history.clone();
+            let settings = self.webdav.settings.clone();
+            self.webdav.busy.store(true, Ordering::Release);
+            thread::Builder::new()
                 .name("webdav-sync".into())
-                .spawn(move || job.run(&config, &root, &stop))?;
-            self.webdav.job = Some(RunningJob {
-                action,
-                automatic,
-                handle,
-            });
+                .spawn(move || {
+                    let mut result = job
+                        .run(&config, &root, &stop)
+                        .and_then(|transfer| transfer.finish(&history, &root, &stop));
+                    let mut last_sync = None;
+                    if matches!(result, Ok(WebDavReport::Downloaded { .. })) {
+                        let _ = events.try_send(Event::HistoryRefreshRequested);
+                    }
+                    if matches!(result, Ok(WebDavReport::LegacyCleaned { .. })) {
+                        let mut saved_config = (*config).clone();
+                        if let Err(error) = saved_config.clear_legacy_warning(&settings) {
+                            result = Err(error.context("旧版文件已清理，但未保存清理状态"));
+                        }
+                    }
+                    if action.is_sync() && result.is_ok() {
+                        let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                        match settings
+                            .set(LAST_SYNC_KEY, &time)
+                            .context("同步已完成，但保存同步时间失败")
+                        {
+                            Ok(()) => last_sync = Some(time),
+                            Err(error) => result = Err(error),
+                        }
+                    }
+                    busy.store(false, Ordering::Release);
+                    let _ = events.send_blocking(Event::WebDavFinished {
+                        action,
+                        automatic,
+                        last_sync,
+                        result: result.map_err(|error| format!("{error:#}")),
+                    });
+                })?;
             Ok(())
         })();
         match result {
             Ok(()) => self.send_event(Event::WebDavStarted { action, automatic }),
-            Err(error) => self.send_event(Event::WebDavFinished {
-                action,
-                automatic,
-                last_sync: None,
-                result: Err(format!("{error:#}")),
-            }),
+            Err(error) => {
+                self.webdav.busy.store(false, Ordering::Release);
+                self.send_event(Event::WebDavFinished {
+                    action,
+                    automatic,
+                    last_sync: None,
+                    result: Err(format!("{error:#}")),
+                })
+            }
         }
     }
 
     pub(in crate::service) fn tick_webdav(&mut self) -> Result<()> {
-        if let Some(job) = self.webdav.job.take_if(|job| job.handle.is_finished()) {
-            self.finish_webdav(job)?;
-        }
         let now = Instant::now();
         if !self.webdav.busy()
             && self
@@ -153,66 +181,6 @@ impl Worker {
             self.start_webdav(WebDavAction::Upload, true)?;
         }
         Ok(())
-    }
-
-    fn finish_webdav(&mut self, job: RunningJob) -> Result<()> {
-        let mut result = job
-            .handle
-            .join()
-            .map_err(|_| anyhow!("WebDAV 同步任务异常终止"))
-            .and_then(|result| result)
-            .and_then(|transfer| {
-                transfer.finish(
-                    &self.history,
-                    &std::path::absolute(&self.data_dir)?,
-                    &self.webdav.stop,
-                )
-            });
-        let mut last_sync = None;
-        if let Ok(WebDavReport::Downloaded {
-            report: Some(report),
-        }) = &result
-        {
-            let refresh = if report.items > 0 {
-                self.send_groups().and_then(|_| self.snapshot())
-            } else if report.empty_groups_added > 0 {
-                self.send_groups()
-            } else {
-                Ok(())
-            };
-            if let Err(error) = refresh {
-                self.send_event(Event::BackgroundError(format!(
-                    "WebDAV 下载已合并，但刷新历史失败：{error:#}"
-                )))?;
-            }
-        }
-        if matches!(result, Ok(WebDavReport::LegacyCleaned { .. }))
-            && let Err(error) =
-                Arc::make_mut(&mut self.webdav.config).clear_legacy_warning(&self.webdav.settings)
-        {
-            result = Err(error.context("旧版文件已清理，但未保存清理状态"));
-        }
-        if job.action.is_sync() {
-            self.webdav.next_upload = next_upload(&self.webdav.config, Instant::now());
-            if result.is_ok() {
-                let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-                match self
-                    .webdav
-                    .settings
-                    .set(LAST_SYNC_KEY, &time)
-                    .context("同步已完成，但保存同步时间失败")
-                {
-                    Ok(()) => last_sync = Some(time),
-                    Err(error) => result = Err(error),
-                }
-            }
-        }
-        self.send_event(Event::WebDavFinished {
-            action: job.action,
-            automatic: job.automatic,
-            last_sync,
-            result: result.map_err(|error| format!("{error:#}")),
-        })
     }
 }
 

@@ -8,7 +8,7 @@ impl<T> PendingPref<T> {
         }
     }
 
-    fn acknowledge(&mut self, result: Result<T, String>) -> Result<(), String> {
+    pub(super) fn acknowledge(&mut self, result: Result<T, String>) -> Result<(), String> {
         self.pending = false;
         self.value = result?;
         Ok(())
@@ -16,25 +16,9 @@ impl<T> PendingPref<T> {
 }
 
 impl ClipboardView {
-    /// 偏好发送统一入口：空闲、有效且与当前值不同才发送，成功后置 pending。
-    pub(super) fn save_pending<T: PartialEq>(
-        &mut self,
-        preference: impl Fn(&mut Self) -> &mut PendingPref<T>,
-        valid: bool,
-        value: T,
-        command: impl FnOnce(T) -> Command,
-        cx: &mut Context<Self>,
-    ) {
-        let pending = &mut preference(self);
-        let idle_and_changed = !pending.pending && valid && value != pending.value;
-        if idle_and_changed && self.send(command(value), cx) {
-            preference(self).pending = true;
-            cx.notify();
-        }
-    }
-
     pub(super) fn save_fonts(&mut self, fonts: FontPreference, cx: &mut Context<Self>) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.fonts,
             fonts.valid(),
             fonts,
@@ -49,7 +33,8 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.fonts,
             ("字体保存失败", "Failed to save fonts"),
@@ -61,7 +46,8 @@ impl ClipboardView {
     }
 
     pub(super) fn save_display(&mut self, display: DisplayPreference, cx: &mut Context<Self>) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.display,
             true,
             display.with_locked_category_tabs(),
@@ -75,7 +61,8 @@ impl ClipboardView {
         preference: TodoPreference,
         cx: &mut Context<Self>,
     ) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.todo_preference,
             true,
             preference,
@@ -85,7 +72,14 @@ impl ClipboardView {
     }
 
     pub(super) fn save_audio(&mut self, audio: AudioPreference, cx: &mut Context<Self>) {
-        self.save_pending(|this| &mut this.audio, true, audio, Command::SetAudio, cx);
+        SettingsController::save_pending(
+            self,
+            |this| &mut this.audio,
+            true,
+            audio,
+            Command::SetAudio,
+            cx,
+        );
     }
 
     pub(super) fn save_monitor_types(
@@ -93,7 +87,8 @@ impl ClipboardView {
         monitor_types: MonitorTypesPreference,
         cx: &mut Context<Self>,
     ) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.monitor_types,
             monitor_types.valid(),
             monitor_types,
@@ -108,7 +103,8 @@ impl ClipboardView {
         cx: &mut Context<Self>,
     ) {
         let preference = preference.normalized();
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.capture_formats,
             preference.valid(),
             preference,
@@ -122,7 +118,8 @@ impl ClipboardView {
         preference: AppFilterPreference,
         cx: &mut Context<Self>,
     ) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.app_filter,
             preference.valid(),
             preference,
@@ -136,7 +133,8 @@ impl ClipboardView {
         preference: WindowEffectPreference,
         cx: &mut Context<Self>,
     ) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.window_effect,
             preference.valid(),
             preference,
@@ -149,24 +147,6 @@ impl ClipboardView {
         if !self.running_apps_pending && self.send(Command::ListRunningApps, cx) {
             self.running_apps_pending = true;
             cx.notify();
-        }
-    }
-    /// 普通偏好仅在保存成功后替换生效值。失败通知；成功由控件本身显示，不通知。
-    pub(super) fn acknowledge_save<T>(
-        &mut self,
-        result: Result<T, String>,
-        preference: impl FnOnce(&mut Self) -> &mut PendingPref<T>,
-        failure_message: (&'static str, &'static str),
-    ) {
-        match preference(self).acknowledge(result) {
-            Ok(()) => self.is_error = false,
-            Err(error) => {
-                self.set_feedback_message(format!(
-                    "{}: {error}",
-                    tr(self.language, failure_message.0, failure_message.1)
-                ));
-                self.is_error = true;
-            }
         }
     }
     pub(super) fn apply_theme_saved(
@@ -324,7 +304,8 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.todo_preference,
             ("保存待办设置失败", "Failed to save TODO settings"),
@@ -370,7 +351,8 @@ impl ClipboardView {
     }
 
     pub(super) fn apply_audio_saved(&mut self, result: Result<AudioPreference, String>) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.audio,
             ("保存音效设置失败", "Failed to save audio settings"),
@@ -382,7 +364,8 @@ impl ClipboardView {
         &mut self,
         result: Result<MonitorTypesPreference, String>,
     ) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.monitor_types,
             ("保存监听类型失败", "Failed to save capture types"),
@@ -394,7 +377,8 @@ impl ClipboardView {
         &mut self,
         result: Result<CaptureFormatPreference, String>,
     ) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.capture_formats,
             ("保存采集格式失败", "Failed to save capture formats"),
@@ -406,7 +390,8 @@ impl ClipboardView {
         &mut self,
         result: Result<Box<AppFilterPreference>, String>,
     ) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result.map(|preference| *preference),
             |this| &mut this.app_filter,
             ("保存应用过滤失败", "Failed to save app filter"),
@@ -492,7 +477,8 @@ impl ClipboardView {
         &mut self,
         result: Result<WindowPositionPreference, String>,
     ) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.window_position,
             ("保存窗口位置失败", "Failed to save window position"),
@@ -501,7 +487,8 @@ impl ClipboardView {
     }
 
     pub(super) fn apply_autostart_saved(&mut self, result: Result<bool, String>) -> bool {
-        self.acknowledge_save(
+        SettingsController::acknowledge_save(
+            self,
             result,
             |this| &mut this.autostart,
             ("开机启动设置失败", "Failed to update startup"),

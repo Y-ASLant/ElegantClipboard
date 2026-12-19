@@ -1,4 +1,3 @@
-use super::update_events::UpdateCheck;
 use super::*;
 
 impl ClipboardView {
@@ -511,7 +510,7 @@ impl ClipboardView {
             auto_check_update: PendingPref::new(auto_check_update),
             #[cfg(windows)]
             is_admin,
-            update_check: UpdateCheck::Idle,
+            update_controller: UpdateController::new(),
             monitor_types: PendingPref::new(monitor_types),
             capture_formats: PendingPref::new(capture_formats),
             app_filter: PendingPref::new(app_filter),

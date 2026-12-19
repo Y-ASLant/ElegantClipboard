@@ -521,7 +521,7 @@ fn update_control(
             })
             .into_any_element()
     };
-    match owner_state(owner, cx).map(|owner| &owner.update_check) {
+    match owner_state(owner, cx).map(|owner| &owner.update_controller.state) {
         Some(UpdateCheck::Checking { .. }) => status(("检查中", "Checking"), true),
         Some(UpdateCheck::Downloading {
             downloaded, total, ..

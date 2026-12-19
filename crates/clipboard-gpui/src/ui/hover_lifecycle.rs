@@ -369,7 +369,8 @@ impl ClipboardView {
         preference: HoverPreviewPreference,
         cx: &mut Context<Self>,
     ) {
-        self.save_pending(
+        SettingsController::save_pending(
+            self,
             |this| &mut this.hover_preference,
             true,
             preference,

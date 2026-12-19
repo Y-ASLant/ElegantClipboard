@@ -454,7 +454,8 @@ impl SettingsWindowView {
                     self.owner_switch(
                         |owner| owner.panel_keyboard_capture.value,
                         |owner, enabled, cx| {
-                            owner.save_pending(
+                            SettingsController::save_pending(
+                                owner,
                                 |owner| &mut owner.panel_keyboard_capture,
                                 true,
                                 enabled,

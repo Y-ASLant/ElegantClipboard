@@ -162,7 +162,8 @@ impl SettingsWindowView {
                 self.owner_switch(
                     |owner| owner.diagnostics_enabled.value,
                     |owner, enabled, cx| {
-                        owner.save_pending(
+                        SettingsController::save_pending(
+                            owner,
                             |owner| &mut owner.diagnostics_enabled,
                             true,
                             enabled,
@@ -186,7 +187,8 @@ impl SettingsWindowView {
                 self.owner_switch(
                     |owner| owner.autostart.value,
                     |owner, enabled, cx| {
-                        owner.save_pending(
+                        SettingsController::save_pending(
+                            owner,
                             |owner| &mut owner.autostart,
                             true,
                             enabled,
@@ -203,7 +205,8 @@ impl SettingsWindowView {
                 self.owner_switch(
                     |owner| owner.auto_check_update.value,
                     |owner, enabled, cx| {
-                        owner.save_pending(
+                        SettingsController::save_pending(
+                            owner,
                             |owner| &mut owner.auto_check_update,
                             true,
                             enabled,
@@ -253,7 +256,8 @@ impl SettingsWindowView {
 #[cfg(windows)]
 fn save_admin_start(owner: &WeakEntity<ClipboardView>, enabled: bool, cx: &mut App) {
     let _ = owner.update(cx, |owner, cx| {
-        owner.save_pending(
+        SettingsController::save_pending(
+            owner,
             |owner| &mut owner.run_as_admin,
             true,
             enabled,

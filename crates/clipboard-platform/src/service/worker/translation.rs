@@ -5,9 +5,7 @@ use crate::{
         TranslationCommand, TranslationEvent, TranslationSource, capture::lock_capture_state,
         file_actions::plain_text_for_copy,
     },
-    translation::{
-        MAX_TRANSLATION_BYTES, TranslatedText, TranslationConfig, TranslationError, read_selection,
-    },
+    translation::{MAX_TRANSLATION_BYTES, TranslationConfig, TranslationError, read_selection},
 };
 use anyhow::{Context, Result, ensure};
 use clipboard_core::{MAX_TEXT_BYTES, database::SettingsRepository};
@@ -16,20 +14,15 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread,
 };
 
 pub(in crate::service) struct TranslationWorker {
     config: Arc<TranslationConfig>,
     pub(super) settings: SettingsRepository,
     credentials_available: bool,
-    running: Option<Running>,
+    busy: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
-}
-
-struct Running {
-    id: u64,
-    task: JoinHandle<Result<Option<TranslatedText>, TranslationError>>,
 }
 
 enum Input {
@@ -70,13 +63,13 @@ impl TranslationWorker {
             config: Arc::new(config),
             settings,
             credentials_available,
-            running: None,
+            busy: Arc::new(AtomicBool::new(false)),
             stop,
         }
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.running.is_some()
+        self.busy.load(Ordering::Acquire)
     }
 
     pub(super) fn reset(&mut self) {
@@ -160,77 +153,72 @@ impl Worker {
         let capture = self.state.clone();
         let stop = self.translation.stop.clone();
         let events = self.events.clone();
-        let task = thread::Builder::new()
+        let busy = Arc::clone(&self.translation.busy);
+        busy.store(true, Ordering::Release);
+        let spawn = thread::Builder::new()
             .name("translation".into())
             .spawn(move || {
-                if stop.load(Ordering::Acquire) {
-                    return Err(TranslationError::Disabled);
-                }
-                // PRIMARY can outlive a highlight. AppKit cannot attest to a copy's writer.
-                let mut preview = cfg!(target_os = "linux") && matches!(input, Input::Selection(_));
-                let text = match input {
-                    Input::Text(text) => text,
-                    Input::Selection(target) => read_selection(target, |focused| {
-                        preview |= cfg!(target_os = "macos");
-                        super::selection_copy::read(
-                            target,
-                            &capture,
-                            &config.selection_shortcut,
-                            || !stop.load(Ordering::Acquire) && focused(),
-                        )
-                    })?,
-                    Input::Test => return config.translate("Hello").map(Some),
-                };
-                if text.trim().is_empty() {
-                    return Err(TranslationError::NoText);
-                }
-                if text.len() > MAX_TRANSLATION_BYTES {
-                    return Err(TranslationError::TooLong {
-                        limit: MAX_TRANSLATION_BYTES,
-                        bytes: true,
-                    });
-                }
-                if stop.load(Ordering::Acquire) {
-                    return Err(TranslationError::Disabled);
-                }
-                let publish = |text| {
-                    events
-                        .send_blocking(Event::Translation(TranslationEvent::SourceReady {
-                            id,
-                            text,
-                        }))
-                        .map_err(|_| TranslationError::Disabled)
-                };
-                if preview {
-                    publish(text)?;
-                    return Ok(None);
-                }
-                if !history {
-                    publish(text.clone())?;
+                let result = (|| {
                     if stop.load(Ordering::Acquire) {
                         return Err(TranslationError::Disabled);
                     }
-                }
-                config.translate(&text).map(Some)
-            })
-            .map_err(|_| TranslationError::Network)?;
-        self.translation.running = Some(Running { id, task });
-        Ok(())
-    }
-
-    pub(in crate::service) fn tick_translation(&mut self) -> Result<()> {
-        if let Some(Running { id, task }) = self
-            .translation
-            .running
-            .take_if(|job| job.task.is_finished())
-        {
-            let result = task
-                .join()
-                .unwrap_or(Err(TranslationError::InvalidResponse));
-            self.send_event(Event::Translation(TranslationEvent::Finished {
-                id,
-                result,
-            }))?;
+                    // PRIMARY can outlive a highlight. AppKit cannot attest to a copy's writer.
+                    let mut preview =
+                        cfg!(target_os = "linux") && matches!(input, Input::Selection(_));
+                    let text = match input {
+                        Input::Text(text) => text,
+                        Input::Selection(target) => read_selection(target, |focused| {
+                            preview |= cfg!(target_os = "macos");
+                            super::selection_copy::read(
+                                target,
+                                &capture,
+                                &config.selection_shortcut,
+                                || !stop.load(Ordering::Acquire) && focused(),
+                            )
+                        })?,
+                        Input::Test => return config.translate("Hello").map(Some),
+                    };
+                    if text.trim().is_empty() {
+                        return Err(TranslationError::NoText);
+                    }
+                    if text.len() > MAX_TRANSLATION_BYTES {
+                        return Err(TranslationError::TooLong {
+                            limit: MAX_TRANSLATION_BYTES,
+                            bytes: true,
+                        });
+                    }
+                    if stop.load(Ordering::Acquire) {
+                        return Err(TranslationError::Disabled);
+                    }
+                    let publish = |text| {
+                        events
+                            .send_blocking(Event::Translation(TranslationEvent::SourceReady {
+                                id,
+                                text,
+                            }))
+                            .map_err(|_| TranslationError::Disabled)
+                    };
+                    if preview {
+                        publish(text)?;
+                        return Ok(None);
+                    }
+                    if !history {
+                        publish(text.clone())?;
+                        if stop.load(Ordering::Acquire) {
+                            return Err(TranslationError::Disabled);
+                        }
+                    }
+                    config.translate(&text).map(Some)
+                })();
+                busy.store(false, Ordering::Release);
+                let _ = events.send_blocking(Event::Translation(TranslationEvent::Finished {
+                    id,
+                    result,
+                }));
+            });
+        if spawn.is_err() {
+            self.translation.busy.store(false, Ordering::Release);
+            return Err(TranslationError::Network);
         }
         Ok(())
     }

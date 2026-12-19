@@ -57,7 +57,8 @@ impl SettingsWindowView {
                     cx,
                     move |value, cx| {
                         let _ = owner.update(cx, |owner, cx| {
-                            owner.save_pending(
+                            SettingsController::save_pending(
+                                owner,
                                 |owner| &mut owner.window_position,
                                 true,
                                 value,

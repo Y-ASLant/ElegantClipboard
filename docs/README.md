@@ -40,15 +40,14 @@ cargo run -p ElegantClipboard --locked
 | `clipboard-core/src/database/` | SQLite 连接、迁移、索引、查询、分组与保留策略 |
 | `clipboard-core/src/preferences/` | 偏好类型、启动快照、备份白名单。持久化键在 `preferences.rs`。 |
 | `clipboard-core/src/` | `backup.rs`、`legacy_backup.rs` 处理新旧 ZIP；`merge.rs`、`text_transform.rs`、`webdav.rs` 处理内容和同步数据。 |
-| `clipboard-platform/src/service/` | 三平台共用 `Service`。`protocol.rs` 定义命令和回执，`lifecycle.rs` 管理启动、后台线程和关闭，`worker/` 串行处理写入。 |
+| `clipboard-platform/src/service/` | 三平台共用 `Service`。`protocol/` 定义按领域拆分的命令和回执，`lifecycle.rs` 管理启动、后台线程和关闭，`worker/` 串行处理历史写入；更新、翻译和 WebDAV 的长任务在独立线程完成。 |
 | `clipboard-platform/src/` | `drag_content.rs` 准备外拖数据；`windows/`、`macos/`、`linux/` 封装系统能力，`unix/` 共享剪贴板读写。 |
 | `clipboard-gpui/src/` | `main.rs` 按目标分派原生窗口；`tray.rs` 处理托盘，`state.rs` 管理历史，`design_system.rs`、`visual.rs` 管理样式。 |
 | `clipboard-gpui/src/ui/` | `startup`、`view_init`、`events` 管理生命周期；`history_*`、`todo_*`、`settings_*` 分别负责列表、待办和设置。 |
 | `gpui-kit-013-bridge/` | 临时把仍约束 gpui-kit 0.13 的 Markdown 编辑器转发到应用使用的 gpui-kit 1.0（复用全部 API 与编辑器所需特性）；上游兼容后移除。 |
 
-- 每个 Rust 文件最多 **640 物理行**，含空行、注释、示例和测试。唯一检查入口为 [check-source-size.ps1](../scripts/check-source-size.ps1)，单独 `cargo check` 不包含此项。
-- **少于 560 行**：功能改动不顺带拆无关模块。**560–640 行**：仅警告；下次加功能前先单独按职责拆分。**将超过 640 行**：本次必须拆分。
-- 按职责划分协议、状态、渲染和系统调用。禁止编号分片、用 `include!` 规避行数、只挪测试凑行数或为拆分扩大公共 API。
+- Rust 文件不设固定物理行数上限。源码边界按职责划分，避免让单个模块同时承担协议、状态、渲染和系统调用；[check-source-size.ps1](../scripts/check-source-size.ps1) 仅统计源码规模，不阻断构建。
+- 按职责划分协议、状态、渲染和系统调用。禁止按行数编号分片、用 `include!` 规避模块边界、只挪测试凑行数或为拆分扩大公共 API。
 - 测试就近维护，覆盖行为、边界、持久化与失败恢复，不固定文案或控件接线。历史验收记录只说明当时的版本与环境。
 
 ## 关键行为
@@ -100,4 +99,4 @@ cargo run -p ElegantClipboard --locked
 
 ## 设计决策
 
-[GPUI 技术选型](decisions/0001-windows-gpui.md) · [格式保真与去重](decisions/0002-native-fidelity-transient-merge.md) · [复制与粘贴](decisions/0003-core-paste-parity.md) · [序列粘贴](decisions/0004-sequence-paste.md)
+[GPUI 技术选型](decisions/0001-windows-gpui.md) · [格式保真与去重](decisions/0002-native-fidelity-transient-merge.md) · [复制与粘贴](decisions/0003-core-paste-parity.md) · [序列粘贴](decisions/0004-sequence-paste.md) · [平台边界与后台任务](decisions/0005-platform-boundaries.md)。
