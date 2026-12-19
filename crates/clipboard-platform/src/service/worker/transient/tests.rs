@@ -22,6 +22,16 @@ fn entry(sequence: u32, value: &str, now: Instant) -> PendingCapture {
     )
 }
 
+#[test]
+fn pending_deadline_uses_watcher_observation_time_after_queue_delay() {
+    let observed_at = Instant::now();
+    let queued_at = observed_at + Duration::from_secs(2);
+    let pending = entry(7, "delayed", observed_at);
+
+    assert_eq!(pending.due, observed_at + TRANSIENT_WINDOW);
+    assert!(pending.due < queued_at);
+}
+
 fn ok_read(
     sequence: u32,
     content: Option<CapturedClipboard>,

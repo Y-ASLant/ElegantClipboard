@@ -222,6 +222,7 @@ mod tests {
 
     fn capture(text: &str) -> Command {
         Command::ObservedCapture {
+            observed_at: None,
             content: CapturedClipboard::Text(text.into()),
             source: None,
             extra: Vec::new(),
@@ -249,6 +250,7 @@ mod tests {
         for i in 0..128 {
             let (command, _permit) = queue.recv_timeout(Duration::ZERO)?;
             assert!(matches!(command, Command::ObservedCapture {
+                observed_at: None,
                 content: CapturedClipboard::Text(text), ..
             } if text == i.to_string()));
         }

@@ -129,6 +129,7 @@ impl WatchHandler {
                     .is_none_or(|initial| initial == sequence);
             self.commands.try_send(Command::ObservedCapture {
                 sequence,
+                observed_at: Some(observed_at),
                 content,
                 source: snapshot.source,
                 extra: snapshot.extra,

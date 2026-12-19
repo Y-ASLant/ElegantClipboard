@@ -63,6 +63,7 @@ fn fill_event_queue(service: &Service) {
 
 fn enqueue_observed_text(service: &Service, text: String) -> Result<()> {
     service.send(Command::ObservedCapture {
+        observed_at: None,
         content: CapturedClipboard::Text(text),
         source: None,
         extra: Vec::new(),
@@ -184,6 +185,7 @@ fn clipboard_captured_skips_filtered_empty_failed_and_partial_captures() -> Resu
 
     for silent in [true, false] {
         service.send(Command::ObservedCapture {
+            observed_at: None,
             content: CapturedClipboard::Text("partial".into()),
             source: None,
             extra: if silent {
