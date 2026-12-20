@@ -49,7 +49,9 @@ enum CatalogState {
 
 impl TranslationForm {
     fn model_source(&self, cx: &App) -> Option<Source> {
-        let TranslationProvider::Llm(protocol) = self.provider;
+        let TranslationProvider::Llm(protocol) = self.provider else {
+            return None;
+        };
         let value = |field| self.input(field).read(cx).value();
         let key = value(Field::ApiKey(protocol));
         if key.trim().is_empty() {

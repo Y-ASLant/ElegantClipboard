@@ -40,6 +40,7 @@ cargo run -p ElegantClipboard --locked
 | `clipboard-core/src/preferences/` | 偏好类型、启动快照、备份白名单。持久化键在 `preferences.rs`。 |
 | `clipboard-core/src/` | `backup.rs`、`legacy_backup.rs` 处理新旧 ZIP；`merge.rs`、`text_transform.rs`、`webdav.rs` 处理内容和同步数据。 |
 | `clipboard-platform/src/service/` | 三平台共用 `Service`。`protocol/` 定义按领域拆分的命令和回执，`lifecycle.rs` 管理启动、后台线程和关闭，`worker/` 串行处理历史写入；更新、翻译和 WebDAV 的长任务在独立线程完成。 |
+| `clipboard-platform/src/translation/` | 翻译配置、Google/Microsoft 网页翻译适配器，以及 OpenAI、Anthropic、Gemini 协议的请求和响应解析；不承载界面状态。 |
 | `clipboard-platform/src/` | `drag_content.rs` 准备外拖数据；`windows/`、`macos/`、`linux/` 封装系统能力，`unix/` 共享剪贴板读写。 |
 | `clipboard-gpui/src/` | `main.rs` 按目标分派原生窗口；`tray.rs` 处理托盘，`state.rs` 管理历史，`design_system.rs`、`visual.rs` 管理样式。 |
 | `clipboard-gpui/src/ui/` | `startup`、`view_init`、`events` 管理生命周期；`history_*`、`todo_*`、`settings_*` 分别负责列表、待办和设置。 |

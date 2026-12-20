@@ -89,7 +89,6 @@ fn unsupported_provider_never_activates_a_saved_llm_account() -> anyhow::Result<
     };
     saved.save(&repo)?;
     for provider in [
-        "microsoft",
         "google_free",
         "google_api",
         "baidu",
@@ -107,6 +106,27 @@ fn unsupported_provider_never_activates_a_saved_llm_account() -> anyhow::Result<
         assert_eq!(config.openai.api_key, saved.openai.api_key);
         repo.set("translate_provider", "openai")?;
         assert!(!TranslationConfig::load(&repo)?.enabled);
+    }
+    Ok(())
+}
+
+#[test]
+fn web_translation_providers_load_without_credentials() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Database::new(dir.path().join("settings.db"))?;
+    let repo = SettingsRepository::new(&db);
+    let saved = TranslationConfig {
+        enabled: true,
+        provider: TranslationProvider::Google,
+        ..Default::default()
+    };
+    saved.save(&repo)?;
+
+    for provider in [TranslationProvider::Google, TranslationProvider::Microsoft] {
+        repo.set("translate_provider", provider.key())?;
+        let config = TranslationConfig::load(&repo)?;
+        assert!(config.enabled);
+        assert_eq!(config.provider, provider);
     }
     Ok(())
 }

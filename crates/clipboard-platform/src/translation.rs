@@ -12,6 +12,8 @@ pub const MAX_TRANSLATION_BYTES: usize = 32 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranslationProvider {
+    Google,
+    Microsoft,
     Llm(LlmProtocol),
 }
 
@@ -24,7 +26,9 @@ pub enum LlmProtocol {
 }
 
 impl TranslationProvider {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
+        Self::Google,
+        Self::Microsoft,
         Self::Llm(LlmProtocol::ChatCompletions),
         Self::Llm(LlmProtocol::Responses),
         Self::Llm(LlmProtocol::Anthropic),
@@ -33,6 +37,8 @@ impl TranslationProvider {
 
     fn key(self) -> &'static str {
         match self {
+            Self::Google => "google",
+            Self::Microsoft => "microsoft",
             Self::Llm(LlmProtocol::ChatCompletions) => "openai",
             Self::Llm(LlmProtocol::Responses) => "openai_responses",
             Self::Llm(LlmProtocol::Anthropic) => "anthropic",

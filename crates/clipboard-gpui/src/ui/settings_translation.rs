@@ -31,10 +31,12 @@ impl Field {
 
     fn all() -> impl Iterator<Item = Self> {
         let common = [Self::ProxyUrl];
-        let models = TranslationProvider::ALL.into_iter().map(|provider| {
-            let TranslationProvider::Llm(protocol) = provider;
-            Self::llm(protocol)
-        });
+        let models = TranslationProvider::ALL
+            .into_iter()
+            .filter_map(|provider| match provider {
+                TranslationProvider::Llm(protocol) => Some(Self::llm(protocol)),
+                TranslationProvider::Google | TranslationProvider::Microsoft => None,
+            });
         common.into_iter().chain(models.flatten())
     }
 
@@ -87,12 +89,15 @@ impl Field {
 }
 
 fn provider_label(provider: TranslationProvider) -> &'static str {
-    let TranslationProvider::Llm(protocol) = provider;
-    match protocol {
-        LlmProtocol::ChatCompletions => "OpenAI Chat Completions",
-        LlmProtocol::Responses => "OpenAI Responses",
-        LlmProtocol::Anthropic => "Anthropic Messages",
-        LlmProtocol::Gemini => "Gemini generateContent",
+    match provider {
+        TranslationProvider::Google => "Google Translate",
+        TranslationProvider::Microsoft => "Microsoft Edge Translate",
+        TranslationProvider::Llm(protocol) => match protocol {
+            LlmProtocol::ChatCompletions => "OpenAI Chat Completions",
+            LlmProtocol::Responses => "OpenAI Responses",
+            LlmProtocol::Anthropic => "Anthropic Messages",
+            LlmProtocol::Gemini => "Gemini generateContent",
+        },
     }
 }
 

@@ -11,6 +11,7 @@ use super::{
 };
 use crate::http_proxy::{self, ProxyMode};
 
+mod free;
 mod llm;
 mod models;
 
@@ -38,14 +39,19 @@ pub(super) fn translate(
     from: TranslationLanguage,
     to: TranslationLanguage,
 ) -> Result<String> {
-    let TranslationProvider::Llm(protocol) = config.provider;
-
     check_size(text)?;
-    let endpoint = endpoint(config)?;
-    let translation_agent = agent(config.proxy, &config.proxy_url, &endpoint)?;
-    let request = protocol.request(config.llm(protocol), &endpoint, text, from, to)?;
-    let data = receive(&translation_agent, request, MAX_RESPONSE_BYTES)?;
-    parse_translation(config.provider, &data)
+    match config.provider {
+        TranslationProvider::Google | TranslationProvider::Microsoft => {
+            free::translate(config.provider, text, to, config.proxy, &config.proxy_url)
+        }
+        TranslationProvider::Llm(protocol) => {
+            let endpoint = endpoint(config)?;
+            let translation_agent = agent(config.proxy, &config.proxy_url, &endpoint)?;
+            let request = protocol.request(config.llm(protocol), &endpoint, text, from, to)?;
+            let data = receive(&translation_agent, request, MAX_RESPONSE_BYTES)?;
+            parse_translation(config.provider, &data)
+        }
+    }
 }
 
 fn check_size(text: &str) -> Result<()> {
@@ -59,9 +65,15 @@ fn check_size(text: &str) -> Result<()> {
 }
 
 fn endpoint(config: &TranslationConfig) -> Result<Url> {
-    let TranslationProvider::Llm(protocol) = config.provider;
-    let llm = config.llm(protocol);
-    protocol.url_for(&llm.endpoint, &llm.api_key, LlmRoute::Translate(&llm.model))
+    match config.provider {
+        TranslationProvider::Google | TranslationProvider::Microsoft => {
+            free::endpoint(config.provider)
+        }
+        TranslationProvider::Llm(protocol) => {
+            let llm = config.llm(protocol);
+            protocol.url_for(&llm.endpoint, &llm.api_key, LlmRoute::Translate(&llm.model))
+        }
+    }
 }
 
 fn custom_endpoint(raw: &str) -> Result<Url> {
@@ -157,7 +169,9 @@ fn chinese_code(lang: TranslationLanguage, chinese: &'static str) -> &'static st
 }
 
 fn parse_translation(provider: TranslationProvider, bytes: &[u8]) -> Result<String> {
-    let TranslationProvider::Llm(protocol) = provider;
+    let TranslationProvider::Llm(protocol) = provider else {
+        return Err(TranslationError::InvalidResponse);
+    };
     let mut value: Value =
         serde_json::from_slice(bytes).map_err(|_| TranslationError::InvalidResponse)?;
     if value.get("error").is_some_and(|error| !error.is_null()) {

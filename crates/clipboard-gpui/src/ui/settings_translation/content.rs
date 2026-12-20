@@ -102,6 +102,10 @@ impl SettingsWindowView {
                 "Anthropic Messages",
                 "Claude",
                 "Gemini generateContent",
+                "Google Translate",
+                "Microsoft Edge Translate",
+                "谷歌翻译",
+                "微软翻译",
             ])
             .disabled(saving),
             SettingItem::render(move |options, _, cx| {
@@ -122,14 +126,15 @@ impl SettingsWindowView {
             .keywords(["代理模式", "Proxy mode"])
             .disabled(saving),
         ];
-        let TranslationProvider::Llm(protocol) = form.provider;
-        let provider_fields = Field::llm(protocol);
-        // Provider changes can reuse a row index. Retain the input per credential
-        // so a field can never inherit another credential's setter or text.
-        items.extend(provider_fields.iter().map(|&field| match field {
-            Field::Model(protocol) => self.translation_model_item(protocol, saving, cx),
-            _ => self.translation_text_item(field, saving),
-        }));
+        if let TranslationProvider::Llm(protocol) = form.provider {
+            let provider_fields = Field::llm(protocol);
+            // Provider changes can reuse a row index. Retain the input per credential
+            // so a field can never inherit another credential's setter or text.
+            items.extend(provider_fields.iter().map(|&field| match field {
+                Field::Model(protocol) => self.translation_model_item(protocol, saving, cx),
+                _ => self.translation_text_item(field, saving),
+            }));
+        }
         if form.proxy == ProxyMode::Custom {
             items.push(self.translation_text_item(Field::ProxyUrl, saving));
         }
