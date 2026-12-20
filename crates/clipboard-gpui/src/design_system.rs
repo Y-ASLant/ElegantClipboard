@@ -5,9 +5,9 @@ use clipboard_core::preferences::{
     CornerRadiusPreference, FontPreference, ThemeColor as AccentColor, WindowEffect,
 };
 use gpui_kit::{
-    App, Global, Hsla, Pixels, SharedString,
+    App, AppContext, BorrowAppContext, Global, Hsla, Pixels, Rgba, SharedString,
     base::{Easing, Spring},
-    component::{ActiveTheme, Theme},
+    component::{ActiveTheme, Theme, ThemeColor as KitThemeColor},
     px, rgb,
 };
 use std::{sync::LazyLock, time::Duration};
@@ -77,10 +77,147 @@ pub fn set_theme_color(color: AccentColor, cx: &mut App) {
     cx.set_global(AccentChoice(color));
     apply(cx);
 }
-pub const FAST: Duration = Duration::from_millis(150);
-pub const NORMAL: Duration = Duration::from_millis(200);
-pub const SLOW: Duration = Duration::from_millis(300);
-pub const PREVIEW_REVEAL: Duration = Duration::from_millis(190);
+pub const MOTION_STANDARD: Duration = Duration::from_millis(160);
+pub const MOTION_MOVE: Duration = Duration::from_millis(300);
+pub const MOTION_FEEDBACK: Duration = Duration::from_millis(360);
+const MOTION_FRAME: Duration = Duration::from_millis(16);
+
+/// The app keeps motion semantic and short: system reduce-motion is the only
+/// global switch; individual surfaces add motion only when state continuity
+/// benefits from it.
+pub fn motion_enabled(cx: &App) -> bool {
+    !cx.reduce_motion()
+}
+
+#[derive(Default)]
+struct ThemeTransitionState {
+    generation: u64,
+}
+impl Global for ThemeTransitionState {}
+
+pub fn transition_theme(from: KitThemeColor, to: KitThemeColor, cx: &mut App) {
+    if from == to || !motion_enabled(cx) {
+        return;
+    }
+    let generation = cx.update_default_global::<ThemeTransitionState, _>(|state, _| {
+        state.generation = state.generation.wrapping_add(1);
+        state.generation
+    });
+    cx.spawn(async move |cx| {
+        let started = std::time::Instant::now();
+        loop {
+            let progress =
+                (started.elapsed().as_secs_f32() / MOTION_STANDARD.as_secs_f32()).clamp(0., 1.);
+            let eased = gpui_kit::ease_in_out(progress);
+            let current = cx.update(|cx| {
+                let current = cx.read_global::<ThemeTransitionState, _>(|state, _| {
+                    state.generation == generation
+                });
+                if !current {
+                    return false;
+                }
+                let colors = interpolate_theme_colors(from, to, eased);
+                Theme::update(cx, |theme| {
+                    theme.colors = colors;
+                    theme.tokens = colors.into();
+                });
+                cx.refresh_windows();
+                true
+            });
+            if !current || progress >= 1. {
+                break;
+            }
+            cx.background_executor().timer(MOTION_FRAME).await;
+        }
+    })
+    .detach();
+}
+
+fn interpolate_theme_colors(
+    from: KitThemeColor,
+    to: KitThemeColor,
+    progress: f32,
+) -> KitThemeColor {
+    let mut colors = to;
+    macro_rules! mix {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                colors.$field = mix_color(from.$field, to.$field, progress);
+            )+
+        };
+    }
+    mix!(
+        accent,
+        accent_foreground,
+        background,
+        border,
+        button,
+        button_active,
+        button_foreground,
+        button_hover,
+        foreground,
+        group_box,
+        group_box_foreground,
+        input,
+        list,
+        list_active,
+        list_active_border,
+        list_even,
+        list_head,
+        list_hover,
+        muted,
+        muted_foreground,
+        popover,
+        popover_foreground,
+        primary,
+        primary_active,
+        primary_foreground,
+        primary_hover,
+        ring,
+        scrollbar,
+        scrollbar_thumb,
+        scrollbar_thumb_hover,
+        secondary,
+        secondary_active,
+        secondary_foreground,
+        selection,
+        sidebar,
+        sidebar_accent,
+        sidebar_accent_foreground,
+        sidebar_border,
+        sidebar_foreground,
+        sidebar_primary,
+        sidebar_primary_foreground,
+        skeleton,
+        tab,
+        tab_active,
+        tab_active_foreground,
+        tab_bar,
+        tab_bar_segmented,
+        tab_foreground,
+        title_bar,
+        title_bar_border,
+        status_bar,
+        status_bar_border,
+        overlay,
+        link,
+        link_active,
+        link_hover,
+    );
+    colors
+}
+
+fn mix_color(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    let from: Rgba = from.into();
+    let to: Rgba = to.into();
+    Rgba {
+        r: from.r + (to.r - from.r) * progress,
+        g: from.g + (to.g - from.g) * progress,
+        b: from.b + (to.b - from.b) * progress,
+        a: from.a + (to.a - from.a) * progress,
+    }
+    .into()
+}
 
 /// 在明暗主题切换后应用；Theme::update 同步控件、语义 token 与底层绘制。
 pub fn apply(cx: &mut App) {
@@ -132,17 +269,17 @@ pub fn apply(cx: &mut App) {
         theme.radius_lg = large;
         theme.shadow = false;
         theme.focus_ring = false;
-        theme.motion.duration_fast = FAST;
-        theme.motion.duration_normal = NORMAL;
-        theme.motion.duration_slow = SLOW;
+        theme.motion.duration_fast = MOTION_STANDARD;
+        theme.motion.duration_normal = MOTION_STANDARD;
+        theme.motion.duration_slow = MOTION_MOVE;
         theme.motion.easing_enter =
             Easing::cubic_bezier(0., 0., 0.58, 1.).expect("valid Chakra ease-out curve");
         theme.motion.easing_exit =
             Easing::cubic_bezier(0.42, 0., 1., 1.).expect("valid Chakra ease-in curve");
         theme.motion.easing_move =
             Easing::cubic_bezier(0.42, 0., 0.58, 1.).expect("valid Chakra ease-in-out curve");
-        theme.motion.spring_control = Spring::new(NORMAL);
-        theme.motion.spring_move = Spring::new(SLOW).with_damping(1.).with_epsilon(0.1);
+        theme.motion.spring_control = Spring::new(MOTION_STANDARD);
+        theme.motion.spring_move = Spring::new(MOTION_MOVE).with_damping(1.).with_epsilon(0.1);
     });
     apply_scrollbar(cx);
 }
@@ -175,9 +312,9 @@ fn apply_scrollbar(cx: &mut App) {
     theme.scrollbar = scrollbar.with_styles(styles).with_motion(
         gpui_kit::base::ScrollbarMotion::default()
             .with_idle(Duration::from_millis(900))
-            .with_enter(FAST)
-            .with_exit(NORMAL)
-            .with_expand(Duration::from_millis(180)),
+            .with_enter(MOTION_STANDARD)
+            .with_exit(MOTION_STANDARD)
+            .with_expand(MOTION_STANDARD),
     );
 }
 

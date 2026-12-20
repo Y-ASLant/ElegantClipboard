@@ -1,5 +1,5 @@
 use super::{NotificationPosition, Popup, bottom};
-use crate::design_system::NORMAL;
+use crate::design_system::MOTION_STANDARD;
 #[cfg(windows)]
 use crate::native::preview::NotificationMotion;
 #[cfg(not(windows))]
@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SLIDE: Duration = Duration::from_millis(220);
+const SLIDE: Duration = MOTION_STANDARD;
 const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 pub(super) struct Surface {
@@ -183,11 +183,11 @@ impl Playback {
             // active. Request only the boundary frame for the next endpoint;
             // stationary notifications no longer redraw at 60 FPS.
             let elapsed = now.duration_since(self.clock.started);
-            let steps = self.clock.duration.as_millis() / NORMAL.as_millis();
+            let steps = self.clock.duration.as_millis() / MOTION_STANDARD.as_millis();
             let target = if elapsed < STEP {
                 0
             } else {
-                1 + elapsed.as_millis() / NORMAL.as_millis()
+                1 + elapsed.as_millis() / MOTION_STANDARD.as_millis()
             };
             if frame.status != ToastTransitionStatus::Present || countdown_tick_due(elapsed, target)
             {
@@ -231,7 +231,7 @@ fn countdown_tick_due(elapsed: Duration, target: u128) -> bool {
     let next_target = if target == 0 {
         STEP
     } else {
-        NORMAL.mul_f32(target as f32)
+        MOTION_STANDARD.mul_f32(target as f32)
     };
     elapsed.saturating_add(STEP) >= next_target
 }

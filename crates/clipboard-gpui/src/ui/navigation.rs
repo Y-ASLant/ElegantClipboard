@@ -419,12 +419,12 @@ impl ClipboardView {
         self.stop_history_scroll();
         self.scroll_to_top_task = Some(cx.spawn(async move |view, cx| {
             let started = std::time::Instant::now();
-            let mut previous = crate::design_system::SLOW;
+            let mut previous = crate::design_system::MOTION_MOVE;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(16))
                     .await;
-                let remaining = crate::design_system::SLOW.saturating_sub(started.elapsed());
+                let remaining = crate::design_system::MOTION_MOVE.saturating_sub(started.elapsed());
                 let keep = view
                     .update(cx, |this, cx| {
                         let moving = advance_to_top(&this.scroll, previous, remaining);

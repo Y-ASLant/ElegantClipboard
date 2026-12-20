@@ -191,7 +191,7 @@ impl Render for ClipboardView {
             .child(
                 div()
                     .id("window-drag-handle")
-                    .h(px(30.))
+                    .h(px(24.))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -254,11 +254,11 @@ mod search_width_tests {
     fn narrow_search_reserves_the_measured_prompt_and_the_clear_button() {
         let viewport = px(320.);
         let rem = px(18.);
-        // 246px between prefix and trailing padding; the clear button takes
+        // 250px between prefix and trailing padding; the clear button takes
         // another 19.5px only while typing.
         let empty = search_suffix_width(viewport, rem, Some(px(122.)));
         let typing = search_suffix_width(viewport, rem, None);
-        assert!(px(246.) - empty >= px(126.));
+        assert!(px(250.) - empty >= px(126.));
         assert!(px(226.5) - typing >= px(99.));
         // Active app icon + source clear + gap still leave room for "Paste · 99".
         assert!(empty.min(typing) >= px(48. + 8. + 60.));

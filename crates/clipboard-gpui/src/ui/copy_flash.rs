@@ -1,9 +1,9 @@
 use super::*;
 use std::time::Duration;
 
-pub(super) const FLASH_DURATION: Duration = Duration::from_millis(500);
-const ICON_DURATION_MS: u128 = 500;
-const FLASH_DURATION_MS: u128 = 500;
+pub(super) const FLASH_DURATION: Duration = crate::design_system::MOTION_FEEDBACK;
+const FLASH_DURATION_MS: u128 = crate::design_system::MOTION_FEEDBACK.as_millis();
+const ICON_DURATION_MS: u128 = FLASH_DURATION_MS;
 const ICON_SIZE: f32 = 32.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -43,7 +43,8 @@ impl SettingsWindowView {
                 } else {
                     icon.with_animation(
                         ("usage-refresh-turn", turn),
-                        Animation::new(Duration::from_millis(500)).with_easing(ease_in_out),
+                        Animation::new(crate::design_system::MOTION_FEEDBACK)
+                            .with_easing(ease_in_out),
                         |icon, progress| icon.rotate(percentage(progress)),
                     )
                     .into_any_element()

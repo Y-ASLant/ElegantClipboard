@@ -51,7 +51,7 @@ pub fn control_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., 0.12)).blur_radius(px(3.))]
 }
 
-pub const PAGE_PADDING: f32 = SPACE_3;
+pub const PAGE_PADDING: f32 = 10.;
 pub fn card_padding(density: CardDensity) -> f32 {
     match density {
         CardDensity::Compact => SPACE_2,
@@ -153,11 +153,11 @@ pub const GROUP_SELECT_CHROME: f32 = 52.;
 pub fn group_select_width(viewport: f32, label_width: f32) -> f32 {
     (label_width + GROUP_SELECT_CHROME).min((viewport * 0.4).min(160.))
 }
-pub const DRAG_MOTION_DURATION: Duration = crate::design_system::SLOW;
+pub const DRAG_MOTION_DURATION: Duration = crate::design_system::MOTION_MOVE;
 pub const DRAG_EDGE_ZONE: f32 = 32.;
 pub const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(60);
 pub const HISTORY_DRAG_SCROLL_TICKS: usize = 2;
-pub const MOTION_DURATION: Duration = crate::design_system::NORMAL;
+pub const MOTION_DURATION: Duration = crate::design_system::MOTION_STANDARD;
 
 /// Interpolate painted channels, not HSL hue: neutral-to-blue must not pass
 /// through green. Premultiplication also excludes invisible endpoint colors.
@@ -291,7 +291,7 @@ pub fn drag_yield(
     translated.to = to;
     translated.started = started;
     translated.progress = Some(progress);
-    if cx.reduce_motion() {
+    if !crate::design_system::motion_enabled(cx) {
         translated.started = None;
     }
     translated.into_any_element()

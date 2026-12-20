@@ -71,7 +71,7 @@ impl Field {
         match self {
             Self::Url => "https://example.com/dav/",
             Self::RemoteDir => "/backups/clipboard",
-            Self::Username => "alex@example.com",
+            Self::Username => "demo@example.com",
             Self::Password => tr(language, "密码或应用专用密码", "Password or app password"),
             Self::Passphrase => tr(language, "启用同步时必填", "Required for sync"),
             Self::ProxyUrl => PROXY_URL_EXAMPLE,

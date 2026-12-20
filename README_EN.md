@@ -4,7 +4,7 @@
 
 A native clipboard manager for Windows, macOS, and Linux. Search local history, organize entries into groups, mark favorites, and pin items.
 
-This guide describes the 2.0 stable release. Download the 2.0.0 packages from the release page; WinGet and Scoop manifests will update after the stable release.
+This guide describes the 2.0 stable release. Download the 2.0.0 packages from the release page; WinGet and Scoop manifests are updated separately on their stable channels.
 
 ## Quick start
 

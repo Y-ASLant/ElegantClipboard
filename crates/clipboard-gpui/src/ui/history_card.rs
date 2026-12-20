@@ -118,7 +118,7 @@ impl ClipboardView {
         } else {
             crate::design_system::container_border(cx)
         };
-        let motion = gpui_kit::base::motion::Transition::new(crate::design_system::FAST)
+        let motion = gpui_kit::base::motion::Transition::new(crate::design_system::MOTION_STANDARD)
             .easing(cx.theme().motion.easing_move.clone());
         // Only hover interpolates. A selection may last just one key-repeat frame.
         // Translucent surfaces still snap to avoid additive-alpha fringes.

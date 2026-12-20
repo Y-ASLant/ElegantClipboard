@@ -35,12 +35,15 @@ pub(super) fn format_bytes(bytes: u64) -> String {
 }
 
 pub(super) fn apply_theme(preference: ThemePreference, window: &mut Window, cx: &mut App) {
+    let previous = cx.theme().colors;
     match preference {
         ThemePreference::System => Theme::sync_system_appearance(Some(window), cx),
         ThemePreference::Light => Theme::change(ThemeMode::Light, Some(window), cx),
         ThemePreference::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
     }
     crate::design_system::apply(cx);
+    let target = cx.theme().colors;
+    crate::design_system::transition_theme(previous, target, cx);
     #[cfg(windows)]
     acrylic::sync_theme(window, cx);
 }
