@@ -91,12 +91,32 @@ fn start_macos(mut handler: WatchHandler, stop: Arc<AtomicBool>) -> Result<JoinH
                         match macos_sequence_change(last_sequence, sequence) {
                             MacosSequenceChange::Unchanged => {}
                             MacosSequenceChange::EmptyBaseline => {
+                                let mut rechecked_sequence = None;
                                 if let Ok(mut state) =
                                     super::capture::lock_capture_state(&handler.state)
                                 {
-                                    state.reset_sequences();
+                                    // 归零读取与状态重置必须在同一临界区内确认；否则复位后的
+                                    // 自身写回可能在加锁前完成，新的 ignored_sequence 会被误清。
+                                    let rechecked =
+                                        crate::sequence::current_sequence(&handler.clipboard)
+                                            .unwrap_or(0);
+                                    if rechecked == 0 {
+                                        state.reset_sequences();
+                                        last_sequence = sequence;
+                                    } else {
+                                        rechecked_sequence = Some(rechecked);
+                                    }
                                 }
-                                last_sequence = sequence;
+                                if let Some(rechecked) = rechecked_sequence {
+                                    if let Err(error) = handler.read_change() {
+                                        let error = error.to_string();
+                                        if last_error.as_ref() != Some(&error) {
+                                            handler.feedback.error(error.clone());
+                                            last_error = Some(error);
+                                        }
+                                    }
+                                    last_sequence = rechecked;
+                                }
                             }
                             MacosSequenceChange::Capture => {
                                 if let Err(error) = handler.read_change() {
