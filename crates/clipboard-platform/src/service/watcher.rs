@@ -3,13 +3,14 @@ use anyhow::Result;
 use clipboard_rs::WatcherShutdown;
 #[cfg(not(target_os = "macos"))]
 use clipboard_rs::{ClipboardWatcher, ClipboardWatcherContext};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Duration;
 use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 pub(super) fn start(
