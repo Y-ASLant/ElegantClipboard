@@ -126,22 +126,48 @@ fn read_stable_capture(
     bail!("读取过程中剪贴板持续变化，本次复制未保存，请重新复制")
 }
 
-pub(super) enum ReadChangeOutcome {
-    Paused,
-    Observed { sequence: u32 },
+#[cfg(target_os = "macos")]
+fn consume_paused_macos_sequence(state: &mut CaptureState, sequence: u32) -> u32 {
+    // The caller holds the CaptureState lock, so a resume/copy cannot be
+    // interleaved between the paused check and this sequence sample. A zero
+    // sample is a pasteboard restart and must invalidate the old identities.
+    if sequence == 0 {
+        state.reset_sequences();
+    }
+    sequence
 }
 
 impl WatchHandler {
+    /// macOS polling needs the generation that was actually consumed.
+    #[cfg(target_os = "macos")]
+    pub(super) fn read_change(&mut self) -> Result<u32> {
+        self.read_change_impl()
+    }
+
+    /// Other platforms use event/content-driven watchers and do not consume a
+    /// returned generation; keep paused reads from touching clipboard payloads.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn read_change(&mut self) -> Result<()> {
+        self.read_change_impl().map(|_| ())
+    }
+
     /// Reads and consumes the clipboard generation that is current when the
-    /// snapshot is taken. An observed sequence can differ from the sequence
-    /// observed by an outer poller when a copy lands in that boundary. Paused
-    /// monitoring returns before touching clipboard payloads.
-    pub(super) fn read_change(&mut self) -> Result<ReadChangeOutcome> {
+    /// snapshot is taken. The sequence can differ from one observed by an
+    /// outer poller when a copy lands in that boundary.
+    fn read_change_impl(&mut self) -> Result<u32> {
         let observed_at = Instant::now();
         // Keep our own writes serialized with the entire snapshot, including retries.
         let mut state = lock_capture_state(&self.state)?;
         if state.paused {
-            return Ok(ReadChangeOutcome::Paused);
+            #[cfg(target_os = "macos")]
+            {
+                let sequence = current_sequence(&self.clipboard)?;
+                return Ok(consume_paused_macos_sequence(&mut state, sequence));
+            }
+            // Non-macOS wrappers discard the generation; do not read clipboard
+            // payloads merely to produce a value their watchers cannot use.
+            #[cfg(not(target_os = "macos"))]
+            return Ok(0);
         }
         let capture = read_stable_capture(
             &state,
@@ -149,9 +175,7 @@ impl WatchHandler {
             || super::read_formats::read_clipboard(&self.clipboard, &state.formats),
         )?;
         let (sequence, snapshot) = match capture {
-            StableCapture::Skipped { sequence } => {
-                return Ok(ReadChangeOutcome::Observed { sequence });
-            }
+            StableCapture::Skipped { sequence } => return Ok(sequence),
             StableCapture::Snapshot { sequence, snapshot } => (sequence, *snapshot),
         };
         state.note_sequence_observation(sequence, observed_at);
@@ -176,7 +200,7 @@ impl WatchHandler {
         if let Some(warning) = snapshot.warning {
             self.feedback.status(warning.into());
         }
-        Ok(ReadChangeOutcome::Observed { sequence })
+        Ok(sequence)
     }
 }
 
@@ -335,5 +359,29 @@ mod tests {
         assert_eq!(state.ignored_sequence, 0);
         assert_eq!(state.last_sequence, 0);
         assert_eq!(state.sequence_observed_at(7), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn paused_macos_zero_sequence_resets_stale_change_count_identities() {
+        let mut state = CaptureState {
+            ignored_sequence: 7,
+            last_sequence: 7,
+            ..Default::default()
+        };
+        state.note_sequence_observation(7, Instant::now());
+        assert_eq!(consume_paused_macos_sequence(&mut state, 0), 0);
+        assert_eq!(state.ignored_sequence, 0);
+        assert_eq!(state.last_sequence, 0);
+        assert_eq!(state.sequence_observed_at(7), None);
+
+        let mut state = CaptureState {
+            ignored_sequence: 7,
+            last_sequence: 7,
+            ..Default::default()
+        };
+        assert_eq!(consume_paused_macos_sequence(&mut state, 8), 8);
+        assert_eq!(state.ignored_sequence, 7);
+        assert_eq!(state.last_sequence, 7);
     }
 }

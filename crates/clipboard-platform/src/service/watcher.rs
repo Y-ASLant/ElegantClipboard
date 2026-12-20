@@ -1,5 +1,3 @@
-#[cfg(target_os = "macos")]
-use super::capture::ReadChangeOutcome;
 use super::capture::WatchHandler;
 use anyhow::Result;
 use clipboard_rs::WatcherShutdown;
@@ -125,11 +123,7 @@ fn finish_macos_read(
     tracker: &mut MacosSequenceTracker,
     last_error: &mut Option<String>,
 ) {
-    let read = handler.read_change().and_then(|outcome| match outcome {
-        ReadChangeOutcome::Observed { sequence } => Ok(sequence),
-        ReadChangeOutcome::Paused => crate::sequence::current_sequence(&handler.clipboard),
-    });
-    if let Err(error) = commit_macos_read(tracker, read) {
+    if let Err(error) = commit_macos_read(tracker, handler.read_change()) {
         let error = error.to_string();
         if last_error.as_ref() != Some(&error) {
             handler.feedback.error(error.clone());
