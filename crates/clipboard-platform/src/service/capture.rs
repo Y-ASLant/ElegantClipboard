@@ -56,6 +56,15 @@ impl CaptureState {
             .rev()
             .find_map(|(known, at)| (*known == sequence).then_some(*at))
     }
+
+    /// macOS pasteboard restarts restart `changeCount` from zero, so all older
+    /// sequence identities become ambiguous and must not suppress new copies.
+    #[cfg(target_os = "macos")]
+    pub(super) fn reset_sequences(&mut self) {
+        self.ignored_sequence = 0;
+        self.last_sequence = 0;
+        self.sequence_observations.clear();
+    }
 }
 
 pub(super) fn lock_capture_state(
@@ -284,6 +293,21 @@ mod tests {
             state.note_sequence_observation(sequence, start);
         }
         assert!(state.sequence_observations.len() <= SEQUENCE_OBSERVATION_LIMIT);
+        assert_eq!(state.sequence_observed_at(7), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sequence_reset_clears_stale_macos_change_count_identities() {
+        let mut state = CaptureState {
+            ignored_sequence: 7,
+            last_sequence: 7,
+            ..Default::default()
+        };
+        state.note_sequence_observation(7, Instant::now());
+        state.reset_sequences();
+        assert_eq!(state.ignored_sequence, 0);
+        assert_eq!(state.last_sequence, 0);
         assert_eq!(state.sequence_observed_at(7), None);
     }
 }
