@@ -91,43 +91,68 @@ impl ClipboardHandler for WatchHandler {
     }
 }
 
+enum StableCapture {
+    Skipped {
+        sequence: u32,
+    },
+    Snapshot {
+        sequence: u32,
+        snapshot: Box<ClipboardSnapshot>,
+    },
+}
+
 fn read_stable_capture(
     state: &CaptureState,
     mut sequence: impl FnMut() -> u32,
     mut read: impl FnMut() -> Result<ClipboardSnapshot>,
-) -> Result<Option<(u32, ClipboardSnapshot)>> {
+) -> Result<StableCapture> {
     for _ in 0..4 {
         let before = sequence();
         if before == 0 {
             bail!("无法确认剪贴板序列号，本次复制未保存");
         }
         if state.paused || before == state.ignored_sequence || before == state.last_sequence {
-            return Ok(None);
+            return Ok(StableCapture::Skipped { sequence: before });
         }
         let snapshot = read();
         if sequence() == before {
-            return snapshot.map(|snapshot| Some((before, snapshot)));
+            return snapshot.map(|snapshot| StableCapture::Snapshot {
+                sequence: before,
+                snapshot: Box::new(snapshot),
+            });
         }
         thread::yield_now();
     }
     bail!("读取过程中剪贴板持续变化，本次复制未保存，请重新复制")
 }
 
+pub(super) enum ReadChangeOutcome {
+    Paused,
+    Observed { sequence: u32 },
+}
+
 impl WatchHandler {
-    pub(super) fn read_change(&mut self) -> Result<()> {
+    /// Reads and consumes the clipboard generation that is current when the
+    /// snapshot is taken. An observed sequence can differ from the sequence
+    /// observed by an outer poller when a copy lands in that boundary. Paused
+    /// monitoring returns before touching clipboard payloads.
+    pub(super) fn read_change(&mut self) -> Result<ReadChangeOutcome> {
         let observed_at = Instant::now();
         // Keep our own writes serialized with the entire snapshot, including retries.
         let mut state = lock_capture_state(&self.state)?;
         if state.paused {
-            return Ok(());
+            return Ok(ReadChangeOutcome::Paused);
         }
-        let Some((sequence, snapshot)) = read_stable_capture(
+        let capture = read_stable_capture(
             &state,
             || current_sequence(&self.clipboard).unwrap_or(0),
             || super::read_formats::read_clipboard(&self.clipboard, &state.formats),
-        )?
-        else {
-            return Ok(());
+        )?;
+        let (sequence, snapshot) = match capture {
+            StableCapture::Skipped { sequence } => {
+                return Ok(ReadChangeOutcome::Observed { sequence });
+            }
+            StableCapture::Snapshot { sequence, snapshot } => (sequence, *snapshot),
         };
         state.note_sequence_observation(sequence, observed_at);
         if let Some(content) = snapshot.content {
@@ -151,7 +176,7 @@ impl WatchHandler {
         if let Some(warning) = snapshot.warning {
             self.feedback.status(warning.into());
         }
-        Ok(())
+        Ok(ReadChangeOutcome::Observed { sequence })
     }
 }
 
@@ -182,7 +207,7 @@ mod tests {
     fn changed_clipboard_retries_all_formats_and_source_together() -> Result<()> {
         let mut sequences = [1, 2, 2, 2].into_iter();
         let mut reads = 0;
-        let (sequence, snapshot) = read_stable_capture(
+        let StableCapture::Snapshot { sequence, snapshot } = read_stable_capture(
             &CaptureState::default(),
             || sequences.next().unwrap(),
             || {
@@ -190,7 +215,9 @@ mod tests {
                 Ok(rich_snapshot(if reads == 1 { "mixed" } else { "stable" }))
             },
         )?
-        .unwrap();
+        else {
+            panic!("expected a clipboard snapshot");
+        };
         assert_eq!(reads, 2);
         assert_eq!(sequence, 2);
         assert_eq!(snapshot.source.unwrap().name, "stable");
@@ -208,7 +235,7 @@ mod tests {
     fn changed_clipboard_retries_a_read_error_but_stable_errors_are_reported() -> Result<()> {
         let mut sequences = [1, 2, 2, 2].into_iter();
         let mut reads = 0;
-        assert!(
+        assert!(matches!(
             read_stable_capture(
                 &CaptureState::default(),
                 || sequences.next().unwrap(),
@@ -219,9 +246,9 @@ mod tests {
                     }
                     Ok(rich_snapshot("new"))
                 },
-            )?
-            .is_some()
-        );
+            )?,
+            StableCapture::Snapshot { .. }
+        ));
         let result = read_stable_capture(
             &CaptureState::default(),
             || 3,
@@ -266,11 +293,10 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            assert!(
-                read_stable_capture(&state, || 7, || panic!("must not read"))
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(matches!(
+                read_stable_capture(&state, || 7, || panic!("must not read")).unwrap(),
+                StableCapture::Skipped { sequence: 7 }
+            ));
         }
         assert!(
             read_stable_capture(&CaptureState::default(), || 0, || panic!("must not read"))

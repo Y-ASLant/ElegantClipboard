@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use super::capture::ReadChangeOutcome;
 use super::capture::WatchHandler;
 use anyhow::Result;
 use clipboard_rs::WatcherShutdown;
@@ -9,6 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 pub(super) fn start(
@@ -24,8 +27,9 @@ pub(super) fn start(
     }
     #[cfg(target_os = "macos")]
     {
-        handler.startup_sequence = Some(crate::sequence::current_sequence(&handler.clipboard)?);
-        start_macos(handler, stop).map(|worker| (None, worker))
+        let startup_sequence = crate::sequence::current_sequence(&handler.clipboard)?;
+        handler.startup_sequence = Some(startup_sequence);
+        start_macos(handler, stop, startup_sequence).map(|worker| (None, worker))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -74,24 +78,90 @@ fn macos_sequence_change(last: u32, current: u32) -> MacosSequenceChange {
     }
 }
 
+/// `changeCount` is a generation counter, not a queue. Polling cannot recover
+/// values overwritten within the same interval; a shorter interval only shrinks
+/// that loss window. 150 ms keeps the latency well below the 300 ms transient
+/// confirmation window while limiting polling wakeups.
 #[cfg(target_os = "macos")]
-fn start_macos(mut handler: WatchHandler, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
-    let mut last_sequence = handler.startup_sequence.unwrap_or(0);
+const MACOS_POLL_INTERVAL: Duration = Duration::from_millis(150);
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq, Eq)]
+struct MacosSequenceTracker {
+    last_sequence: u32,
+}
+
+#[cfg(target_os = "macos")]
+impl MacosSequenceTracker {
+    fn initialize(startup_sequence: u32) -> Self {
+        Self {
+            last_sequence: startup_sequence,
+        }
+    }
+
+    fn change(&self, current: u32) -> MacosSequenceChange {
+        macos_sequence_change(self.last_sequence, current)
+    }
+
+    fn commit(&mut self, sequence: u32) {
+        self.last_sequence = sequence;
+    }
+}
+
+/// Advance only to the sequence that was actually read. A copy can land after
+/// the poll read `changeCount` but before the snapshot is taken; committing the
+/// stale polled sequence would otherwise cause one redundant read, while a read
+/// failure must leave the generation pending for the next poll.
+#[cfg(target_os = "macos")]
+fn commit_macos_read(tracker: &mut MacosSequenceTracker, read: Result<u32>) -> Result<()> {
+    let sequence = read?;
+    tracker.commit(sequence);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn finish_macos_read(
+    handler: &mut WatchHandler,
+    tracker: &mut MacosSequenceTracker,
+    last_error: &mut Option<String>,
+) {
+    let read = handler.read_change().and_then(|outcome| match outcome {
+        ReadChangeOutcome::Observed { sequence } => Ok(sequence),
+        ReadChangeOutcome::Paused => crate::sequence::current_sequence(&handler.clipboard),
+    });
+    if let Err(error) = commit_macos_read(tracker, read) {
+        let error = error.to_string();
+        if last_error.as_ref() != Some(&error) {
+            handler.feedback.error(error.clone());
+            *last_error = Some(error);
+        }
+    } else {
+        *last_error = None;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn start_macos(
+    mut handler: WatchHandler,
+    stop: Arc<AtomicBool>,
+    startup_sequence: u32,
+) -> Result<JoinHandle<()>> {
     let mut last_error = None;
     // clipboard-rs 的 macOS watcher 在启动计数为 0 时，会把第一次非 0 变化当成初始化基线，
-    // 因而稳定漏掉系统登录/粘贴板服务重启后的第一次复制。这里直接从启动序列号开始比较。
+    // 因而稳定漏掉系统登录/粘贴板服务重启后的第一次复制。这里先在启动时固定当前计数，
+    // 之后只把启动后的计数变化视为用户复制。
     Ok(thread::Builder::new()
         .name("clipboard-watcher".into())
         .spawn(move || {
+            let mut tracker = MacosSequenceTracker::initialize(startup_sequence);
             while !stop.load(Ordering::Acquire) {
-                thread::sleep(std::time::Duration::from_millis(500));
+                thread::sleep(MACOS_POLL_INTERVAL);
                 match crate::sequence::current_sequence(&handler.clipboard) {
                     Ok(sequence) => {
-                        last_error = None;
-                        match macos_sequence_change(last_sequence, sequence) {
-                            MacosSequenceChange::Unchanged => {}
+                        match tracker.change(sequence) {
+                            MacosSequenceChange::Unchanged => last_error = None,
                             MacosSequenceChange::EmptyBaseline => {
-                                let mut rechecked_sequence = None;
+                                let mut read_needed = false;
                                 if let Ok(mut state) =
                                     super::capture::lock_capture_state(&handler.state)
                                 {
@@ -102,31 +172,17 @@ fn start_macos(mut handler: WatchHandler, stop: Arc<AtomicBool>) -> Result<JoinH
                                             .unwrap_or(0);
                                     if rechecked == 0 {
                                         state.reset_sequences();
-                                        last_sequence = sequence;
+                                        tracker.commit(0);
                                     } else {
-                                        rechecked_sequence = Some(rechecked);
+                                        read_needed = true;
                                     }
                                 }
-                                if let Some(rechecked) = rechecked_sequence {
-                                    if let Err(error) = handler.read_change() {
-                                        let error = error.to_string();
-                                        if last_error.as_ref() != Some(&error) {
-                                            handler.feedback.error(error.clone());
-                                            last_error = Some(error);
-                                        }
-                                    }
-                                    last_sequence = rechecked;
+                                if read_needed {
+                                    finish_macos_read(&mut handler, &mut tracker, &mut last_error);
                                 }
                             }
                             MacosSequenceChange::Capture => {
-                                if let Err(error) = handler.read_change() {
-                                    let error = error.to_string();
-                                    if last_error.as_ref() != Some(&error) {
-                                        handler.feedback.error(error.clone());
-                                        last_error = Some(error);
-                                    }
-                                }
-                                last_sequence = sequence;
+                                finish_macos_read(&mut handler, &mut tracker, &mut last_error);
                             }
                         }
                     }
@@ -153,7 +209,7 @@ fn start_wayland(mut handler: WatchHandler, stop: Arc<AtomicBool>) -> Result<Joi
         .spawn(move || {
             while !stop.load(Ordering::Acquire) {
                 match handler.read_change() {
-                    Ok(()) => last_error = None,
+                    Ok(_) => last_error = None,
                     Err(error) => {
                         let error = error.to_string();
                         if last_error.as_ref() != Some(&error) {
@@ -163,22 +219,79 @@ fn start_wayland(mut handler: WatchHandler, stop: Arc<AtomicBool>) -> Result<Joi
                     }
                 }
                 handler.feedback.flush(&handler.events);
-                thread::sleep(std::time::Duration::from_millis(250));
+                thread::sleep(Duration::from_millis(250));
             }
         })?)
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::{MacosSequenceChange, macos_sequence_change};
+    use super::{MacosSequenceChange, MacosSequenceTracker, commit_macos_read};
+    use anyhow::anyhow;
 
     #[test]
-    fn zero_baseline_does_not_swallow_first_macos_clipboard_change() {
-        assert_eq!(macos_sequence_change(0, 1), MacosSequenceChange::Capture);
-        assert_eq!(
-            macos_sequence_change(7, 0),
-            MacosSequenceChange::EmptyBaseline
-        );
-        assert_eq!(macos_sequence_change(7, 7), MacosSequenceChange::Unchanged);
+    fn startup_initialization_uses_existing_change_count_as_baseline() {
+        let tracker = MacosSequenceTracker::initialize(7);
+        assert_eq!(tracker.change(7), MacosSequenceChange::Unchanged);
+        assert_eq!(tracker.change(8), MacosSequenceChange::Capture);
+    }
+
+    #[test]
+    fn single_copy_after_zero_baseline_is_captured_once() {
+        let mut tracker = MacosSequenceTracker::initialize(0);
+        assert_eq!(tracker.change(0), MacosSequenceChange::Unchanged);
+        assert_eq!(tracker.change(1), MacosSequenceChange::Capture);
+        commit_macos_read(&mut tracker, Ok(1)).unwrap();
+        assert_eq!(tracker.change(1), MacosSequenceChange::Unchanged);
+    }
+
+    #[test]
+    fn rapid_copies_seen_on_successive_polls_are_each_consumed() {
+        let mut tracker = MacosSequenceTracker::initialize(0);
+        for sequence in 1..=3 {
+            assert_eq!(tracker.change(sequence), MacosSequenceChange::Capture);
+            commit_macos_read(&mut tracker, Ok(sequence)).unwrap();
+            assert_eq!(tracker.change(sequence), MacosSequenceChange::Unchanged);
+        }
+        assert_eq!(tracker.last_sequence, 3);
+    }
+
+    #[test]
+    fn count_jump_reads_only_the_current_generation() {
+        let mut tracker = MacosSequenceTracker::initialize(1);
+        assert_eq!(tracker.change(4), MacosSequenceChange::Capture);
+        commit_macos_read(&mut tracker, Ok(4)).unwrap();
+        assert_eq!(tracker.last_sequence, 4);
+        assert_eq!(tracker.change(4), MacosSequenceChange::Unchanged);
+        assert_eq!(tracker.change(5), MacosSequenceChange::Capture);
+    }
+
+    #[test]
+    fn polling_boundary_race_commits_the_sequence_actually_read() {
+        let mut tracker = MacosSequenceTracker::initialize(4);
+        assert_eq!(tracker.change(5), MacosSequenceChange::Capture);
+        // A newer copy lands after the poller sees 5 but before the snapshot read.
+        commit_macos_read(&mut tracker, Ok(6)).unwrap();
+        assert_eq!(tracker.last_sequence, 6);
+        assert_eq!(tracker.change(6), MacosSequenceChange::Unchanged);
+    }
+
+    #[test]
+    fn read_failure_leaves_the_generation_pending_for_the_next_poll() {
+        let mut tracker = MacosSequenceTracker::initialize(4);
+        assert_eq!(tracker.change(5), MacosSequenceChange::Capture);
+        assert!(commit_macos_read(&mut tracker, Err(anyhow!("read failed"))).is_err());
+        assert_eq!(tracker.last_sequence, 4);
+        assert_eq!(tracker.change(5), MacosSequenceChange::Capture);
+        commit_macos_read(&mut tracker, Ok(5)).unwrap();
+        assert_eq!(tracker.change(5), MacosSequenceChange::Unchanged);
+    }
+
+    #[test]
+    fn zero_baseline_reset_does_not_swallow_the_next_clipboard_change() {
+        let mut tracker = MacosSequenceTracker::initialize(7);
+        assert_eq!(tracker.change(0), MacosSequenceChange::EmptyBaseline);
+        tracker.commit(0);
+        assert_eq!(tracker.change(1), MacosSequenceChange::Capture);
     }
 }
