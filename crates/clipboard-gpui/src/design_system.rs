@@ -10,7 +10,10 @@ use gpui_kit::{
     component::{ActiveTheme, Theme, ThemeColor as KitThemeColor},
     px, rgb,
 };
-use std::{sync::LazyLock, time::Duration};
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 mod accent;
 mod colors;
@@ -77,21 +80,29 @@ pub fn set_theme_color(color: AccentColor, cx: &mut App) {
     cx.set_global(AccentChoice(color));
     apply(cx);
 }
-pub const MOTION_STANDARD: Duration = Duration::from_millis(160);
-pub const MOTION_MOVE: Duration = Duration::from_millis(300);
-pub const MOTION_FEEDBACK: Duration = Duration::from_millis(360);
-const MOTION_FRAME: Duration = Duration::from_millis(16);
+pub const MOTION_STANDARD: Duration = crate::motion::STANDARD;
+pub const MOTION_MOVE: Duration = crate::motion::MOVE;
+pub const MOTION_FEEDBACK: Duration = crate::motion::FEEDBACK;
+const MOTION_FRAME: Duration = crate::motion::FRAME;
 
 /// The app keeps motion semantic and short: system reduce-motion is the only
 /// global switch; individual surfaces add motion only when state continuity
 /// benefits from it.
 pub fn motion_enabled(cx: &App) -> bool {
-    !cx.reduce_motion()
+    crate::motion::enabled(cx)
+}
+
+#[derive(Clone, Copy)]
+struct ThemeTransition {
+    from: KitThemeColor,
+    to: KitThemeColor,
+    clock: crate::motion::Clock,
 }
 
 #[derive(Default)]
 struct ThemeTransitionState {
     generation: u64,
+    active: Option<ThemeTransition>,
 }
 impl Global for ThemeTransitionState {}
 
@@ -99,16 +110,40 @@ pub fn transition_theme(from: KitThemeColor, to: KitThemeColor, cx: &mut App) {
     if from == to || !motion_enabled(cx) {
         return;
     }
-    let generation = cx.update_default_global::<ThemeTransitionState, _>(|state, _| {
-        state.generation = state.generation.wrapping_add(1);
-        state.generation
-    });
+    let now = Instant::now();
+    let (generation, transition) =
+        cx.update_default_global::<ThemeTransitionState, _>(|state, _| {
+            state.generation = state.generation.wrapping_add(1);
+            let transition = state
+                .active
+                .take()
+                .map(|active| {
+                    if to == active.from {
+                        ThemeTransition {
+                            from: active.from,
+                            to: active.to,
+                            clock: active.clock.reversed_at(now),
+                        }
+                    } else {
+                        let progress = gpui_kit::ease_in_out(active.clock.progress_at(now));
+                        ThemeTransition {
+                            from: interpolate_theme_colors(active.from, active.to, progress),
+                            to,
+                            clock: crate::motion::Clock::new(MOTION_STANDARD),
+                        }
+                    }
+                })
+                .unwrap_or(ThemeTransition {
+                    from,
+                    to,
+                    clock: crate::motion::Clock::new(MOTION_STANDARD),
+                });
+            state.active = Some(transition);
+            (state.generation, transition)
+        });
     cx.spawn(async move |cx| {
-        let started = std::time::Instant::now();
         loop {
-            let progress =
-                (started.elapsed().as_secs_f32() / MOTION_STANDARD.as_secs_f32()).clamp(0., 1.);
-            let eased = gpui_kit::ease_in_out(progress);
+            let progress = transition.clock.progress();
             let current = cx.update(|cx| {
                 let current = cx.read_global::<ThemeTransitionState, _>(|state, _| {
                     state.generation == generation
@@ -116,7 +151,7 @@ pub fn transition_theme(from: KitThemeColor, to: KitThemeColor, cx: &mut App) {
                 if !current {
                     return false;
                 }
-                let colors = interpolate_theme_colors(from, to, eased);
+                let colors = interpolate_theme_colors(transition.from, transition.to, progress);
                 Theme::update(cx, |theme| {
                     theme.colors = colors;
                     theme.tokens = colors.into();
@@ -124,7 +159,14 @@ pub fn transition_theme(from: KitThemeColor, to: KitThemeColor, cx: &mut App) {
                 cx.refresh_windows();
                 true
             });
-            if !current || progress >= 1. {
+            if !current || transition.clock.done() {
+                cx.update(|cx| {
+                    cx.update_default_global::<ThemeTransitionState, _>(|state, _| {
+                        if state.generation == generation {
+                            state.active = None;
+                        }
+                    });
+                });
                 break;
             }
             cx.background_executor().timer(MOTION_FRAME).await;

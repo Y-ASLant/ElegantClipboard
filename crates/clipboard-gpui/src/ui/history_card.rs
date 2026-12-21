@@ -120,10 +120,16 @@ impl ClipboardView {
         };
         let motion = gpui_kit::base::motion::Transition::new(crate::design_system::MOTION_STANDARD)
             .easing(cx.theme().motion.easing_move.clone());
-        // Only hover interpolates. A selection may last just one key-repeat frame.
+        // Hover and selection share one color transition so keyboard navigation
+        // does not snap the card surface between two unrelated states.
         // Translucent surfaces still snap to avoid additive-alpha fringes.
-        let hover_background = if cx.theme().colors.list.a < 1. {
+        let background_target = if card.selected {
+            cx.theme().list_active
+        } else {
             hover_background
+        };
+        let background = if cx.theme().colors.list.a < 1. {
+            background_target
         } else {
             let channel = if cx.theme().is_dark() {
                 "history-surface-dark"
@@ -132,16 +138,11 @@ impl ClipboardView {
             };
             visual::transition_color(
                 ElementId::from((channel, id as usize)),
-                hover_background,
+                background_target,
                 motion.clone(),
                 window,
                 cx,
             )
-        };
-        let background = if card.selected {
-            cx.theme().list_active
-        } else {
-            hover_background
         };
         let keyboard_actions =
             focused && self.keyboard_row_actions && self.list_focus.is_focused(window);
