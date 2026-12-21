@@ -3,7 +3,9 @@ use super::settings_common::{choice_tabs, owner_state};
 use super::settings_fields::{multi_toggle, segments, settings_field, settings_form};
 use super::settings_kit::tiles_item;
 use super::*;
-use clipboard_core::preferences::{CardActionBarPosition, CardCornerPreference, PinMarkerStyle};
+use clipboard_core::preferences::{
+    CardActionBarPosition, CardCornerPreference, HistoryLayoutMode, PinMarkerStyle,
+};
 use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::setting::SettingItem;
 
@@ -334,6 +336,12 @@ impl SettingsWindowView {
                 &[
                     "卡片密度",
                     "Card density",
+                    "历史布局",
+                    "History layout",
+                    "列表",
+                    "List",
+                    "瀑布流",
+                    "Masonry",
                     "置顶标识",
                     "Pin marker",
                     "燕尾缺口",
@@ -346,9 +354,38 @@ impl SettingsWindowView {
                 {
                     let owner = owner.clone();
                     move |options, _, cx| {
+                        let layout_owner = owner.clone();
                         let density_owner = owner.clone();
                         let marker_owner = owner.clone();
                         settings_form(options)
+                            .child(
+                                settings_field()
+                                    .label(tr(language, "历史布局", "History layout"))
+                                    .child(segments(
+                                        "settings-history-layout",
+                                        [
+                                            (HistoryLayoutMode::List, tr(language, "列表", "List")),
+                                            (
+                                                HistoryLayoutMode::Masonry,
+                                                tr(language, "瀑布流", "Masonry"),
+                                            ),
+                                        ],
+                                        display.layout_mode,
+                                        pending || options.is_disabled(),
+                                        cx,
+                                        move |layout_mode, cx| {
+                                            let _ = layout_owner.update(cx, |owner, cx| {
+                                                owner.save_display(
+                                                    DisplayPreference {
+                                                        layout_mode,
+                                                        ..owner.display.value
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )),
+                            )
                             .child(
                                 settings_field()
                                     .label(tr(language, "卡片密度", "Card density"))
@@ -419,6 +456,36 @@ impl SettingsWindowView {
                     }
                 },
             ),
+            tiles_item(&["瀑布流列数", "Masonry columns"], {
+                let owner = owner.clone();
+                move |options, _, cx| {
+                    let owner = owner.clone();
+                    settings_form(options).child(
+                        settings_field()
+                            .label(tr(language, "瀑布流列数", "Masonry columns"))
+                            .child(segments(
+                                "settings-masonry-columns",
+                                [(2_u8, "2"), (3_u8, "3")],
+                                display.masonry_columns,
+                                pending
+                                    || display.layout_mode != HistoryLayoutMode::Masonry
+                                    || options.is_disabled(),
+                                cx,
+                                move |masonry_columns, cx| {
+                                    let _ = owner.update(cx, |owner, cx| {
+                                        owner.save_display(
+                                            DisplayPreference {
+                                                masonry_columns,
+                                                ..owner.display.value
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                },
+                            )),
+                    )
+                }
+            }),
             tiles_item(
                 &[
                     preview_label.0,

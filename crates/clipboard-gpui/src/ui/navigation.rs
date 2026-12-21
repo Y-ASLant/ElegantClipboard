@@ -335,7 +335,13 @@ impl ClipboardView {
 
     fn center_row(&mut self, index: usize) {
         self.stop_history_scroll();
-        if let Some(top) =
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+            && let Some(placement) = self.history_masonry.placement(index)
+        {
+            let viewport = self.scroll.bounds().size.height;
+            let top = (placement.top - (viewport - placement.height) / 2.).max(px(0.));
+            self.scroll.set_offset(point(px(0.), -top));
+        } else if let Some(top) =
             centered_row_scroll(&self.row_offsets, index, self.scroll.bounds().size.height)
         {
             self.scroll.set_offset(point(px(0.), -top));
@@ -442,9 +448,41 @@ impl ClipboardView {
 
     pub(super) fn scroll_to_row(&mut self, index: usize) {
         self.stop_history_scroll();
-        if let Some(offset) = self.row_offsets.get(index) {
+        if !self.scroll_history_index(index, ScrollStrategy::Top)
+            && let Some(offset) = self.row_offsets.get(index)
+        {
             self.scroll.set_offset(point(px(0.), -*offset));
         }
+    }
+
+    fn scroll_history_index(&mut self, index: usize, strategy: ScrollStrategy) -> bool {
+        if self.display.value.layout_mode != clipboard_core::preferences::HistoryLayoutMode::Masonry
+        {
+            return false;
+        }
+        let Some(placement) = self.history_masonry.placement(index) else {
+            return false;
+        };
+        let viewport = self.scroll.bounds().size.height;
+        let current = -self.scroll.offset().y;
+        let target = match strategy {
+            ScrollStrategy::Top => placement.top,
+            ScrollStrategy::Bottom => placement.top + placement.height - viewport,
+            ScrollStrategy::Nearest => {
+                if placement.top < current {
+                    placement.top
+                } else if placement.top + placement.height > current + viewport {
+                    placement.top + placement.height - viewport
+                } else {
+                    current
+                }
+            }
+            ScrollStrategy::Center => placement.top - (viewport - placement.height) / 2.,
+        };
+        let max = (self.history_masonry.total_height() - viewport).max(px(0.));
+        self.scroll
+            .set_offset(point(px(0.), -target.clamp(px(0.), max)));
+        true
     }
 
     fn effective_history_search(&self, cx: &App) -> SharedString {
@@ -463,7 +501,9 @@ impl ClipboardView {
     ) {
         self.stop_history_scroll();
         self.keyboard_row_actions = true;
-        if let Some(index) = self.history.select_relative(direction) {
+        if let Some(index) = self.history.select_relative(direction)
+            && !self.scroll_history_index(index, strategy)
+        {
             self.scroll.scroll_to_item(index, strategy);
         }
         cx.notify();
@@ -512,7 +552,9 @@ impl ClipboardView {
                 self.scroll_to_row(index);
             } else {
                 self.stop_history_scroll();
-                self.scroll.scroll_to_item(index, strategy);
+                if !self.scroll_history_index(index, strategy) {
+                    self.scroll.scroll_to_item(index, strategy);
+                }
             }
         }
         cx.notify();
@@ -522,6 +564,13 @@ impl ClipboardView {
         let height = self.scroll.bounds().size.height;
         if height <= px(0.) {
             return 0..0;
+        }
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+        {
+            return self
+                .history_masonry
+                .visible_range_exact(-self.scroll.offset().y, height)
+                .unwrap_or(0..0);
         }
         let scroll_y = self.scroll.offset().y;
         let (top, _) = history_top_row(&self.row_offsets, scroll_y);

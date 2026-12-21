@@ -123,12 +123,18 @@ impl Render for ListSurface {
                     } else {
                         None
                     };
-                    view.drag_motion.update(
-                        request,
-                        |id| view.history.item_index(id),
-                        &view.row_offsets,
-                    );
-                    view.render_history_list(history_empty_state(view, cx), cx)
+                    if view.display.value.layout_mode
+                        == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                    {
+                        view.drag_motion = DragMotionState::default();
+                    } else {
+                        view.drag_motion.update(
+                            request,
+                            |id| view.history.item_index(id),
+                            &view.row_offsets,
+                        );
+                    }
+                    view.render_history_list(history_empty_state(view, cx), window, cx)
                         .into_any_element()
                 }
             })

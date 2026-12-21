@@ -122,6 +122,7 @@ pub(super) struct ClipboardView {
     pub(super) history_search: SharedString,
     pub(super) row_search: SharedString,
     pub(super) history_layout: history_geometry::HistoryLayout,
+    pub(super) history_masonry: history_masonry::Layout,
     pub(super) row_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     pub(super) row_offsets: Vec<Pixels>,
     pub(super) monitoring: bool,

@@ -437,6 +437,7 @@ impl ClipboardView {
             history_search: SharedString::default(),
             row_search: SharedString::default(),
             history_layout: history_geometry::HistoryLayout::new(window, display, language, cx),
+            history_masonry: history_masonry::Layout::default(),
             row_sizes: Rc::new(Vec::new()),
             row_offsets: vec![px(0.)],
             monitoring: startup.monitoring,

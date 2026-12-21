@@ -58,6 +58,8 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
         },
         display: DisplayPreference {
             category_tabs: CategoryTabVisibility::default(),
+            layout_mode: HistoryLayoutMode::List,
+            masonry_columns: 2,
             card_density: CardDensity::Spacious,
             card_max_lines: 5,
             pin_marker_style: PinMarkerStyle::FoldedCorner,

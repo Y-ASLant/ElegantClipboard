@@ -490,7 +490,11 @@ impl ClipboardView {
         };
         let target = if inside && drag.valid(self, cx) {
             match drag {
-                CardDrag::History(drag) => self.history_drag_target(drag, bounds.top(), pointer.y),
+                CardDrag::History(drag) => self.history_drag_target(
+                    drag,
+                    bounds.top(),
+                    Point::new(pointer.x - bounds.left(), pointer.y),
+                ),
                 CardDrag::Todo(drag) => self.todo_drag_target(drag, bounds.top(), pointer.y, cx),
             }
         } else {

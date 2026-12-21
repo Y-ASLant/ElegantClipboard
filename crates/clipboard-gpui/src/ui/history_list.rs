@@ -2,8 +2,9 @@ use super::*;
 
 impl ClipboardView {
     pub(super) fn render_history_list(
-        &self,
+        &mut self,
         empty: (gpui_kit::assets::IconName, &'static str),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
@@ -35,7 +36,14 @@ impl ClipboardView {
                         0
                     };
                     let target = if inside && this.valid_drag(event.drag(cx)) {
-                        this.history_drag_target(event.drag(cx), event.bounds.top(), y)
+                        this.history_drag_target(
+                            event.drag(cx),
+                            event.bounds.top(),
+                            Point::new(
+                                event.event.position.x - event.bounds.left(),
+                                event.event.position.y,
+                            ),
+                        )
                     } else {
                         this.drag_motion.hovered = None;
                         None
@@ -153,25 +161,31 @@ impl ClipboardView {
                 )
             })
             .when(!self.history.items.is_empty(), |container| {
+                let list = if self.display.value.layout_mode
+                    == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                {
+                    self.render_masonry_view(window, cx)
+                } else {
+                    v_virtual_list(
+                        cx.entity().clone(),
+                        "history-virtual-list",
+                        self.row_sizes.clone(),
+                        |this, visible, window, cx| {
+                            this.update_history_visible_range(visible.clone(), window, cx);
+                            visible
+                                .map(|index| this.render_row(index, window, cx))
+                                .collect()
+                        },
+                    )
+                    .track_scroll(&self.scroll)
+                    .size_full()
+                    .into_any_element()
+                };
                 container.child(
                     div()
                         .relative()
                         .size_full()
-                        .child(
-                            v_virtual_list(
-                                cx.entity().clone(),
-                                "history-virtual-list",
-                                self.row_sizes.clone(),
-                                |this, visible, window, cx| {
-                                    this.update_history_visible_range(visible.clone(), window, cx);
-                                    visible
-                                        .map(|index| this.render_row(index, window, cx))
-                                        .collect()
-                                },
-                            )
-                            .track_scroll(&self.scroll)
-                            .size_full(),
-                        )
+                        .child(list)
                         .child(self.list_scrollbar(cx))
                         .on_scroll(cx.listener(|this, _, _, cx| {
                             this.scroll_to_top_task = None;
@@ -192,5 +206,64 @@ impl ClipboardView {
                         ),
                 )
             })
+    }
+
+    fn render_masonry_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let width = self
+            .scroll
+            .bounds()
+            .size
+            .width
+            .max(window.viewport_size().width)
+            .max(px(1.));
+        self.history_masonry.rebuild(
+            &self.row_sizes,
+            width,
+            self.display.value.card_density,
+            self.display.value.layout_mode,
+            self.display.value.masonry_columns,
+        );
+        let masonry_sizes = self.history_layout.masonry_sizes(
+            &self.history.items,
+            &self.row_sizes,
+            self.history_masonry.card_width(),
+            self.history.favorite_only(),
+        );
+        self.history_masonry.rebuild(
+            &masonry_sizes,
+            width,
+            self.display.value.card_density,
+            self.display.value.layout_mode,
+            self.display.value.masonry_columns,
+        );
+        let scroll_y = -self.scroll.offset().y;
+        let viewport_height = self.scroll.bounds().size.height;
+        if let Some(range) = self
+            .history_masonry
+            .visible_range(scroll_y, viewport_height)
+        {
+            self.update_history_visible_range(range, window, cx);
+        }
+        let placements = self
+            .history_masonry
+            .placements_in_view(scroll_y, viewport_height)
+            .collect::<Vec<_>>();
+        let total_height = self.history_masonry.total_height();
+        let cards = placements.into_iter().map(|placement| {
+            div()
+                .absolute()
+                .left(self.history_masonry.column_left(placement))
+                .top(placement.top)
+                .w(placement.width)
+                .h(placement.height)
+                .child(self.render_row_with_height(placement.index, placement.height, window, cx))
+        });
+        div()
+            .id("history-masonry-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(div().relative().w_full().h(total_height).children(cards))
+            .into_any_element()
     }
 }

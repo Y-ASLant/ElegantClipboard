@@ -16,6 +16,16 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.render_row_with_height(index, self.row_sizes[index].height, window, cx)
+    }
+
+    pub(super) fn render_row_with_height(
+        &self,
+        index: usize,
+        row_height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(item) = self.history.items[index].as_ref() else {
             return self.render_skeleton_row(index, cx);
         };
@@ -239,7 +249,6 @@ impl ClipboardView {
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
         let card_spacing = visual::card_spacing(self.display.value.card_density);
         let last = index + 1 == self.history.items.len();
-        let row_height = self.row_sizes[index].height;
         let bottom = px(if last { PAGE_PADDING } else { card_spacing });
         let (source_height, source_bottom) = match inline_translation {
             Some(_) => (row_height - measured.inline_height - bottom, px(0.)),
@@ -389,10 +398,12 @@ impl ClipboardView {
                 row.pb(bottom)
                     .child(self.inline_translation_panel(id, state, border, cx))
             });
-        let positioned = if let Some(offset) = self
-            .reorder_offsets
-            .get(&id)
-            .filter(|_| !self.card_drag_active(cx))
+        let positioned = if self.display.value.layout_mode
+            == clipboard_core::preferences::HistoryLayoutMode::List
+            && let Some(offset) = self
+                .reorder_offsets
+                .get(&id)
+                .filter(|_| !self.card_drag_active(cx))
         {
             visual::reflow(
                 row,

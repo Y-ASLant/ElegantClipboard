@@ -42,7 +42,7 @@ fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, s
     (title, count)
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Metrics {
     scale_factor: f32,
     width: Pixels,
@@ -160,6 +160,55 @@ impl HistoryLayout {
 
     pub(super) fn row(&self, id: i64) -> &MeasuredRow {
         &self.rows[&id]
+    }
+
+    pub(super) fn masonry_sizes(
+        &mut self,
+        items: &crate::state::HistoryItems,
+        base: &[gpui_kit::Size<Pixels>],
+        column_width: Pixels,
+        favorite_only: bool,
+    ) -> Vec<gpui_kit::Size<Pixels>> {
+        let mut metrics = self.metrics.clone();
+        metrics.width = visual::history_body_width(column_width, metrics.density);
+        let mut sizes = base.to_vec();
+
+        for (index, item) in items.loaded() {
+            let Some(row) = self.rows.get_mut(&item.id) else {
+                continue;
+            };
+            let thumbnail_width = match item.content_type.as_str() {
+                "image" => visual::thumbnail_size(metrics.density).0,
+                "files" => visual::FILE_THUMBNAIL_WIDTH,
+                _ => 0.,
+            };
+            let width = metrics.title_width(item.pinned_in(favorite_only), thumbnail_width);
+            row.width = width;
+            row.lines = wrapped_lines(
+                &self.text,
+                &metrics,
+                &row.title,
+                width,
+                metrics.max_lines,
+                &self.search,
+            );
+            let thumbnail_height = match item.content_type.as_str() {
+                "image" => visual::thumbnail_size(metrics.density).1,
+                "files" => visual::FILE_THUMBNAIL_HEIGHT,
+                _ => 0.,
+            };
+            let body = body_height(
+                row.lines,
+                metrics.font_size,
+                thumbnail_height,
+                card_note::matching_source(item, &self.search).is_some(),
+            );
+            if let Some(size) = sizes.get_mut(index) {
+                size.height =
+                    px(visual::row_height_for_body(metrics.density, body)) + row.inline_height;
+            }
+        }
+        sizes
     }
 }
 

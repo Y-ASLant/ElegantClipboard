@@ -135,13 +135,22 @@ impl ClipboardView {
         &mut self,
         drag: &HistoryDrag,
         viewport_top: Pixels,
-        pointer_y: Pixels,
+        pointer: Point<Pixels>,
     ) -> Option<DropTarget> {
         if drag.batch_count > 0 || !self.valid_drag(drag) {
             return None;
         }
         let source = drag.card.card_index;
-        let content_y = pointer_y - viewport_top - self.scroll.offset().y;
+        let content_y = pointer.y - viewport_top - self.scroll.offset().y;
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+        {
+            let point = Point::new(pointer.x, content_y);
+            if let Some((index, after)) = self.history_masonry.target_at(point) {
+                let id = self.history.items.id_at(index)?;
+                return Some(DropTarget { id, after });
+            }
+            return None;
+        }
         let items = &self.history.items;
         self.drag_motion.hover_target(
             source,
