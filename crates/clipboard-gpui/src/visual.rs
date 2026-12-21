@@ -237,12 +237,17 @@ pub fn reveal(element: Div, id: impl Into<ElementId>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn reflow(element: Div, offset: f32, id: impl Into<ElementId>, cx: &App) -> AnyElement {
+pub fn reflow(
+    element: impl IntoElement,
+    offset: f32,
+    id: impl Into<ElementId>,
+    cx: &App,
+) -> AnyElement {
     if cx.reduce_motion() {
         return element.into_any_element();
     }
     let easing = cx.theme().motion.easing_move.clone();
-    RowTranslation::new(element)
+    RowTranslation::new(element.into_any_element())
         .with_animation(
             id,
             Animation::new(DRAG_MOTION_DURATION)
@@ -308,7 +313,7 @@ struct RowTranslation {
 }
 
 impl RowTranslation {
-    fn new(child: Div) -> Self {
+    fn new(child: impl IntoElement) -> Self {
         Self {
             child: child.into_any_element(),
             from: 0.,
