@@ -52,6 +52,7 @@ pub fn control_shadow() -> Vec<BoxShadow> {
 }
 
 pub const PAGE_PADDING: f32 = 10.;
+pub const LIST_CHROME_GAP: f32 = PAGE_PADDING - 2.;
 pub fn card_padding(density: CardDensity) -> f32 {
     match density {
         CardDensity::Compact => SPACE_2,
