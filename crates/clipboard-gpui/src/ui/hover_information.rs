@@ -256,7 +256,13 @@ impl HoverInformation {
             tags.push((dimensions.into(), false, false));
         }
         if self.details.hint {
-            let hint = if self.image_preview {
+            let hint = if cfg!(target_os = "macos") {
+                if self.image_preview {
+                    tr(language, "Cmd + 滚轮缩放", "Cmd + wheel to zoom")
+                } else {
+                    tr(language, "Cmd + 滚轮滚动", "Cmd + wheel to scroll")
+                }
+            } else if self.image_preview {
                 tr(language, "Ctrl + 滚轮缩放", "Ctrl + wheel to zoom")
             } else {
                 tr(language, "Ctrl + 滚轮滚动", "Ctrl + wheel to scroll")

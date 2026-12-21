@@ -323,7 +323,7 @@ impl ClipboardView {
         div()
             .w_full()
             .flex_none()
-            .pt(px(visual::SPACE_3))
+            .pt(px(visual::SPACE_2))
             .border_t(px(visual::BORDER_WIDTH))
             .border_color(cx.theme().border)
             .flex()
@@ -376,8 +376,8 @@ impl ClipboardView {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(visual::SPACE_2))
-            .pb(px(visual::SPACE_2))
+            .gap(px(visual::SPACE_1))
+            .pb(px(visual::SPACE_1))
             .child(
                 div()
                     .text_size(px(22.))
@@ -388,6 +388,7 @@ impl ClipboardView {
             .child(settings_common::settings_description(detail, cx));
         let content = div()
             .w_full()
+            .pb(px(visual::SPACE_2))
             .child(self.render_onboarding_step(window, cx));
         let content = visual::reveal(
             content,
@@ -401,10 +402,10 @@ impl ClipboardView {
             .max_w(px(visual::CHOICE_MAX_WIDTH + 2. * visual::SPACE_4))
             .mx_auto()
             .px(px(visual::SPACE_4))
-            .pb(px(visual::SPACE_4))
+            .pb(px(visual::SPACE_3))
             .flex()
             .flex_col()
-            .gap(px(visual::SPACE_3))
+            .gap(px(visual::SPACE_2))
             .on_action(cx.listener(|this, _: &DismissOrHide, window, cx| {
                 this.dismiss_or_hide(window, cx);
             }))

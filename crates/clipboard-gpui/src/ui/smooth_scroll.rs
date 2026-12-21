@@ -151,7 +151,7 @@ impl ClipboardView {
                 // Capture before VirtualList applies the same wheel delta immediately.
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture
-                        || event.modifiers.control
+                        || hover_zoom_modifier(event.modifiers)
                         || !hitbox.should_handle_scroll(window)
                     {
                         return;

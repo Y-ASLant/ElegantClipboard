@@ -16,11 +16,12 @@ impl ClipboardView {
             _ => None,
         };
         settings_common::settings_stack()
+            .gap(px(visual::SPACE_3))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(visual::SPACE_2))
                     .child(div().text_size(px(14.)).font_medium().child(tr(
                         language,
                         "外观",
@@ -112,9 +113,9 @@ impl ClipboardView {
             )
             .child(
                 div()
-                    .pt_3()
+                    .pt(px(visual::SPACE_2))
                     .border_t_1()
-                    .when(!cfg!(windows), |row| row.pb_3().border_b_1())
+                    .when(!cfg!(windows), |row| row.pb(px(visual::SPACE_2)).border_b_1())
                     .border_color(cx.theme().border)
                     .flex()
                     .items_center()
@@ -208,7 +209,7 @@ impl ClipboardView {
             }))
             .child(
                 div()
-                    .pt_3()
+                    .pt(px(visual::SPACE_2))
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .text_size(px(12.))

@@ -126,8 +126,8 @@ use presentation::{
 };
 use settings_controller::SettingsController;
 use shortcut_labels::{
-    hotkey_label, paste_registration_summary, shortcut_binding_display, shortcut_from_keystroke,
-    shortcut_kbd,
+    hotkey_label, hover_zoom_modifier, paste_registration_summary, shortcut_binding_display,
+    shortcut_from_keystroke, shortcut_kbd,
 };
 use update_events::{UpdateCheck, UpdateController};
 use window_lifecycle::update_clipboard_window;

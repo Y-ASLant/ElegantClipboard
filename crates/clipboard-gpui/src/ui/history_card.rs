@@ -266,7 +266,7 @@ impl ClipboardView {
                 }),
             )
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                if event.modifiers.control
+                if hover_zoom_modifier(event.modifiers)
                     && this.zoom_hover_from_card(
                         id,
                         event.delta.pixel_delta(window.line_height()).y,
