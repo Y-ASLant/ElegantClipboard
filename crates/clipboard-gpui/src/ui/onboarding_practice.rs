@@ -47,11 +47,24 @@ impl Sample {
                 "今天的灵感，随时找回。",
                 "Find today's inspiration, anytime.",
             ),
-            Self::Image => tr(
-                language,
-                "山间日落 · 悬停预览，Ctrl + 滚轮缩放",
-                "Mountain sunset · Hover to preview; Ctrl + wheel to zoom",
-            ),
+            Self::Image => {
+                #[cfg(target_os = "macos")]
+                {
+                    tr(
+                        language,
+                        "山间日落 · 悬停预览，Cmd + 滚轮缩放",
+                        "Mountain sunset · Hover to preview; Cmd + wheel to zoom",
+                    )
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    tr(
+                        language,
+                        "山间日落 · 悬停预览，Ctrl + 滚轮缩放",
+                        "Mountain sunset · Hover to preview; Ctrl + wheel to zoom",
+                    )
+                }
+            }
             Self::RichText => tr(
                 language,
                 "项目笔记：保留灵感，专注创作。",
@@ -82,7 +95,7 @@ impl OnboardingPractice {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).context_menu(false));
-        let input = cx.new(|cx| TextareaState::new(window, cx).rows(3).context_menu(false));
+        let input = cx.new(|cx| TextareaState::new(window, cx).rows(2).context_menu(false));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -230,7 +243,7 @@ impl Render for OnboardingPractice {
         let empty = cards.is_empty();
         // Capture before the input's own handlers: even explicit copy/paste
         // shortcuts stay isolated. Context menus are disabled on both states.
-        div().id("onboarding-practice").w_full().flex().flex_col().gap(px(visual::SPACE_2))
+        div().id("onboarding-practice").w_full().flex().flex_col().gap(px(6.))
             .capture_action(|_: &Copy, _, cx| cx.stop_propagation())
             .capture_action(|_: &Cut, _, cx| cx.stop_propagation())
             .capture_action(|_: &Paste, _, cx| cx.stop_propagation())
@@ -245,7 +258,7 @@ impl Render for OnboardingPractice {
                 tr(language, "没有匹配的演示记录", "No matching demo items"),
             ).flex_none()))
             .child(div().font_semibold().child(tr(language, "练习输入框 · 非系统回贴", "Practice field · Not system paste-back")))
-            .child(Textarea::new(&self.input).h(px(76.)).aria_label(tr(language, "隔离的练习输入框", "Isolated practice field")))
+            .child(Textarea::new(&self.input).h(px(56.)).aria_label(tr(language, "隔离的练习输入框", "Isolated practice field")))
             .child(settings_common::settings_description(paste_help, cx))
     }
 }

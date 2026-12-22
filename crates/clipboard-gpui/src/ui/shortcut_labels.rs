@@ -17,6 +17,14 @@ pub(super) fn paste_registration_summary(
     })
 }
 
+pub(super) fn hover_zoom_modifier(modifiers: Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.platform
+    } else {
+        modifiers.control
+    }
+}
+
 pub(super) fn hotkey_label(language: LanguagePreference, choice: &HotkeyPreference) -> &str {
     if *choice == HotkeyPreference::Disabled {
         tr(language, "关闭", "Disabled")

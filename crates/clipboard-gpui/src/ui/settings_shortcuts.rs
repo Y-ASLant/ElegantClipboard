@@ -90,7 +90,13 @@ impl SettingsWindowView {
             target.binding(state).to_owned()
         };
         let shortcut_input = self.shortcut_input.get_or_insert_with(|| {
-            cx.new(|cx| InputState::new(window, cx).placeholder("Ctrl+Alt+1"))
+            cx.new(|cx| {
+                InputState::new(window, cx).placeholder(if cfg!(target_os = "macos") {
+                    "Ctrl+Option+1"
+                } else {
+                    "Ctrl+Alt+1"
+                })
+            })
         });
         shortcut_input.update(cx, |input, cx| input.set_value(shortcut, window, cx));
         self.shortcut_edit_focus = window.focused(cx);

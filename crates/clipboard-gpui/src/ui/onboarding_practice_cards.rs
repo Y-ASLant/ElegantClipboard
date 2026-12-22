@@ -33,7 +33,8 @@ impl OnboardingPractice {
             .flex()
             .items_center()
             .gap(px(visual::SPACE_3))
-            .p(px(visual::SPACE_2))
+            .px(px(visual::SPACE_2))
+            .py(px(visual::SPACE_1))
             .rounded(crate::card_radius::card_radius(cx))
             .border(px(visual::BORDER_WIDTH))
             .border_color(crate::design_system::container_border(cx))
@@ -44,8 +45,8 @@ impl OnboardingPractice {
             return card
                 .child(
                     img(self.image.clone())
-                        .w(px(88.))
-                        .h(px(60.))
+                        .w(px(80.))
+                        .h(px(45.))
                         .flex_none()
                         .object_fit(ObjectFit::Cover)
                         .rounded(cx.theme().radius),
@@ -99,7 +100,7 @@ impl OnboardingPractice {
                     }),
                 )
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                    if event.modifiers.control {
+                    if hover_zoom_modifier(event.modifiers) {
                         if let Some(handle) = this.popup {
                             let delta = event.delta.pixel_delta(window.line_height()).y;
                             if handle

@@ -23,7 +23,11 @@ impl OnboardingShortcut {
         };
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Ctrl+Alt+Z")
+                .placeholder(if cfg!(target_os = "macos") {
+                    "Ctrl+Option+Z"
+                } else {
+                    "Ctrl+Alt+Z"
+                })
                 .default_value(value)
         });
         let mut subscriptions = Vec::with_capacity(3);
@@ -312,6 +316,7 @@ impl Render for OnboardingShortcut {
                     )))
                     .child(
                         Input::new(&self.input)
+                            .aria_label(tr(language, "更换快捷键", "Change shortcut"))
                             .disabled(locked || self.recording)
                             .refine_style(&StyleRefinement::default().h(px(visual::CONTROL_HEIGHT_LARGE))),
                     ),
