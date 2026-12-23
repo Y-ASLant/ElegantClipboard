@@ -1,3 +1,5 @@
+use std::{ops::Range, rc::Rc};
+
 use gpui_kit::{Pixels, Point, Size, px};
 
 use super::visual;
@@ -17,19 +19,96 @@ pub(super) struct Placement {
     pub(super) height: Pixels,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LayoutKey {
+    available_width: Pixels,
+    density: CardDensity,
+    mode: HistoryLayoutMode,
+    columns: u8,
+}
+
 #[derive(Default)]
 pub(super) struct Layout {
     placements: Vec<Placement>,
+    column_placements: Vec<Vec<usize>>,
     total_height: Pixels,
     column_width: Pixels,
     card_width: Pixels,
     columns: usize,
     column_gap: Pixels,
     vertical_gap: Pixels,
+    source: Option<Rc<Vec<Size<Pixels>>>>,
+    key: Option<LayoutKey>,
 }
 
 impl Layout {
+    pub(super) fn card_width_for(
+        available_width: Pixels,
+        density: CardDensity,
+        mode: HistoryLayoutMode,
+        columns: u8,
+    ) -> Pixels {
+        let columns = column_count(mode, columns);
+        let gap = px(masonry_gap(density)) * columns.saturating_sub(1) as f32;
+        let usable = (available_width - px(2. * HORIZONTAL_INSET) - px(2. * visual::PAGE_PADDING))
+            .max(px(1.));
+        ((usable - gap) / columns as f32).max(px(1.))
+    }
+
+    pub(super) fn needs_rebuild(
+        &self,
+        source: &Rc<Vec<Size<Pixels>>>,
+        available_width: Pixels,
+        density: CardDensity,
+        mode: HistoryLayoutMode,
+        columns: u8,
+    ) -> bool {
+        let key = LayoutKey {
+            available_width,
+            density,
+            mode,
+            columns,
+        };
+        self.source
+            .as_ref()
+            .is_none_or(|cached| !Rc::ptr_eq(cached, source))
+            || self.key != Some(key)
+    }
+
+    pub(super) fn rebuild_cached(
+        &mut self,
+        sizes: &[Size<Pixels>],
+        source: Rc<Vec<Size<Pixels>>>,
+        available_width: Pixels,
+        density: CardDensity,
+        mode: HistoryLayoutMode,
+        columns: u8,
+    ) {
+        self.rebuild_inner(sizes, available_width, density, mode, columns);
+        self.source = Some(source);
+        self.key = Some(LayoutKey {
+            available_width,
+            density,
+            mode,
+            columns,
+        });
+    }
+
+    #[cfg(test)]
     pub(super) fn rebuild(
+        &mut self,
+        sizes: &[Size<Pixels>],
+        available_width: Pixels,
+        density: CardDensity,
+        mode: HistoryLayoutMode,
+        columns: u8,
+    ) {
+        self.rebuild_inner(sizes, available_width, density, mode, columns);
+        self.source = None;
+        self.key = None;
+    }
+
+    fn rebuild_inner(
         &mut self,
         sizes: &[Size<Pixels>],
         available_width: Pixels,
@@ -39,12 +118,9 @@ impl Layout {
     ) {
         self.column_gap = px(masonry_gap(density));
         self.vertical_gap = px(0.);
-        self.columns = if mode == HistoryLayoutMode::Masonry {
-            usize::from(columns.clamp(2, 3))
-        } else {
-            1
-        };
+        self.columns = column_count(mode, columns);
         self.placements.clear();
+        self.column_placements = (0..self.columns).map(|_| Vec::new()).collect();
         if sizes.is_empty() {
             self.total_height = px(0.);
             self.column_width = px(0.);
@@ -52,10 +128,7 @@ impl Layout {
             return;
         }
 
-        let usable = (available_width - px(2. * HORIZONTAL_INSET) - px(2. * visual::PAGE_PADDING))
-            .max(px(1.));
-        let column_gap = self.column_gap * self.columns.saturating_sub(1) as f32;
-        self.card_width = ((usable - column_gap) / self.columns as f32).max(px(1.));
+        self.card_width = Self::card_width_for(available_width, density, mode, columns);
         self.column_width = self.card_width + px(2. * visual::PAGE_PADDING);
         let mut heights = vec![px(0.); self.columns];
         self.placements.reserve(sizes.len());
@@ -71,6 +144,7 @@ impl Layout {
                 .map(|(index, _)| index)
                 .unwrap_or(0);
             let top = heights[column];
+            let placement_index = self.placements.len();
             self.placements.push(Placement {
                 index,
                 column,
@@ -78,6 +152,7 @@ impl Layout {
                 width: self.column_width,
                 height,
             });
+            self.column_placements[column].push(placement_index);
             heights[column] = top + height + self.vertical_gap;
         }
 
@@ -90,12 +165,80 @@ impl Layout {
         self.total_height
     }
 
-    pub(super) fn card_width(&self) -> Pixels {
-        self.card_width
-    }
-
     pub(super) fn column_left(&self, placement: Placement) -> Pixels {
         px(HORIZONTAL_INSET) + (placement.column as f32) * (self.card_width + self.column_gap)
+    }
+
+    pub(super) fn origin(&self, index: usize) -> Option<Point<Pixels>> {
+        let placement = self.placement(index)?;
+        Some(Point::new(self.column_left(placement), placement.top))
+    }
+
+    pub(super) fn preview_offsets(
+        &self,
+        source: usize,
+        target: usize,
+        after: bool,
+    ) -> Vec<Point<f32>> {
+        let mut offsets = vec![Point::new(0., 0.); self.placements.len()];
+        let Some(source_placement) = self
+            .placements
+            .iter()
+            .position(|placement| placement.index == source)
+        else {
+            return offsets;
+        };
+        let Some(target_placement) = self
+            .placements
+            .iter()
+            .position(|placement| placement.index == target)
+        else {
+            return offsets;
+        };
+        if source == target {
+            return offsets;
+        }
+
+        let source_column = self.placements[source_placement].column;
+        let target_column = self.placements[target_placement].column;
+        let mut columns = self.column_placements.clone();
+        let source_position = columns[source_column]
+            .iter()
+            .position(|&placement| placement == source_placement)
+            .unwrap();
+        columns[source_column].remove(source_position);
+
+        let target_position = columns[target_column]
+            .iter()
+            .position(|&placement| placement == target_placement)
+            .unwrap();
+        let insertion = target_position + usize::from(after);
+        let insertion = insertion.min(columns[target_column].len());
+        columns[target_column].insert(insertion, source_placement);
+
+        let mut preview_origins = vec![Point::new(px(0.), px(0.)); self.placements.len()];
+        for (column, placements) in columns.iter().enumerate() {
+            let mut top = px(0.);
+            for &placement in placements {
+                preview_origins[placement] = Point::new(self.column_left_for(column), top);
+                top += self.placements[placement].height.max(px(1.)) + self.vertical_gap;
+            }
+        }
+
+        for (placement, current) in self.placements.iter().enumerate() {
+            let Some(preview) = preview_origins.get(placement).copied() else {
+                continue;
+            };
+            offsets[current.index] = Point::new(
+                f32::from(preview.x - self.column_left(*current)),
+                f32::from(preview.y - current.top),
+            );
+        }
+        offsets
+    }
+
+    fn column_left_for(&self, column: usize) -> Pixels {
+        px(HORIZONTAL_INSET) + column as f32 * (self.card_width + self.column_gap)
     }
 
     pub(super) fn placement(&self, index: usize) -> Option<Placement> {
@@ -103,40 +246,58 @@ impl Layout {
     }
 
     pub(super) fn target_at(&self, point: Point<Pixels>) -> Option<(usize, bool)> {
-        let gap = self.column_gap;
-        let card_width = self.card_width;
-        self.placements
-            .iter()
-            .min_by(|left, right| {
-                hit_distance(**left, point, card_width, gap)
-                    .partial_cmp(&hit_distance(**right, point, card_width, gap))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .map(|placement| {
-                (
-                    placement.index,
-                    point.y >= placement.top + placement.height / 2.,
-                )
-            })
+        let mut best: Option<(f32, Placement)> = None;
+        for column in &self.column_placements {
+            let insertion = column.partition_point(|&placement_index| {
+                self.placements[placement_index].top <= point.y
+            });
+            if insertion > 0 {
+                self.consider_target(&mut best, self.placements[column[insertion - 1]], point);
+            }
+            if let Some(&placement_index) = column.get(insertion) {
+                self.consider_target(&mut best, self.placements[placement_index], point);
+            }
+        }
+        best.map(|(_, placement)| {
+            (
+                placement.index,
+                point.y >= placement.top + placement.height / 2.,
+            )
+        })
     }
+
+    fn consider_target(
+        &self,
+        best: &mut Option<(f32, Placement)>,
+        placement: Placement,
+        point: Point<Pixels>,
+    ) {
+        let distance = hit_distance(placement, point, self.card_width, self.column_gap);
+        if best.as_ref().is_none_or(|(current, _)| distance < *current) {
+            *best = Some((distance, placement));
+        }
+    }
+
     pub(super) fn placements_in_view(
         &self,
         scroll_y: Pixels,
         viewport_height: Pixels,
-    ) -> impl Iterator<Item = Placement> + '_ {
-        let start = f32::from(scroll_y) - OVERSCAN;
-        let end = f32::from(scroll_y + viewport_height) + OVERSCAN;
-        self.placements.iter().copied().filter(move |placement| {
-            let top = f32::from(placement.top);
-            top + f32::from(placement.height) >= start && top <= end
-        })
+    ) -> Vec<Placement> {
+        let (start, end) = self.view_bounds(scroll_y, viewport_height, OVERSCAN);
+        let mut placements = Vec::new();
+        for column in &self.column_placements {
+            let range = self.column_range(column, start, end);
+            placements.extend(range.map(|position| self.placements[column[position]]));
+        }
+        placements.sort_unstable_by_key(|placement| placement.index);
+        placements
     }
 
     pub(super) fn visible_range(
         &self,
         scroll_y: Pixels,
         viewport_height: Pixels,
-    ) -> Option<std::ops::Range<usize>> {
+    ) -> Option<Range<usize>> {
         self.range_with_padding(scroll_y, viewport_height, OVERSCAN)
     }
 
@@ -144,7 +305,7 @@ impl Layout {
         &self,
         scroll_y: Pixels,
         viewport_height: Pixels,
-    ) -> Option<std::ops::Range<usize>> {
+    ) -> Option<Range<usize>> {
         self.range_with_padding(scroll_y, viewport_height, 0.)
     }
 
@@ -153,20 +314,43 @@ impl Layout {
         scroll_y: Pixels,
         viewport_height: Pixels,
         padding: f32,
-    ) -> Option<std::ops::Range<usize>> {
-        let start = f32::from(scroll_y) - padding;
-        let end = f32::from(scroll_y + viewport_height) + padding;
-        let mut range: Option<std::ops::Range<usize>> = None;
-        for placement in self.placements.iter().copied().filter(|placement| {
-            let top = f32::from(placement.top);
-            top + f32::from(placement.height) >= start && top <= end
-        }) {
-            range = Some(match range {
-                Some(range) => range.start.min(placement.index)..range.end.max(placement.index + 1),
-                None => placement.index..placement.index + 1,
-            });
+    ) -> Option<Range<usize>> {
+        let (start, end) = self.view_bounds(scroll_y, viewport_height, padding);
+        let mut range: Option<Range<usize>> = None;
+        for column in &self.column_placements {
+            for placement_index in self.column_range(column, start, end) {
+                let placement = self.placements[column[placement_index]];
+                range = Some(match range {
+                    Some(range) => {
+                        range.start.min(placement.index)..range.end.max(placement.index + 1)
+                    }
+                    None => placement.index..placement.index + 1,
+                });
+            }
         }
         range
+    }
+
+    fn view_bounds(
+        &self,
+        scroll_y: Pixels,
+        viewport_height: Pixels,
+        padding: f32,
+    ) -> (Pixels, Pixels) {
+        (
+            scroll_y - px(padding),
+            scroll_y + viewport_height + px(padding),
+        )
+    }
+
+    fn column_range(&self, column: &[usize], start: Pixels, end: Pixels) -> Range<usize> {
+        let first = column.partition_point(|&placement_index| {
+            let placement = self.placements[placement_index];
+            placement.top + placement.height < start
+        });
+        let last =
+            column.partition_point(|&placement_index| self.placements[placement_index].top <= end);
+        first..last
     }
 }
 
@@ -194,6 +378,14 @@ fn hit_distance(
         0.
     };
     horizontal + vertical
+}
+
+fn column_count(mode: HistoryLayoutMode, columns: u8) -> usize {
+    if mode == HistoryLayoutMode::Masonry {
+        usize::from(columns.clamp(2, 3))
+    } else {
+        1
+    }
 }
 
 fn masonry_gap(density: CardDensity) -> f32 {
@@ -287,10 +479,25 @@ mod tests {
         assert!(
             layout
                 .target_at(Point::new(
-                    layout.column_left(placement) + layout.card_width() + px(4.),
+                    layout.column_left(placement) + layout.card_width + px(4.),
                     placement.top + px(90.),
                 ))
                 .is_some()
         );
+    }
+    #[test]
+    fn preview_offsets_move_cards_between_masonry_columns() {
+        let mut layout = Layout::default();
+        layout.rebuild(
+            &sizes(&[100., 200., 80.]),
+            px(600.),
+            CardDensity::Standard,
+            HistoryLayoutMode::Masonry,
+            2,
+        );
+        let offsets = layout.preview_offsets(0, 1, true);
+        assert!(offsets[0].x > 0.);
+        assert_eq!(offsets[1], Point::new(0., 0.));
+        assert_eq!(offsets[2].y, -100.);
     }
 }

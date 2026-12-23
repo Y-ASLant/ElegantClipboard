@@ -15,11 +15,33 @@ impl ClipboardView {
             Ok(()) if generation == self.history.generation => {
                 self.feedback_revision += 1;
                 self.reorder_offsets.clear();
-                for (index, item) in self.history.items.loaded() {
-                    if let Some(old_top) = self.reorder_before.get(&item.id) {
-                        let offset = old_top - f32::from(self.row_offsets[index]);
-                        if offset != 0. {
-                            self.reorder_offsets.insert(item.id, offset);
+                self.masonry_reorder_offsets.clear();
+                if self.display.value.layout_mode
+                    == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                {
+                    self.ensure_masonry_layout(self.scroll.bounds().size.width);
+                    for (index, item) in self.history.items.loaded() {
+                        let Some(before) = self.masonry_reorder_before.get(&item.id) else {
+                            continue;
+                        };
+                        let Some(after) = self.history_masonry.origin(index) else {
+                            continue;
+                        };
+                        let offset = Point::new(
+                            f32::from(before.x - after.x),
+                            f32::from(before.y - after.y),
+                        );
+                        if offset.x != 0. || offset.y != 0. {
+                            self.masonry_reorder_offsets.insert(item.id, offset);
+                        }
+                    }
+                } else {
+                    for (index, item) in self.history.items.loaded() {
+                        if let Some(old_top) = self.reorder_before.get(&item.id) {
+                            let offset = old_top - f32::from(self.row_offsets[index]);
+                            if offset != 0. {
+                                self.reorder_offsets.insert(item.id, offset);
+                            }
                         }
                     }
                 }
@@ -32,6 +54,7 @@ impl ClipboardView {
                         .await;
                     let _ = view.update(cx, |this, cx| {
                         this.reorder_offsets.clear();
+                        this.masonry_reorder_offsets.clear();
                         cx.notify();
                     });
                 }));
@@ -54,6 +77,7 @@ impl ClipboardView {
             }
         }
         self.reorder_before.clear();
+        self.masonry_reorder_before.clear();
         true
     }
     pub(super) fn valid_drag(&self, drag: &HistoryDrag) -> bool {
@@ -131,6 +155,44 @@ impl ClipboardView {
         true
     }
 
+    pub(super) fn clear_masonry_drag_preview(&mut self) {
+        self.masonry_drag_offsets.clear();
+        self.masonry_drag_preview_key = None;
+    }
+
+    fn update_masonry_drag_preview(&mut self, drag: &HistoryDrag, target: DropTarget) {
+        if self.display.value.layout_mode != clipboard_core::preferences::HistoryLayoutMode::Masonry
+        {
+            return;
+        }
+        let key = (drag.id, target);
+        if self.masonry_drag_preview_key == Some(key) {
+            return;
+        }
+        self.masonry_drag_preview_key = Some(key);
+        self.masonry_drag_preview_revision = self.masonry_drag_preview_revision.wrapping_add(1);
+        self.masonry_drag_offsets.clear();
+        let Some(source) = self.history.item_index(drag.id) else {
+            return;
+        };
+        let Some(target_index) = self.history.item_index(target.id) else {
+            return;
+        };
+        for (index, offset) in self
+            .history_masonry
+            .preview_offsets(source, target_index, target.after)
+            .into_iter()
+            .enumerate()
+        {
+            if offset.x == 0. && offset.y == 0. {
+                continue;
+            }
+            if let Some(item) = self.history.items.get(index).and_then(Option::as_ref) {
+                self.masonry_drag_offsets.insert(item.id, offset);
+            }
+        }
+    }
+
     pub(super) fn history_drag_target(
         &mut self,
         drag: &HistoryDrag,
@@ -147,8 +209,11 @@ impl ClipboardView {
             let point = Point::new(pointer.x, content_y);
             if let Some((index, after)) = self.history_masonry.target_at(point) {
                 let id = self.history.items.id_at(index)?;
-                return Some(DropTarget { id, after });
+                let target = DropTarget { id, after };
+                self.update_masonry_drag_preview(drag, target);
+                return Some(target);
             }
+            self.clear_masonry_drag_preview();
             return None;
         }
         let items = &self.history.items;
@@ -172,6 +237,15 @@ impl ClipboardView {
         target: DropTarget,
         cx: &mut Context<Self>,
     ) {
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+        {
+            self.masonry_reorder_before.clear();
+            for (index, item) in self.history.items.loaded() {
+                if let Some(origin) = self.history_masonry.origin(index) {
+                    self.masonry_reorder_before.insert(item.id, origin);
+                }
+            }
+        }
         if !self.send(
             Command::Reorder {
                 from: drag.id,
@@ -183,25 +257,32 @@ impl ClipboardView {
             },
             cx,
         ) {
+            self.masonry_reorder_before.clear();
             return;
         }
-        self.drag_motion.update(
-            Some((drag.id, target)),
-            |id| self.history.item_index(id),
-            &self.row_offsets,
-        );
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::List {
+            self.drag_motion.update(
+                Some((drag.id, target)),
+                |id| self.history.item_index(id),
+                &self.row_offsets,
+            );
+            let placement = self.drag_motion.to;
+            self.reorder_before.clear();
+            self.reorder_before
+                .extend(self.history.items.loaded().map(|(index, item)| {
+                    let shift = placement.map_or(0., |p| p.shift(index, &self.row_offsets));
+                    (item.id, f32::from(self.row_offsets[index]) + shift)
+                }));
+        } else {
+            self.drag_motion = DragMotionState::default();
+            self.reorder_before.clear();
+        }
         self.reorder_pending = true;
         self.drop_target = Some(target);
-        let placement = self.drag_motion.to;
-        self.reorder_before.clear();
-        self.reorder_before
-            .extend(self.history.items.loaded().map(|(index, item)| {
-                let shift = placement.map_or(0., |p| p.shift(index, &self.row_offsets));
-                (item.id, f32::from(self.row_offsets[index]) + shift)
-            }));
     }
 
     pub(super) fn drop_history_card(&mut self, drag: &HistoryDrag, cx: &mut Context<Self>) {
+        self.clear_masonry_drag_preview();
         if self.native_drag_active() || drag.batch_count > 0 {
             return;
         }
@@ -218,26 +299,10 @@ impl ClipboardView {
                 .into(),
             );
             self.is_error = true;
-        } else if let Some(target) = target {
-            let loaded_pin = self
-                .history
-                .items
-                .loaded()
-                .find(|(_, item)| item.id == target.id)
-                .map(|(_, item)| item.pinned_in(drag.favorite_only));
-            if target.id != drag.id && loaded_pin == Some(drag.pinned) {
-                self.commit_history_reorder(drag, target, cx);
-            } else if loaded_pin.is_some_and(|pinned| pinned != drag.pinned) {
-                self.set_feedback_message(
-                    tr(
-                        self.language,
-                        "只能在同一置顶分区内排序",
-                        "Reorder stays within the same pinned section.",
-                    )
-                    .into(),
-                );
-                self.is_error = true;
-            }
+        } else if let Some(target) = target
+            && target.id != drag.id
+        {
+            self.commit_history_reorder(drag, target, cx);
         }
         cx.notify();
     }

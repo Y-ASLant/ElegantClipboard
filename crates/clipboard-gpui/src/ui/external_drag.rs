@@ -501,6 +501,9 @@ impl ClipboardView {
             self.drag_motion.hovered = None;
             None
         };
+        if target.is_none() {
+            self.clear_masonry_drag_preview();
+        }
         let current = match drag {
             CardDrag::History(_) => &mut self.drop_target,
             CardDrag::Todo(_) => &mut self.todo_drop_target,
@@ -543,6 +546,7 @@ impl ClipboardView {
 
     pub(super) fn finish_external_drag(&mut self, cx: &mut Context<Self>) {
         self.history_drag_uses_gpui = false;
+        self.clear_masonry_drag_preview();
         self.favorite_drop.hovered.set(false);
         if self.external_drag.take().is_some() {
             self.drag_release_pending = true;

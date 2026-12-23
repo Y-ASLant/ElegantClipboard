@@ -125,7 +125,7 @@ pub fn transition_theme(from: KitThemeColor, to: KitThemeColor, cx: &mut App) {
                             clock: active.clock.reversed_at(now),
                         }
                     } else {
-                        let progress = gpui_kit::ease_in_out(active.clock.progress_at(now));
+                        let progress = active.clock.progress_at(now);
                         ThemeTransition {
                             from: interpolate_theme_colors(active.from, active.to, progress),
                             to,

@@ -336,12 +336,17 @@ impl ClipboardView {
     fn center_row(&mut self, index: usize) {
         self.stop_history_scroll();
         if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
-            && let Some(placement) = self.history_masonry.placement(index)
         {
-            let viewport = self.scroll.bounds().size.height;
-            let top = (placement.top - (viewport - placement.height) / 2.).max(px(0.));
-            self.scroll.set_offset(point(px(0.), -top));
-        } else if let Some(top) =
+            self.ensure_masonry_layout(self.scroll.bounds().size.width);
+            if let Some(placement) = self.history_masonry.placement(index) {
+                let viewport = self.scroll.bounds().size.height;
+                let max = (self.history_masonry.total_height() - viewport).max(px(0.));
+                let top = (placement.top - (viewport - placement.height) / 2.).clamp(px(0.), max);
+                self.scroll.set_offset(point(px(0.), -top));
+                return;
+            }
+        }
+        if let Some(top) =
             centered_row_scroll(&self.row_offsets, index, self.scroll.bounds().size.height)
         {
             self.scroll.set_offset(point(px(0.), -top));
@@ -460,6 +465,7 @@ impl ClipboardView {
         {
             return false;
         }
+        self.ensure_masonry_layout(self.scroll.bounds().size.width);
         let Some(placement) = self.history_masonry.placement(index) else {
             return false;
         };

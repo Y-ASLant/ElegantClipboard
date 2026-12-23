@@ -48,6 +48,9 @@ impl ClipboardView {
                         this.drag_motion.hovered = None;
                         None
                     };
+                    if target.is_none() {
+                        this.clear_masonry_drag_preview();
+                    }
                     if this.card_drag_direction != direction || this.drop_target != target {
                         this.card_drag_direction = direction;
                         this.drop_target = target;
@@ -208,6 +211,33 @@ impl ClipboardView {
             })
     }
 
+    pub(super) fn ensure_masonry_layout(&mut self, available_width: Pixels) {
+        if available_width <= px(0.) {
+            return;
+        }
+        let width = available_width;
+        let mode = self.display.value.layout_mode;
+        let density = self.display.value.card_density;
+        let columns = self.display.value.masonry_columns;
+        let source = std::rc::Rc::clone(&self.row_sizes);
+        if !self
+            .history_masonry
+            .needs_rebuild(&source, width, density, mode, columns)
+        {
+            return;
+        }
+        let card_width = history_masonry::Layout::card_width_for(width, density, mode, columns);
+        let masonry_sizes = self.history_layout.masonry_sizes(
+            &self.history.items,
+            &self.row_sizes,
+            card_width,
+            self.history.favorite_only(),
+            &self.translation,
+        );
+        self.history_masonry
+            .rebuild_cached(&masonry_sizes, source, width, density, mode, columns);
+    }
+
     fn render_masonry_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let width = self
             .scroll
@@ -216,26 +246,7 @@ impl ClipboardView {
             .width
             .max(window.viewport_size().width)
             .max(px(1.));
-        self.history_masonry.rebuild(
-            &self.row_sizes,
-            width,
-            self.display.value.card_density,
-            self.display.value.layout_mode,
-            self.display.value.masonry_columns,
-        );
-        let masonry_sizes = self.history_layout.masonry_sizes(
-            &self.history.items,
-            &self.row_sizes,
-            self.history_masonry.card_width(),
-            self.history.favorite_only(),
-        );
-        self.history_masonry.rebuild(
-            &masonry_sizes,
-            width,
-            self.display.value.card_density,
-            self.display.value.layout_mode,
-            self.display.value.masonry_columns,
-        );
+        self.ensure_masonry_layout(width);
         let scroll_y = -self.scroll.offset().y;
         let viewport_height = self.scroll.bounds().size.height;
         if let Some(range) = self
@@ -246,17 +257,51 @@ impl ClipboardView {
         }
         let placements = self
             .history_masonry
-            .placements_in_view(scroll_y, viewport_height)
-            .collect::<Vec<_>>();
+            .placements_in_view(scroll_y, viewport_height);
         let total_height = self.history_masonry.total_height();
         let cards = placements.into_iter().map(|placement| {
+            let id = self
+                .history
+                .items
+                .get(placement.index)
+                .and_then(Option::as_ref)
+                .map(|item| item.id);
+            let card = self.render_row_with_height(placement.index, placement.height, window, cx);
+            let card = if let Some((id, offset)) = id.and_then(|id| {
+                self.masonry_drag_offsets
+                    .get(&id)
+                    .copied()
+                    .map(|offset| (id, offset))
+            }) {
+                visual::reflow_to_2d(
+                    card,
+                    Point::new(0., 0.),
+                    offset,
+                    format!("masonry-drag-{}-{id}", self.masonry_drag_preview_revision),
+                    cx,
+                )
+            } else if let Some((id, offset)) = id.and_then(|id| {
+                self.masonry_reorder_offsets
+                    .get(&id)
+                    .copied()
+                    .map(|offset| (id, offset))
+            }) {
+                visual::reflow_2d(
+                    card,
+                    offset,
+                    format!("masonry-reorder-{}-{id}", self.feedback_revision),
+                    cx,
+                )
+            } else {
+                card
+            };
             div()
                 .absolute()
                 .left(self.history_masonry.column_left(placement))
                 .top(placement.top)
                 .w(placement.width)
                 .h(placement.height)
-                .child(self.render_row_with_height(placement.index, placement.height, window, cx))
+                .child(card)
         });
         div()
             .id("history-masonry-scroll")

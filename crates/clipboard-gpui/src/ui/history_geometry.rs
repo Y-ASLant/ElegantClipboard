@@ -168,9 +168,10 @@ impl HistoryLayout {
         base: &[gpui_kit::Size<Pixels>],
         column_width: Pixels,
         favorite_only: bool,
+        translation: &translation_events::TranslationUi,
     ) -> Vec<gpui_kit::Size<Pixels>> {
         let mut metrics = self.metrics.clone();
-        metrics.width = visual::history_body_width(column_width, metrics.density);
+        metrics.width = visual::history_card_body_width(column_width, metrics.density);
         let mut sizes = base.to_vec();
 
         for (index, item) in items.loaded() {
@@ -203,9 +204,24 @@ impl HistoryLayout {
                 thumbnail_height,
                 card_note::matching_source(item, &self.search).is_some(),
             );
+            row.inline_height = match translation.inline_for(item) {
+                Some(translation_events::InlineTranslation::Ready(text)) => {
+                    let lines = wrapped_lines(&self.text, &metrics, text, metrics.width, 3, "");
+                    px(visual::SPACE_6 + 2. * visual::SPACE_1 + visual::BORDER_WIDTH)
+                        + metrics.font_size * visual::COPY_LINE_HEIGHT * f32::from(lines)
+                }
+                Some(_) => px(44.),
+                None => px(0.),
+            };
+            let last_extra = if index + 1 == items.len() {
+                px(visual::last_row_extra(metrics.density))
+            } else {
+                px(0.)
+            };
             if let Some(size) = sizes.get_mut(index) {
-                size.height =
-                    px(visual::row_height_for_body(metrics.density, body)) + row.inline_height;
+                size.height = px(visual::row_height_for_body(metrics.density, body))
+                    + row.inline_height
+                    + last_extra;
             }
         }
         sizes
