@@ -267,19 +267,10 @@ impl ClipboardView {
                 .and_then(Option::as_ref)
                 .map(|item| item.id);
             let card = self.render_row_with_height(placement.index, placement.height, window, cx);
-            let card = if let Some((id, offset)) = id.and_then(|id| {
-                self.masonry_drag_offsets
-                    .get(&id)
-                    .copied()
-                    .map(|offset| (id, offset))
-            }) {
-                visual::reflow_to_2d(
-                    card,
-                    Point::new(0., 0.),
-                    offset,
-                    format!("masonry-drag-{}-{id}", self.masonry_drag_preview_revision),
-                    cx,
-                )
+            let card = if let Some((from, to, started, progress)) =
+                id.and_then(|id| self.masonry_drag_motion.offset(id))
+            {
+                visual::drag_yield_2d(card, from, to, started, progress, cx)
             } else if let Some((id, offset)) = id.and_then(|id| {
                 self.masonry_reorder_offsets
                     .get(&id)

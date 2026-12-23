@@ -240,7 +240,22 @@ impl ClipboardView {
                 },
                 cx,
             )
-            .children(overlay);
+            .children(overlay)
+            .id(("history-card-surface", id as usize))
+            .on_hover(cx.listener(move |this, is_hovered: &bool, window, cx| {
+                hovered.update(cx, |hovered, _| hovered.content = *is_hovered);
+                this.set_hover_source(id, *is_hovered, window, cx);
+                cx.notify();
+            }))
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    // Native menus can close without changing this card's cached hover state.
+                    if !this.hover_source_active {
+                        this.set_hover_source(id, true, window, cx);
+                    }
+                    this.update_hover_anchor(id, event.position.y, cx);
+                }),
+            );
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
         let drag_enabled = !self.reorder_pending
             && !self.history.loading
@@ -261,20 +276,6 @@ impl ClipboardView {
         let row = div()
             .id(("history-row", id as usize))
             .relative()
-            .on_hover(cx.listener(move |this, is_hovered: &bool, window, cx| {
-                hovered.update(cx, |hovered, _| hovered.content = *is_hovered);
-                this.set_hover_source(id, *is_hovered, window, cx);
-                cx.notify();
-            }))
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    // Native menus can close without changing this row's cached hover state.
-                    if !this.hover_source_active {
-                        this.set_hover_source(id, true, window, cx);
-                    }
-                    this.update_hover_anchor(id, event.position.y, cx);
-                }),
-            )
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
                 if event.modifiers.control
                     && this.zoom_hover_from_card(

@@ -156,8 +156,7 @@ impl ClipboardView {
     }
 
     pub(super) fn clear_masonry_drag_preview(&mut self) {
-        self.masonry_drag_offsets.clear();
-        self.masonry_drag_preview_key = None;
+        self.masonry_drag_motion.clear();
     }
 
     fn update_masonry_drag_preview(&mut self, drag: &HistoryDrag, target: DropTarget) {
@@ -165,19 +164,13 @@ impl ClipboardView {
         {
             return;
         }
-        let key = (drag.id, target);
-        if self.masonry_drag_preview_key == Some(key) {
-            return;
-        }
-        self.masonry_drag_preview_key = Some(key);
-        self.masonry_drag_preview_revision = self.masonry_drag_preview_revision.wrapping_add(1);
-        self.masonry_drag_offsets.clear();
         let Some(source) = self.history.item_index(drag.id) else {
             return;
         };
         let Some(target_index) = self.history.item_index(target.id) else {
             return;
         };
+        let mut offsets = HashMap::new();
         for (index, offset) in self
             .history_masonry
             .preview_offsets(source, target_index, target.after)
@@ -188,9 +181,10 @@ impl ClipboardView {
                 continue;
             }
             if let Some(item) = self.history.items.get(index).and_then(Option::as_ref) {
-                self.masonry_drag_offsets.insert(item.id, offset);
+                offsets.insert(item.id, offset);
             }
         }
+        self.masonry_drag_motion.update(offsets);
     }
 
     pub(super) fn history_drag_target(

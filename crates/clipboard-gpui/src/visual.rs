@@ -291,32 +291,23 @@ pub fn reflow_2d(
         .into_any_element()
 }
 
-pub fn reflow_to_2d(
+pub fn drag_yield_2d(
     element: impl IntoElement,
     from: Point<f32>,
     to: Point<f32>,
-    id: impl Into<ElementId>,
+    started: Option<Instant>,
+    progress: Rc<DragProgress>,
     cx: &App,
 ) -> AnyElement {
-    if cx.reduce_motion() {
-        return element.into_any_element();
+    let mut translated = RowTranslation::new(element);
+    translated.from = from;
+    translated.to = to;
+    translated.started = started;
+    translated.progress = Some(progress);
+    if !crate::design_system::motion_enabled(cx) {
+        translated.started = None;
     }
-    let easing = cx.theme().motion.easing_move.clone();
-    RowTranslation::new(element.into_any_element())
-        .with_animation(
-            id,
-            Animation::new(DRAG_MOTION_DURATION)
-                .with_easing(move |progress| easing.sample(progress)),
-            move |mut element, progress| {
-                element.from = point(
-                    from.x + (to.x - from.x) * progress,
-                    from.y + (to.y - from.y) * progress,
-                );
-                element.to = element.from;
-                element
-            },
-        )
-        .into_any_element()
+    translated.into_any_element()
 }
 
 #[derive(Default)]
@@ -349,15 +340,14 @@ pub fn drag_yield(
     progress: Rc<DragProgress>,
     cx: &App,
 ) -> AnyElement {
-    let mut translated = RowTranslation::new(element);
-    translated.from = point(0., from);
-    translated.to = point(0., to);
-    translated.started = started;
-    translated.progress = Some(progress);
-    if !crate::design_system::motion_enabled(cx) {
-        translated.started = None;
-    }
-    translated.into_any_element()
+    drag_yield_2d(
+        element,
+        point(0., from),
+        point(0., to),
+        started,
+        progress,
+        cx,
+    )
 }
 
 // The virtual list owns the row's layout origin. Translate only its child during

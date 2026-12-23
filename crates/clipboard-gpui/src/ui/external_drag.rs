@@ -475,7 +475,15 @@ impl ClipboardView {
             .history()
             .is_some_and(|drag| self.history_favorite_drop_at(drag, pointer));
         self.set_favorite_drop_hovered(over_favorites, cx);
-        let Some(bounds) = self.drag_viewport.get() else {
+        let scroll_bounds = if self.todos_open {
+            self.todo_scroll.bounds()
+        } else {
+            self.scroll.bounds()
+        };
+        let bounds = (scroll_bounds.size.width > px(0.) && scroll_bounds.size.height > px(0.))
+            .then_some(scroll_bounds)
+            .or_else(|| self.drag_viewport.get());
+        let Some(bounds) = bounds else {
             return;
         };
         let inside = bounds.contains(&pointer);

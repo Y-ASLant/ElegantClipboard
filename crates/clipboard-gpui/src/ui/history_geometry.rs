@@ -1,6 +1,7 @@
 use super::presentation::content_type_label;
 use super::*;
-use std::{borrow::Cow, ops::Range};
+use clipboard_core::preferences::HistoryLayoutMode;
+use std::borrow::Cow;
 
 /// The virtual list and the card must lay out the very same title. In particular,
 /// a multi-file row displays names, not the count stored in `preview`.
@@ -314,6 +315,39 @@ fn align_history_rows(
     }
 }
 
+/// Use the visible card, not its padded slot or the inline translation below it.
+fn visible_history_card(
+    masonry: Option<&history_masonry::Layout>,
+    row_offsets: &[Pixels],
+    index: usize,
+    viewport: Bounds<Pixels>,
+    scroll_offset: Point<Pixels>,
+    top_inset: Pixels,
+    bottom_inset: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let slot = if let Some(layout) = masonry {
+        let placement = layout.placement(index)?;
+        Bounds::new(
+            point(layout.column_left(placement), placement.top),
+            size(placement.width, placement.height),
+        )
+    } else {
+        let top = *row_offsets.get(index)?;
+        let bottom = *row_offsets.get(index + 1)?;
+        Bounds::new(point(px(0.), top), size(viewport.size.width, bottom - top))
+    };
+    let origin = viewport.origin + scroll_offset + slot.origin;
+    let card = Bounds::new(
+        origin + point(px(PAGE_PADDING), top_inset),
+        size(
+            slot.size.width - px(2. * PAGE_PADDING),
+            slot.size.height - top_inset - bottom_inset,
+        ),
+    )
+    .intersect(&viewport);
+    (card.size.width > px(0.) && card.size.height > px(0.)).then_some(card)
+}
+
 impl ClipboardView {
     /// Reflow even if window-size persistence is off, or a different font of
     /// the same size was selected. Height-only resizes don't change wrapping.
@@ -326,20 +360,27 @@ impl ClipboardView {
         }
     }
 
-    /// The trailing page inset belongs to the virtual list, not the hover source.
-    pub(super) fn history_hover_row(&self, index: usize) -> Option<Range<Pixels>> {
-        let top = *self.row_offsets.get(index)?;
-        let mut bottom = *self.row_offsets.get(index + 1)?;
-        if index + 1 == self.row_sizes.len() {
-            bottom -= px(visual::last_row_extra(self.display.value.card_density));
-        }
-        if let Some(item) = self.history.items.get(index)?.as_ref() {
-            let inline = self.history_layout.row(item.id).inline_height;
-            if inline > px(0.) {
-                bottom -= inline + px(visual::card_spacing(self.display.value.card_density));
-            }
-        }
-        Some(top..bottom)
+    /// The hover source rectangle in logical window coordinates.
+    pub(super) fn history_hover_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
+        let item = self.history.items.get(index)?.as_ref()?;
+        let density = self.display.value.card_density;
+        let spacing = px(visual::card_spacing(density));
+        let bottom = if index + 1 == self.history.items.len() {
+            px(PAGE_PADDING)
+        } else {
+            spacing
+        };
+        let inline = self.history_layout.rows.get(&item.id)?.inline_height;
+        visible_history_card(
+            (self.display.value.layout_mode == HistoryLayoutMode::Masonry)
+                .then_some(&self.history_masonry),
+            &self.row_offsets,
+            index,
+            self.scroll.bounds(),
+            self.scroll.offset(),
+            spacing,
+            bottom + inline,
+        )
     }
 
     pub(super) fn rebuild_row_layout(&mut self) {
@@ -414,7 +455,10 @@ impl ClipboardView {
 
 #[cfg(test)]
 mod tests {
-    use super::{CardDensity, LanguagePreference, Metrics, body_height, px, row_title, visual};
+    use super::{
+        Bounds, CardDensity, HistoryLayoutMode, LanguagePreference, Metrics, body_height,
+        history_masonry::Layout, point, px, row_title, size, visible_history_card, visual,
+    };
     use clipboard_core::History;
 
     #[test]
@@ -471,6 +515,83 @@ mod tests {
             assert_eq!(offsets[index] + scroll, px(-20.));
             assert_eq!(offsets[index + 1] + scroll, px(height - 20.));
         }
+    }
+
+    #[test]
+    fn scrolled_masonry_hover_is_clipped_to_the_card_in_its_own_column() {
+        let mut layout = Layout::default();
+        let heights = [100., 150., 120., 75.].map(|height| size(px(0.), px(height)));
+        layout.rebuild(
+            &heights,
+            px(400.),
+            CardDensity::Standard,
+            HistoryLayoutMode::Masonry,
+            2,
+        );
+
+        let source = visible_history_card(
+            Some(&layout),
+            &[0., 100., 250., 370., 445.].map(px),
+            3,
+            Bounds::new(point(px(16.), px(80.)), size(px(400.), px(85.))),
+            point(px(0.), px(-165.)),
+            px(4.),
+            px(10.),
+        );
+
+        assert_eq!(
+            source,
+            Some(Bounds::new(
+                point(px(220.), px(80.)),
+                size(px(186.), px(50.))
+            ))
+        );
+    }
+
+    #[test]
+    fn masonry_card_above_the_viewport_has_no_hover_source() {
+        let mut layout = Layout::default();
+        layout.rebuild(
+            &[size(px(0.), px(80.)); 4],
+            px(440.),
+            CardDensity::Standard,
+            HistoryLayoutMode::Masonry,
+            3,
+        );
+
+        assert_eq!(
+            visible_history_card(
+                Some(&layout),
+                &[0., 80., 160., 240., 320.].map(px),
+                2,
+                Bounds::new(point(px(0.), px(100.)), size(px(440.), px(60.))),
+                point(px(0.), px(-90.)),
+                px(4.),
+                px(4.),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn list_hover_excludes_inline_translation_and_the_trailing_inset() {
+        let source = visible_history_card(
+            None,
+            &[0., 64., 144., 248.].map(px),
+            2,
+            Bounds::new(point(px(15.), px(60.)), size(px(380.), px(120.))),
+            point(px(0.), px(-118.)),
+            px(4.),
+            px(54.),
+        );
+
+        assert_eq!(
+            source,
+            Some(Bounds::new(
+                point(px(25.), px(90.)),
+                size(px(360.), px(46.))
+            ))
+        );
     }
 
     #[test]

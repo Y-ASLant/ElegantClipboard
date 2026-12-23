@@ -1,9 +1,64 @@
-use std::{ops::Range, rc::Rc};
+use std::{collections::HashMap, ops::Range, rc::Rc, time::Instant};
 
 use gpui_kit::{Pixels, Point, Size, px};
 
 use super::visual;
 use clipboard_core::preferences::{CardDensity, HistoryLayoutMode};
+
+#[derive(Default)]
+pub(super) struct DragMotion {
+    from: HashMap<i64, Point<f32>>,
+    to: HashMap<i64, Point<f32>>,
+    started: Option<Instant>,
+    progress: Rc<visual::DragProgress>,
+}
+
+type DragOffset = (
+    Point<f32>,
+    Point<f32>,
+    Option<Instant>,
+    Rc<visual::DragProgress>,
+);
+
+impl DragMotion {
+    pub(super) fn clear(&mut self) {
+        self.update(HashMap::new());
+    }
+
+    pub(super) fn update(&mut self, next: HashMap<i64, Point<f32>>) {
+        if self.to == next {
+            return;
+        }
+        let progress = self.started.map_or(1., |_| self.progress.get());
+        let mut current = HashMap::new();
+        for id in self.from.keys().chain(self.to.keys()) {
+            let from = self.from.get(id).copied().unwrap_or(Point::new(0., 0.));
+            let to = self.to.get(id).copied().unwrap_or(Point::new(0., 0.));
+            let offset = Point::new(
+                from.x + (to.x - from.x) * progress,
+                from.y + (to.y - from.y) * progress,
+            );
+            if offset.x != 0. || offset.y != 0. {
+                current.insert(*id, offset);
+            }
+        }
+        self.from = current;
+        self.to = next;
+        self.started = Some(Instant::now());
+        self.progress.reset();
+    }
+
+    pub(super) fn offset(&self, id: i64) -> Option<DragOffset> {
+        let from = self.from.get(&id).copied().unwrap_or(Point::new(0., 0.));
+        let to = self.to.get(&id).copied().unwrap_or(Point::new(0., 0.));
+        (from.x != 0. || from.y != 0. || to.x != 0. || to.y != 0.).then_some((
+            from,
+            to,
+            self.started,
+            self.progress.clone(),
+        ))
+    }
+}
 
 // Card rows already provide the page-side padding; keep the masonry slot flush
 // so the visible card edge stays 10 px from the viewport.
@@ -181,54 +236,36 @@ impl Layout {
         after: bool,
     ) -> Vec<Point<f32>> {
         let mut offsets = vec![Point::new(0., 0.); self.placements.len()];
-        let Some(source_placement) = self
-            .placements
-            .iter()
-            .position(|placement| placement.index == source)
-        else {
-            return offsets;
-        };
-        let Some(target_placement) = self
-            .placements
-            .iter()
-            .position(|placement| placement.index == target)
-        else {
-            return offsets;
-        };
-        if source == target {
+        if source >= self.placements.len() || target >= self.placements.len() || source == target {
             return offsets;
         }
 
-        let source_column = self.placements[source_placement].column;
-        let target_column = self.placements[target_placement].column;
-        let mut columns = self.column_placements.clone();
-        let source_position = columns[source_column]
-            .iter()
-            .position(|&placement| placement == source_placement)
-            .unwrap();
-        columns[source_column].remove(source_position);
+        let mut order: Vec<_> = (0..self.placements.len()).collect();
+        let moved = order.remove(source);
+        let Some(target_position) = order.iter().position(|&index| index == target) else {
+            return offsets;
+        };
+        let insertion = (target_position + usize::from(after)).min(order.len());
+        order.insert(insertion, moved);
 
-        let target_position = columns[target_column]
-            .iter()
-            .position(|&placement| placement == target_placement)
-            .unwrap();
-        let insertion = target_position + usize::from(after);
-        let insertion = insertion.min(columns[target_column].len());
-        columns[target_column].insert(insertion, source_placement);
-
+        let mut heights = vec![px(0.); self.columns];
         let mut preview_origins = vec![Point::new(px(0.), px(0.)); self.placements.len()];
-        for (column, placements) in columns.iter().enumerate() {
-            let mut top = px(0.);
-            for &placement in placements {
-                preview_origins[placement] = Point::new(self.column_left_for(column), top);
-                top += self.placements[placement].height.max(px(1.)) + self.vertical_gap;
-            }
+        for index in order {
+            let column = heights
+                .iter()
+                .enumerate()
+                .min_by(|(_, left), (_, right)| {
+                    left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            let top = heights[column];
+            preview_origins[index] = Point::new(self.column_left_for(column), top);
+            heights[column] = top + self.placements[index].height.max(px(1.)) + self.vertical_gap;
         }
 
         for (placement, current) in self.placements.iter().enumerate() {
-            let Some(preview) = preview_origins.get(placement).copied() else {
-                continue;
-            };
+            let preview = preview_origins[placement];
             offsets[current.index] = Point::new(
                 f32::from(preview.x - self.column_left(*current)),
                 f32::from(preview.y - current.top),
@@ -497,7 +534,25 @@ mod tests {
         );
         let offsets = layout.preview_offsets(0, 1, true);
         assert!(offsets[0].x > 0.);
-        assert_eq!(offsets[1], Point::new(0., 0.));
-        assert_eq!(offsets[2].y, -100.);
+        assert!(offsets[1].x < 0.);
+        assert!(offsets[2].x > 0.);
+    }
+
+    #[test]
+    fn drag_motion_retargets_from_the_visible_offset() {
+        let mut motion = DragMotion::default();
+        let mut first = HashMap::new();
+        first.insert(1, Point::new(10., 0.));
+        motion.update(first);
+        motion.progress.set(0.5);
+
+        let mut second = HashMap::new();
+        second.insert(1, Point::new(20., 0.));
+        motion.update(second);
+
+        let Some((from, to, _, _)) = motion.offset(1) else {
+            panic!("retargeted card lost its drag offset");
+        };
+        assert_eq!((from.x, to.x), (5., 20.));
     }
 }
