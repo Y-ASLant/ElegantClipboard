@@ -428,7 +428,7 @@ impl ClipboardView {
                             this.todo_drop_target = None;
                             this.todo_move_offsets.clear();
                             this.drag_motion.hovered = None;
-                            this.start_card_drag_scroll(cx);
+                            this.start_card_drag_scroll(window, cx);
                             preview.native_preview = this.begin_card_drag(
                                 external_drag::CardDrag::Todo(Rc::new(drag.clone())),
                                 offset,

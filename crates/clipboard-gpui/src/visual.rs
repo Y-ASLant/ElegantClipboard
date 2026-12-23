@@ -258,32 +258,7 @@ pub fn reflow(
             Animation::new(DRAG_MOTION_DURATION)
                 .with_easing(move |progress| easing.sample(progress)),
             move |mut element, progress| {
-                element.from = point(offset * (1. - progress), 0.);
-                element.to = element.from;
-                element
-            },
-        )
-        .into_any_element()
-}
-
-pub fn reflow_2d(
-    element: impl IntoElement,
-    offset: Point<f32>,
-    id: impl Into<ElementId>,
-    cx: &App,
-) -> AnyElement {
-    if cx.reduce_motion() {
-        return element.into_any_element();
-    }
-    let easing = cx.theme().motion.easing_move.clone();
-    RowTranslation::new(element.into_any_element())
-        .with_animation(
-            id,
-            Animation::new(DRAG_MOTION_DURATION)
-                .with_easing(move |progress| easing.sample(progress)),
-            move |mut element, progress| {
-                let remaining = 1. - progress;
-                element.from = point(offset.x * remaining, offset.y * remaining);
+                element.from = point(0., offset * (1. - progress));
                 element.to = element.from;
                 element
             },

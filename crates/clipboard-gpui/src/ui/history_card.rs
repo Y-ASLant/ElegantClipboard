@@ -337,7 +337,7 @@ impl ClipboardView {
                             this.history.selected = Some(drag.id);
                             this.drop_target = None;
                             this.drag_motion.hovered = None;
-                            this.start_card_drag_scroll(cx);
+                            this.start_card_drag_scroll(window, cx);
                             preview.native_preview = this.begin_card_drag(
                                 external_drag::CardDrag::History(Rc::new(preview.clone())),
                                 offset,

@@ -319,6 +319,12 @@ impl ClipboardView {
                     let client_pointer = if outside {
                         this.card_drag_direction = 0;
                         this.set_favorite_drop_hovered(false, cx);
+                        if this.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                            && this.drop_target.take().is_some()
+                        {
+                            this.clear_masonry_drag_preview();
+                            this.list_surface.update(cx, |_, cx| cx.notify());
+                        }
                         None
                     } else {
                         match drag_client_point(source, pointer, window) {
@@ -554,7 +560,6 @@ impl ClipboardView {
 
     pub(super) fn finish_external_drag(&mut self, cx: &mut Context<Self>) {
         self.history_drag_uses_gpui = false;
-        self.clear_masonry_drag_preview();
         self.favorite_drop.hovered.set(false);
         if self.external_drag.take().is_some() {
             self.drag_release_pending = true;
@@ -567,6 +572,7 @@ impl ClipboardView {
         }
         if !self.reorder_pending {
             self.drop_target = None;
+            self.clear_masonry_drag_preview();
         }
         self.card_drag_direction = 0;
         if !self.todo_reorder_pending {

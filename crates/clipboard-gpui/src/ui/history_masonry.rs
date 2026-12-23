@@ -2,13 +2,14 @@ use std::{collections::HashMap, ops::Range, rc::Rc, time::Instant};
 
 use gpui_kit::{Pixels, Point, Size, px};
 
-use super::visual;
-use clipboard_core::preferences::{CardDensity, HistoryLayoutMode};
+use super::{DragPlacement, visual};
+use clipboard_core::preferences::CardDensity;
 
 #[derive(Default)]
 pub(super) struct DragMotion {
     from: HashMap<i64, Point<f32>>,
     to: HashMap<i64, Point<f32>>,
+    preview: Option<DragPlacement>,
     started: Option<Instant>,
     progress: Rc<visual::DragProgress>,
 }
@@ -22,48 +23,91 @@ type DragOffset = (
 
 impl DragMotion {
     pub(super) fn clear(&mut self) {
-        self.update(HashMap::new());
+        self.invalidate_preview();
+        self.retarget(HashMap::new());
     }
 
-    pub(super) fn update(&mut self, next: HashMap<i64, Point<f32>>) {
+    pub(super) fn invalidate_preview(&mut self) {
+        self.preview = None;
+    }
+
+    pub(super) fn preview(
+        &mut self,
+        placement: Option<DragPlacement>,
+        offsets: impl FnOnce(DragPlacement) -> HashMap<i64, Point<f32>>,
+    ) {
+        let Some(placement) = placement else {
+            self.clear();
+            return;
+        };
+        if self.preview != Some(placement) {
+            self.preview = Some(placement);
+            self.retarget(offsets(placement));
+        }
+    }
+
+    fn retarget(&mut self, next: HashMap<i64, Point<f32>>) {
         if self.to == next {
             return;
         }
-        let progress = self.started.map_or(1., |_| self.progress.get());
-        let mut current = HashMap::new();
-        for id in self.from.keys().chain(self.to.keys()) {
-            let from = self.from.get(id).copied().unwrap_or(Point::new(0., 0.));
-            let to = self.to.get(id).copied().unwrap_or(Point::new(0., 0.));
-            let offset = Point::new(
-                from.x + (to.x - from.x) * progress,
-                from.y + (to.y - from.y) * progress,
-            );
-            if offset.x != 0. || offset.y != 0. {
-                current.insert(*id, offset);
+        let progress = self.progress.get();
+        if progress >= 1. {
+            self.from = std::mem::take(&mut self.to);
+        } else {
+            self.from.retain(|_, from| {
+                from.x *= 1. - progress;
+                from.y *= 1. - progress;
+                *from != Point::default()
+            });
+            if progress > 0. {
+                for (id, to) in &self.to {
+                    let from = self.from.entry(*id).or_default();
+                    from.x += to.x * progress;
+                    from.y += to.y * progress;
+                }
             }
         }
-        self.from = current;
         self.to = next;
+        self.restart();
+    }
+
+    pub(super) fn land(&mut self, offsets: HashMap<i64, Point<f32>>) {
+        self.invalidate_preview();
+        self.from = offsets;
+        self.to.clear();
+        self.restart();
+    }
+
+    fn restart(&mut self) {
         self.started = Some(Instant::now());
         self.progress.reset();
     }
 
+    pub(super) fn painted_offset(&self, id: i64) -> Point<f32> {
+        let progress = self.progress.get();
+        let from = self.from.get(&id).copied().unwrap_or_default();
+        let to = self.to.get(&id).copied().unwrap_or_default();
+        Point::new(
+            from.x + (to.x - from.x) * progress,
+            from.y + (to.y - from.y) * progress,
+        )
+    }
+
     pub(super) fn offset(&self, id: i64) -> Option<DragOffset> {
-        let from = self.from.get(&id).copied().unwrap_or(Point::new(0., 0.));
-        let to = self.to.get(&id).copied().unwrap_or(Point::new(0., 0.));
-        (from.x != 0. || from.y != 0. || to.x != 0. || to.y != 0.).then_some((
-            from,
-            to,
-            self.started,
-            self.progress.clone(),
-        ))
+        let to = self.to.get(&id).copied().unwrap_or_default();
+        let settled = self.progress.get() >= 1.;
+        let from = if settled {
+            to
+        } else {
+            self.from.get(&id).copied().unwrap_or_default()
+        };
+        (from != Point::default() || to != Point::default())
+            .then(|| (from, to, self.started, self.progress.clone()))
     }
 }
 
-// Card rows already provide the page-side padding; keep the masonry slot flush
-// so the visible card edge stays 10 px from the viewport.
-const HORIZONTAL_INSET: f32 = 0.;
 const OVERSCAN: f32 = 480.;
+const MAX_COLUMNS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Placement {
@@ -74,12 +118,31 @@ pub(super) struct Placement {
     pub(super) height: Pixels,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct LayoutKey {
-    available_width: Pixels,
-    density: CardDensity,
-    mode: HistoryLayoutMode,
-    columns: u8,
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Columns {
+    count: usize,
+    pub(super) card_width: Pixels,
+    gap: Pixels,
+}
+
+impl Columns {
+    pub(super) fn new(available_width: Pixels, density: CardDensity, count: u8) -> Self {
+        let count = usize::from(count.clamp(2, MAX_COLUMNS as u8));
+        let gap = px(masonry_gap(density));
+        // Row slots include a page inset on each side; only the outer insets
+        // consume window width. Adjacent slots overlap in that invisible space.
+        let usable = available_width - px(2. * visual::PAGE_PADDING) - gap * (count - 1) as f32;
+        let card_width = (usable / count as f32).max(px(1.));
+        Self {
+            count,
+            card_width,
+            gap,
+        }
+    }
+
+    fn left(self, column: usize) -> Pixels {
+        column as f32 * (self.card_width + self.gap)
+    }
 }
 
 #[derive(Default)]
@@ -87,133 +150,34 @@ pub(super) struct Layout {
     placements: Vec<Placement>,
     column_placements: Vec<Vec<usize>>,
     total_height: Pixels,
-    column_width: Pixels,
-    card_width: Pixels,
-    columns: usize,
-    column_gap: Pixels,
-    vertical_gap: Pixels,
-    source: Option<Rc<Vec<Size<Pixels>>>>,
-    key: Option<LayoutKey>,
+    columns: Columns,
 }
 
 impl Layout {
-    pub(super) fn card_width_for(
-        available_width: Pixels,
-        density: CardDensity,
-        mode: HistoryLayoutMode,
-        columns: u8,
-    ) -> Pixels {
-        let columns = column_count(mode, columns);
-        let gap = px(masonry_gap(density)) * columns.saturating_sub(1) as f32;
-        let usable = (available_width - px(2. * HORIZONTAL_INSET) - px(2. * visual::PAGE_PADDING))
-            .max(px(1.));
-        ((usable - gap) / columns as f32).max(px(1.))
-    }
-
-    pub(super) fn needs_rebuild(
-        &self,
-        source: &Rc<Vec<Size<Pixels>>>,
-        available_width: Pixels,
-        density: CardDensity,
-        mode: HistoryLayoutMode,
-        columns: u8,
-    ) -> bool {
-        let key = LayoutKey {
-            available_width,
-            density,
-            mode,
-            columns,
-        };
-        self.source
-            .as_ref()
-            .is_none_or(|cached| !Rc::ptr_eq(cached, source))
-            || self.key != Some(key)
-    }
-
-    pub(super) fn rebuild_cached(
-        &mut self,
-        sizes: &[Size<Pixels>],
-        source: Rc<Vec<Size<Pixels>>>,
-        available_width: Pixels,
-        density: CardDensity,
-        mode: HistoryLayoutMode,
-        columns: u8,
-    ) {
-        self.rebuild_inner(sizes, available_width, density, mode, columns);
-        self.source = Some(source);
-        self.key = Some(LayoutKey {
-            available_width,
-            density,
-            mode,
-            columns,
-        });
-    }
-
-    #[cfg(test)]
-    pub(super) fn rebuild(
-        &mut self,
-        sizes: &[Size<Pixels>],
-        available_width: Pixels,
-        density: CardDensity,
-        mode: HistoryLayoutMode,
-        columns: u8,
-    ) {
-        self.rebuild_inner(sizes, available_width, density, mode, columns);
-        self.source = None;
-        self.key = None;
-    }
-
-    fn rebuild_inner(
-        &mut self,
-        sizes: &[Size<Pixels>],
-        available_width: Pixels,
-        density: CardDensity,
-        mode: HistoryLayoutMode,
-        columns: u8,
-    ) {
-        self.column_gap = px(masonry_gap(density));
-        self.vertical_gap = px(0.);
-        self.columns = column_count(mode, columns);
-        self.placements.clear();
-        self.column_placements = (0..self.columns).map(|_| Vec::new()).collect();
-        if sizes.is_empty() {
-            self.total_height = px(0.);
-            self.column_width = px(0.);
-            self.card_width = px(0.);
-            return;
+    pub(super) fn rebuild(&mut self, sizes: &[Size<Pixels>], columns: Columns) {
+        self.columns = columns;
+        self.column_placements.resize_with(columns.count, Vec::new);
+        for column in &mut self.column_placements {
+            column.clear();
         }
-
-        self.card_width = Self::card_width_for(available_width, density, mode, columns);
-        self.column_width = self.card_width + px(2. * visual::PAGE_PADDING);
-        let mut heights = vec![px(0.); self.columns];
+        self.placements.clear();
         self.placements.reserve(sizes.len());
+        let mut ends = [px(0.); MAX_COLUMNS];
+        let width = columns.card_width + px(2. * visual::PAGE_PADDING);
 
         for (index, size) in sizes.iter().enumerate() {
             let height = size.height.max(px(1.));
-            let column = heights
-                .iter()
-                .enumerate()
-                .min_by(|(_, left), (_, right)| {
-                    left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(index, _)| index)
-                .unwrap_or(0);
-            let top = heights[column];
-            let placement_index = self.placements.len();
+            let (column, top) = place(&mut ends[..columns.count], height);
             self.placements.push(Placement {
                 index,
                 column,
                 top,
-                width: self.column_width,
+                width,
                 height,
             });
-            self.column_placements[column].push(placement_index);
-            heights[column] = top + height + self.vertical_gap;
+            self.column_placements[column].push(index);
         }
-
-        self.total_height = (heights.into_iter().max().unwrap_or(px(0.)) - self.vertical_gap)
-            .max(px(0.))
-            + px(HORIZONTAL_INSET);
+        self.total_height = ends.into_iter().max().unwrap_or_default();
     }
 
     pub(super) fn total_height(&self) -> Pixels {
@@ -221,7 +185,7 @@ impl Layout {
     }
 
     pub(super) fn column_left(&self, placement: Placement) -> Pixels {
-        px(HORIZONTAL_INSET) + (placement.column as f32) * (self.card_width + self.column_gap)
+        self.columns.left(placement.column)
     }
 
     pub(super) fn origin(&self, index: usize) -> Option<Point<Pixels>> {
@@ -231,55 +195,59 @@ impl Layout {
 
     pub(super) fn preview_offsets(
         &self,
-        source: usize,
-        target: usize,
-        after: bool,
-    ) -> Vec<Point<f32>> {
-        let mut offsets = vec![Point::new(0., 0.); self.placements.len()];
-        if source >= self.placements.len() || target >= self.placements.len() || source == target {
-            return offsets;
+        movement: DragPlacement,
+    ) -> impl Iterator<Item = (usize, Point<f32>)> + '_ {
+        let DragPlacement { source, insertion } = movement;
+        let start = source.min(insertion);
+        // Everything before the insertion's affected range is already packed.
+        let mut ends = [px(0.); MAX_COLUMNS];
+        for (end, column) in ends.iter_mut().zip(&self.column_placements) {
+            let prefix = column.partition_point(|&index| index < start);
+            if let Some(&index) = column[..prefix].last() {
+                let card = self.placements[index];
+                *end = card.top + card.height;
+            }
         }
-
-        let mut order: Vec<_> = (0..self.placements.len()).collect();
-        let moved = order.remove(source);
-        let Some(target_position) = order.iter().position(|&index| index == target) else {
-            return offsets;
-        };
-        let insertion = (target_position + usize::from(after)).min(order.len());
-        order.insert(insertion, moved);
-
-        let mut heights = vec![px(0.); self.columns];
-        let mut preview_origins = vec![Point::new(px(0.), px(0.)); self.placements.len()];
-        for index in order {
-            let column = heights
-                .iter()
-                .enumerate()
-                .min_by(|(_, left), (_, right)| {
-                    left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(index, _)| index)
-                .unwrap_or(0);
-            let top = heights[column];
-            preview_origins[index] = Point::new(self.column_left_for(column), top);
-            heights[column] = top + self.placements[index].height.max(px(1.)) + self.vertical_gap;
-        }
-
-        for (placement, current) in self.placements.iter().enumerate() {
-            let preview = preview_origins[placement];
-            offsets[current.index] = Point::new(
-                f32::from(preview.x - self.column_left(*current)),
-                f32::from(preview.y - current.top),
+        (start..self.placements.len()).filter_map(move |position| {
+            let index = if position == insertion {
+                source
+            } else if (source..insertion).contains(&position) {
+                position + 1
+            } else if (insertion..=source).contains(&position) {
+                position - 1
+            } else {
+                position
+            };
+            let old = self.placements[index];
+            let (column, top) = place(&mut ends[..self.columns.count], old.height);
+            let offset = Point::new(
+                f32::from(self.columns.left(column) - self.column_left(old)),
+                f32::from(top - old.top),
             );
-        }
-        offsets
-    }
-
-    fn column_left_for(&self, column: usize) -> Pixels {
-        px(HORIZONTAL_INSET) + column as f32 * (self.card_width + self.column_gap)
+            (offset != Point::default()).then_some((index, offset))
+        })
     }
 
     pub(super) fn placement(&self, index: usize) -> Option<Placement> {
         self.placements.get(index).copied()
+    }
+
+    pub(super) fn clamped_placement(&self, index: usize) -> Option<Placement> {
+        self.placement(index)
+            .or_else(|| self.placements.last().copied())
+    }
+
+    pub(super) fn first_on_screen(&self, scroll_y: Pixels) -> Option<Placement> {
+        self.column_placements
+            .iter()
+            .filter_map(|column| {
+                let first = column.partition_point(|&index| {
+                    let card = self.placements[index];
+                    card.top + card.height <= scroll_y
+                });
+                column.get(first).map(|&index| self.placements[index])
+            })
+            .min_by_key(|card| card.index)
     }
 
     pub(super) fn target_at(&self, point: Point<Pixels>) -> Option<(usize, bool)> {
@@ -309,7 +277,8 @@ impl Layout {
         placement: Placement,
         point: Point<Pixels>,
     ) {
-        let distance = hit_distance(placement, point, self.card_width, self.column_gap);
+        let left = self.column_left(placement) + px(visual::PAGE_PADDING);
+        let distance = hit_distance(placement, point, left, self.columns.card_width);
         if best.as_ref().is_none_or(|(current, _)| distance < *current) {
             *best = Some((distance, placement));
         }
@@ -330,42 +299,19 @@ impl Layout {
         placements
     }
 
-    pub(super) fn visible_range(
-        &self,
-        scroll_y: Pixels,
-        viewport_height: Pixels,
-    ) -> Option<Range<usize>> {
-        self.range_with_padding(scroll_y, viewport_height, OVERSCAN)
-    }
-
     pub(super) fn visible_range_exact(
         &self,
         scroll_y: Pixels,
         viewport_height: Pixels,
     ) -> Option<Range<usize>> {
-        self.range_with_padding(scroll_y, viewport_height, 0.)
-    }
-
-    fn range_with_padding(
-        &self,
-        scroll_y: Pixels,
-        viewport_height: Pixels,
-        padding: f32,
-    ) -> Option<Range<usize>> {
-        let (start, end) = self.view_bounds(scroll_y, viewport_height, padding);
-        let mut range: Option<Range<usize>> = None;
-        for column in &self.column_placements {
-            for placement_index in self.column_range(column, start, end) {
-                let placement = self.placements[column[placement_index]];
-                range = Some(match range {
-                    Some(range) => {
-                        range.start.min(placement.index)..range.end.max(placement.index + 1)
-                    }
-                    None => placement.index..placement.index + 1,
-                });
-            }
-        }
-        range
+        let end_y = scroll_y + viewport_height;
+        self.column_placements
+            .iter()
+            .filter_map(|column| {
+                let cards = &column[self.column_range(column, scroll_y, end_y)];
+                Some(*cards.first()?..*cards.last()? + 1)
+            })
+            .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
     }
 
     fn view_bounds(
@@ -391,14 +337,25 @@ impl Layout {
     }
 }
 
+fn place(ends: &mut [Pixels], height: Pixels) -> (usize, Pixels) {
+    let column = (1..ends.len()).fold(0, |left, right| {
+        if ends[right] < ends[left] {
+            right
+        } else {
+            left
+        }
+    });
+    let top = ends[column];
+    ends[column] += height;
+    (column, top)
+}
+
 fn hit_distance(
     placement: Placement,
     point: Point<Pixels>,
+    card_left: Pixels,
     card_width: Pixels,
-    gap: Pixels,
 ) -> f32 {
-    let card_left = px(HORIZONTAL_INSET + visual::PAGE_PADDING)
-        + (placement.column as f32) * (card_width + gap);
     let card_right = card_left + card_width;
     let horizontal = if point.x < card_left {
         f32::from(card_left - point.x)
@@ -415,14 +372,6 @@ fn hit_distance(
         0.
     };
     horizontal + vertical
-}
-
-fn column_count(mode: HistoryLayoutMode, columns: u8) -> usize {
-    if mode == HistoryLayoutMode::Masonry {
-        usize::from(columns.clamp(2, 3))
-    } else {
-        1
-    }
 }
 
 fn masonry_gap(density: CardDensity) -> f32 {
@@ -445,66 +394,34 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn masonry_assigns_each_card_to_the_shortest_column() {
+    fn layout(heights: &[f32], count: u8) -> Layout {
         let mut layout = Layout::default();
         layout.rebuild(
-            &sizes(&[100., 200., 80., 120.]),
-            px(600.),
-            CardDensity::Standard,
-            HistoryLayoutMode::Masonry,
-            2,
+            &sizes(heights),
+            Columns::new(px(600.), CardDensity::Standard, count),
         );
-        let placements = layout
+        layout
+    }
+
+    #[test]
+    fn masonry_assigns_each_card_to_the_shortest_column() {
+        let layout = layout(&[100., 200., 80., 120.], 2);
+        let columns = layout
             .placements
             .iter()
-            .map(|p| (p.index, p.column))
+            .map(|p| p.column)
             .collect::<Vec<_>>();
-        assert_eq!(placements, [(0, 0), (1, 1), (2, 0), (3, 0)]);
+        assert_eq!(columns, [0, 1, 0, 0]);
     }
 
     #[test]
     fn masonry_total_height_uses_the_tallest_column() {
-        let mut layout = Layout::default();
-        layout.rebuild(
-            &sizes(&[100., 200.]),
-            px(600.),
-            CardDensity::Standard,
-            HistoryLayoutMode::Masonry,
-            2,
-        );
-        assert_eq!(layout.total_height(), px(200.));
-    }
-
-    #[test]
-    fn list_mode_keeps_one_column() {
-        let mut layout = Layout::default();
-        layout.rebuild(
-            &sizes(&[100., 200.]),
-            px(600.),
-            CardDensity::Standard,
-            HistoryLayoutMode::List,
-            3,
-        );
-        assert!(
-            layout
-                .placements
-                .iter()
-                .all(|placement| placement.column == 0)
-        );
-        assert_eq!(layout.placements[1].top, px(100.));
+        assert_eq!(layout(&[100., 200.], 2).total_height(), px(200.));
     }
 
     #[test]
     fn hit_testing_returns_the_card_and_insert_side() {
-        let mut layout = Layout::default();
-        layout.rebuild(
-            &sizes(&[100., 200.]),
-            px(600.),
-            CardDensity::Standard,
-            HistoryLayoutMode::Masonry,
-            2,
-        );
+        let layout = layout(&[100., 200.], 2);
         let placement = layout.placement(0).unwrap();
         assert_eq!(
             layout.target_at(Point::new(
@@ -513,46 +430,68 @@ mod tests {
             )),
             Some((0, true))
         );
-        assert!(
-            layout
-                .target_at(Point::new(
-                    layout.column_left(placement) + layout.card_width + px(4.),
-                    placement.top + px(90.),
-                ))
-                .is_some()
-        );
     }
+
     #[test]
-    fn preview_offsets_move_cards_between_masonry_columns() {
-        let mut layout = Layout::default();
-        layout.rebuild(
-            &sizes(&[100., 200., 80.]),
-            px(600.),
-            CardDensity::Standard,
-            HistoryLayoutMode::Masonry,
-            2,
-        );
-        let offsets = layout.preview_offsets(0, 1, true);
-        assert!(offsets[0].x > 0.);
-        assert!(offsets[1].x < 0.);
-        assert!(offsets[2].x > 0.);
+    fn preview_matches_the_rebuilt_layout_in_both_directions() {
+        let original = layout(&[200., 120., 75., 80., 135., 60.], 3);
+        for (source, target, after, reordered) in [
+            (2, 4, true, [0, 1, 3, 4, 2, 5]),
+            (4, 2, false, [0, 1, 4, 2, 3, 5]),
+        ] {
+            let movement = DragPlacement::new(source, target, after).unwrap();
+            let heights = reordered.map(|index| f32::from(original.placements[index].height));
+            let rebuilt = layout(&heights, 3);
+            let shifts: HashMap<_, _> = original.preview_offsets(movement).collect();
+            let preview = reordered.map(|index| {
+                let before = original.origin(index).unwrap();
+                let shift = shifts.get(&index).copied().unwrap_or_default();
+                before + Point::new(px(shift.x), px(shift.y))
+            });
+            assert_eq!(
+                preview,
+                std::array::from_fn(|index| rebuilt.origin(index).unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn resizing_retargets_the_same_hovered_card_from_its_painted_offset() {
+        let mut motion = DragMotion::default();
+        let movement = DragPlacement::new(0, 1, true);
+        motion.preview(movement, |_| HashMap::from([(1, Point::new(50., 0.))]));
+        motion.progress.set(0.5);
+        motion.invalidate_preview();
+        motion.preview(movement, |_| HashMap::from([(1, Point::new(80., 0.))]));
+
+        let (from, to, _, _) = motion.offset(1).unwrap();
+        assert_eq!((from.x, to.x), (25., 80.));
     }
 
     #[test]
     fn drag_motion_retargets_from_the_visible_offset() {
         let mut motion = DragMotion::default();
-        let mut first = HashMap::new();
-        first.insert(1, Point::new(10., 0.));
-        motion.update(first);
+        motion.preview(DragPlacement::new(0, 1, true), |_| {
+            HashMap::from([(1, Point::new(10., 0.))])
+        });
         motion.progress.set(0.5);
+        motion.preview(DragPlacement::new(0, 2, true), |_| {
+            HashMap::from([(1, Point::new(20., 0.))])
+        });
 
-        let mut second = HashMap::new();
-        second.insert(1, Point::new(20., 0.));
-        motion.update(second);
-
-        let Some((from, to, _, _)) = motion.offset(1) else {
-            panic!("retargeted card lost its drag offset");
-        };
+        let (from, to, _, _) = motion.offset(1).unwrap();
         assert_eq!((from.x, to.x), (5., 20.));
+    }
+
+    #[test]
+    fn landing_replaces_the_drag_preview_and_expires() {
+        let mut motion = DragMotion::default();
+        motion.preview(DragPlacement::new(0, 1, true), |_| {
+            HashMap::from([(1, Point::new(10., 0.))])
+        });
+        motion.land(HashMap::from([(1, Point::new(-65., 20.))]));
+        assert_eq!(motion.painted_offset(1), Point::new(-65., 20.));
+        motion.progress.set(1.);
+        assert!(motion.offset(1).is_none());
     }
 }

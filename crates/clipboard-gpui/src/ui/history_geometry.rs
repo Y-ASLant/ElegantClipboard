@@ -47,6 +47,7 @@ fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, s
 struct Metrics {
     scale_factor: f32,
     width: Pixels,
+    masonry: Option<history_masonry::Columns>,
     pin_inset: Pixels,
     density: CardDensity,
     max_lines: u8,
@@ -64,9 +65,18 @@ impl Metrics {
     ) -> Self {
         let font = &crate::design_system::active_fonts(cx).card;
         let density = display.card_density;
+        let viewport_width = window.viewport_size().width;
+        let masonry = (display.layout_mode == HistoryLayoutMode::Masonry).then(|| {
+            history_masonry::Columns::new(viewport_width, density, display.masonry_columns)
+        });
+        let width = masonry.map_or_else(
+            || visual::history_body_width(viewport_width, density),
+            |columns| visual::history_card_body_width(columns.card_width, density),
+        );
         Self {
             scale_factor: window.scale_factor(),
-            width: visual::history_body_width(window.viewport_size().width, density),
+            width,
+            masonry,
             pin_inset: (drag_visual::pin_marker_clearance(display.pin_marker_style, cx)
                 - px(visual::card_padding(density)))
             .max(px(0.)),
@@ -161,71 +171,6 @@ impl HistoryLayout {
 
     pub(super) fn row(&self, id: i64) -> &MeasuredRow {
         &self.rows[&id]
-    }
-
-    pub(super) fn masonry_sizes(
-        &mut self,
-        items: &crate::state::HistoryItems,
-        base: &[gpui_kit::Size<Pixels>],
-        column_width: Pixels,
-        favorite_only: bool,
-        translation: &translation_events::TranslationUi,
-    ) -> Vec<gpui_kit::Size<Pixels>> {
-        let mut metrics = self.metrics.clone();
-        metrics.width = visual::history_card_body_width(column_width, metrics.density);
-        let mut sizes = base.to_vec();
-
-        for (index, item) in items.loaded() {
-            let Some(row) = self.rows.get_mut(&item.id) else {
-                continue;
-            };
-            let thumbnail_width = match item.content_type.as_str() {
-                "image" => visual::thumbnail_size(metrics.density).0,
-                "files" => visual::FILE_THUMBNAIL_WIDTH,
-                _ => 0.,
-            };
-            let width = metrics.title_width(item.pinned_in(favorite_only), thumbnail_width);
-            row.width = width;
-            row.lines = wrapped_lines(
-                &self.text,
-                &metrics,
-                &row.title,
-                width,
-                metrics.max_lines,
-                &self.search,
-            );
-            let thumbnail_height = match item.content_type.as_str() {
-                "image" => visual::thumbnail_size(metrics.density).1,
-                "files" => visual::FILE_THUMBNAIL_HEIGHT,
-                _ => 0.,
-            };
-            let body = body_height(
-                row.lines,
-                metrics.font_size,
-                thumbnail_height,
-                card_note::matching_source(item, &self.search).is_some(),
-            );
-            row.inline_height = match translation.inline_for(item) {
-                Some(translation_events::InlineTranslation::Ready(text)) => {
-                    let lines = wrapped_lines(&self.text, &metrics, text, metrics.width, 3, "");
-                    px(visual::SPACE_6 + 2. * visual::SPACE_1 + visual::BORDER_WIDTH)
-                        + metrics.font_size * visual::COPY_LINE_HEIGHT * f32::from(lines)
-                }
-                Some(_) => px(44.),
-                None => px(0.),
-            };
-            let last_extra = if index + 1 == items.len() {
-                px(visual::last_row_extra(metrics.density))
-            } else {
-                px(0.)
-            };
-            if let Some(size) = sizes.get_mut(index) {
-                size.height = px(visual::row_height_for_body(metrics.density, body))
-                    + row.inline_height
-                    + last_extra;
-            }
-        }
-        sizes
     }
 }
 
@@ -448,6 +393,12 @@ impl ClipboardView {
             last.height += px(visual::last_row_extra(density));
         }
         align_history_rows(&mut sizes, &mut self.row_offsets, metrics.scale_factor);
+        if let Some(columns) = metrics.masonry {
+            self.history_masonry.rebuild(&sizes, columns);
+            self.masonry_drag_motion.invalidate_preview();
+        } else {
+            self.history_masonry = history_masonry::Layout::default();
+        }
         self.row_sizes = Rc::new(sizes);
         self.drag_motion = DragMotionState::default();
     }
@@ -456,8 +407,9 @@ impl ClipboardView {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bounds, CardDensity, HistoryLayoutMode, LanguagePreference, Metrics, body_height,
-        history_masonry::Layout, point, px, row_title, size, visible_history_card, visual,
+        Bounds, CardDensity, LanguagePreference, Metrics, body_height,
+        history_masonry::{Columns, Layout},
+        point, px, row_title, size, visible_history_card, visual,
     };
     use clipboard_core::History;
 
@@ -521,13 +473,7 @@ mod tests {
     fn scrolled_masonry_hover_is_clipped_to_the_card_in_its_own_column() {
         let mut layout = Layout::default();
         let heights = [100., 150., 120., 75.].map(|height| size(px(0.), px(height)));
-        layout.rebuild(
-            &heights,
-            px(400.),
-            CardDensity::Standard,
-            HistoryLayoutMode::Masonry,
-            2,
-        );
+        layout.rebuild(&heights, Columns::new(px(400.), CardDensity::Standard, 2));
 
         let source = visible_history_card(
             Some(&layout),
@@ -553,10 +499,7 @@ mod tests {
         let mut layout = Layout::default();
         layout.rebuild(
             &[size(px(0.), px(80.)); 4],
-            px(440.),
-            CardDensity::Standard,
-            HistoryLayoutMode::Masonry,
-            3,
+            Columns::new(px(440.), CardDensity::Standard, 3),
         );
 
         assert_eq!(
@@ -600,6 +543,7 @@ mod tests {
         let mut metrics = Metrics {
             scale_factor: 1.,
             width: visual::history_body_width(px(320.), density),
+            masonry: None,
             pin_inset: px(15.),
             density,
             max_lines: 2,

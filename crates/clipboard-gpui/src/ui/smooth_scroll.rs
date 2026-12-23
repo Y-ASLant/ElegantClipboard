@@ -112,17 +112,14 @@ impl ClipboardView {
         let Some(mut animation) = self.list_smooth_scroll.animation.take() else {
             return false;
         };
-        // The handle still reports the last frame's maximum until VirtualList prepaint.
+        // The handle still reports the last frame's maximum until prepaint.
         let (scroll, height) = if self.todos_open {
             (
                 &self.todo_scroll,
                 self.todo_layout.borrow().content_height(),
             )
         } else {
-            (
-                &self.scroll,
-                self.row_offsets.last().copied().unwrap_or_default(),
-            )
+            (&self.scroll, self.history_content_height())
         };
         let max_offset = (height - scroll.bounds().size.height).max(px(0.));
         let now = Instant::now();

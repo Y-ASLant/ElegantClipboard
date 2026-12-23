@@ -25,12 +25,13 @@ impl ClipboardView {
                     let over_favorites =
                         this.history_favorite_drop_at(event.drag(cx), event.event.position);
                     this.set_favorite_drop_hovered(over_favorites, cx);
-                    let inside = event.bounds.contains(&event.event.position);
+                    let bounds = this.scroll.bounds();
+                    let inside = bounds.contains(&event.event.position);
                     let direction = if !inside {
                         0
-                    } else if y < event.bounds.top() + px(visual::DRAG_EDGE_ZONE) {
+                    } else if y < bounds.top() + px(visual::DRAG_EDGE_ZONE) {
                         -1
-                    } else if y > event.bounds.bottom() - px(visual::DRAG_EDGE_ZONE) {
+                    } else if y > bounds.bottom() - px(visual::DRAG_EDGE_ZONE) {
                         1
                     } else {
                         0
@@ -38,11 +39,8 @@ impl ClipboardView {
                     let target = if inside && this.valid_drag(event.drag(cx)) {
                         this.history_drag_target(
                             event.drag(cx),
-                            event.bounds.top(),
-                            Point::new(
-                                event.event.position.x - event.bounds.left(),
-                                event.event.position.y,
-                            ),
+                            bounds.top(),
+                            Point::new(event.event.position.x - bounds.left(), y),
                         )
                     } else {
                         this.drag_motion.hovered = None;
@@ -211,53 +209,15 @@ impl ClipboardView {
             })
     }
 
-    pub(super) fn ensure_masonry_layout(&mut self, available_width: Pixels) {
-        if available_width <= px(0.) {
-            return;
-        }
-        let width = available_width;
-        let mode = self.display.value.layout_mode;
-        let density = self.display.value.card_density;
-        let columns = self.display.value.masonry_columns;
-        let source = std::rc::Rc::clone(&self.row_sizes);
-        if !self
-            .history_masonry
-            .needs_rebuild(&source, width, density, mode, columns)
-        {
-            return;
-        }
-        let card_width = history_masonry::Layout::card_width_for(width, density, mode, columns);
-        let masonry_sizes = self.history_layout.masonry_sizes(
-            &self.history.items,
-            &self.row_sizes,
-            card_width,
-            self.history.favorite_only(),
-            &self.translation,
-        );
-        self.history_masonry
-            .rebuild_cached(&masonry_sizes, source, width, density, mode, columns);
-    }
-
     fn render_masonry_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let width = self
-            .scroll
-            .bounds()
-            .size
-            .width
-            .max(window.viewport_size().width)
-            .max(px(1.));
-        self.ensure_masonry_layout(width);
         let scroll_y = -self.scroll.offset().y;
         let viewport_height = self.scroll.bounds().size.height;
-        if let Some(range) = self
-            .history_masonry
-            .visible_range(scroll_y, viewport_height)
-        {
-            self.update_history_visible_range(range, window, cx);
-        }
         let placements = self
             .history_masonry
             .placements_in_view(scroll_y, viewport_height);
+        if let Some((first, last)) = placements.first().zip(placements.last()) {
+            self.update_history_visible_range(first.index..last.index + 1, window, cx);
+        }
         let total_height = self.history_masonry.total_height();
         let cards = placements.into_iter().map(|placement| {
             let id = self
@@ -271,18 +231,6 @@ impl ClipboardView {
                 id.and_then(|id| self.masonry_drag_motion.offset(id))
             {
                 visual::drag_yield_2d(card, from, to, started, progress, cx)
-            } else if let Some((id, offset)) = id.and_then(|id| {
-                self.masonry_reorder_offsets
-                    .get(&id)
-                    .copied()
-                    .map(|offset| (id, offset))
-            }) {
-                visual::reflow_2d(
-                    card,
-                    offset,
-                    format!("masonry-reorder-{}-{id}", self.feedback_revision),
-                    cx,
-                )
             } else {
                 card
             };

@@ -211,7 +211,6 @@ pub(super) struct ClipboardView {
     pub(super) reorder_before: HashMap<i64, f32>,
     pub(super) reorder_offsets: HashMap<i64, f32>,
     pub(super) masonry_reorder_before: HashMap<i64, Point<Pixels>>,
-    pub(super) masonry_reorder_offsets: HashMap<i64, Point<f32>>,
     pub(super) masonry_drag_motion: history_masonry::DragMotion,
     pub(super) feedback_revision: usize,
     pub(super) copy_flash: Option<copy_flash::CopyFlash>,

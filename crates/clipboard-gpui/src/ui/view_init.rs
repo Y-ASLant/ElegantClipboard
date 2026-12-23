@@ -525,7 +525,6 @@ impl ClipboardView {
             reorder_before: HashMap::new(),
             reorder_offsets: HashMap::new(),
             masonry_reorder_before: HashMap::new(),
-            masonry_reorder_offsets: HashMap::new(),
             masonry_drag_motion: history_masonry::DragMotion::default(),
             feedback_revision: 0,
             copy_flash: None,

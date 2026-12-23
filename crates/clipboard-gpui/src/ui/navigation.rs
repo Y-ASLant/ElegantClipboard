@@ -335,16 +335,8 @@ impl ClipboardView {
 
     fn center_row(&mut self, index: usize) {
         self.stop_history_scroll();
-        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
-        {
-            self.ensure_masonry_layout(self.scroll.bounds().size.width);
-            if let Some(placement) = self.history_masonry.placement(index) {
-                let viewport = self.scroll.bounds().size.height;
-                let max = (self.history_masonry.total_height() - viewport).max(px(0.));
-                let top = (placement.top - (viewport - placement.height) / 2.).clamp(px(0.), max);
-                self.scroll.set_offset(point(px(0.), -top));
-                return;
-            }
+        if self.scroll_history_index(index, ScrollStrategy::Center) {
+            return;
         }
         if let Some(top) =
             centered_row_scroll(&self.row_offsets, index, self.scroll.bounds().size.height)
@@ -465,14 +457,16 @@ impl ClipboardView {
         {
             return false;
         }
-        self.ensure_masonry_layout(self.scroll.bounds().size.width);
         let Some(placement) = self.history_masonry.placement(index) else {
             return false;
         };
         let viewport = self.scroll.bounds().size.height;
         let current = -self.scroll.offset().y;
+        let max = (self.history_masonry.total_height() - viewport).max(px(0.));
         let target = match strategy {
             ScrollStrategy::Top => placement.top,
+            // The final record can be in a shorter column than its neighbors.
+            ScrollStrategy::Bottom if index + 1 == self.history.items.len() => max,
             ScrollStrategy::Bottom => placement.top + placement.height - viewport,
             ScrollStrategy::Nearest => {
                 if placement.top < current {
@@ -483,9 +477,10 @@ impl ClipboardView {
                     current
                 }
             }
-            ScrollStrategy::Center => placement.top - (viewport - placement.height) / 2.,
+            ScrollStrategy::Center => {
+                placement.top - (viewport - placement.height).max(px(0.)) / 2.
+            }
         };
-        let max = (self.history_masonry.total_height() - viewport).max(px(0.));
         self.scroll
             .set_offset(point(px(0.), -target.clamp(px(0.), max)));
         true
