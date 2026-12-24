@@ -19,7 +19,7 @@ for attempt in {1..100}; do
     for socket in "$runtime"/wayland-*; do
         if [[ -S "$socket" ]] && kill -0 "$server" 2>/dev/null; then
             export WAYLAND_DISPLAY="${socket##*/}" ELEGANT_WAYLAND_TEST_SERVER=private-sway
-            cargo test --locked -p clipboard-platform wayland_empty_selection_and_utf8_round_trip -- --ignored
+            cargo test --locked -p clipboard-platform wayland_ -- --ignored --test-threads=1
             exit 0
         fi
     done

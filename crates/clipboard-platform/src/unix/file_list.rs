@@ -1,13 +1,46 @@
 use anyhow::{Context, Result, anyhow, bail};
+use clipboard_core::preferences::CaptureFormatPreference;
 use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
 use std::path::Path;
 use url::Url;
 
-pub(super) fn read_files(clipboard: &ClipboardContext) -> Result<Vec<String>> {
-    let bytes = clipboard
-        .get_buffer("text/uri-list")
-        .map_err(|error| anyhow!("读取剪贴板文件失败：{error}"))?;
-    decode_files(&bytes)
+pub(super) fn read_files(
+    clipboard: &ClipboardContext,
+    formats: &[String],
+    allowed: &CaptureFormatPreference,
+) -> Result<Option<Vec<String>>> {
+    for candidate in [
+        "text/uri-list",
+        "x-special/gnome-copied-files",
+        "x-special/nautilus-clipboard",
+    ] {
+        if !formats.iter().any(|name| name == candidate) || !allowed.includes(candidate) {
+            continue;
+        }
+        let bytes = clipboard
+            .get_buffer(candidate)
+            .map_err(|error| anyhow!("读取剪贴板文件失败：{error}"))?;
+        let paths = if candidate == "text/uri-list" {
+            decode_files(&bytes)?
+        } else {
+            decode_gnome_files(&bytes)?
+        };
+        return Ok(Some(paths));
+    }
+    Ok(None)
+}
+
+fn decode_gnome_files(bytes: &[u8]) -> Result<Vec<String>> {
+    let text = std::str::from_utf8(bytes).context("文件 URI 列表不是 UTF-8")?;
+    let mut lines = text.lines();
+    let Some(action) = lines.next().map(str::trim) else {
+        return Ok(Vec::new());
+    };
+    if !matches!(action, "copy" | "cut") {
+        return decode_files(bytes);
+    }
+    let rest: Vec<&str> = lines.collect();
+    decode_files(rest.join("\n").as_bytes())
 }
 
 fn decode_files(bytes: &[u8]) -> Result<Vec<String>> {
@@ -90,6 +123,14 @@ mod tests {
         );
         assert!(decode_files(b"https://example.com/file").is_err());
         assert!(decode_files(b"file://remote-host/tmp/file").is_err());
+        assert_eq!(
+            decode_gnome_files(b"copy\nfile:///tmp/a%20b\nfile:///tmp/c.txt\n")?,
+            ["/tmp/a b", "/tmp/c.txt"]
+        );
+        assert_eq!(
+            decode_gnome_files(b"cut\nfile:///tmp/a%20b\n")?,
+            ["/tmp/a b"]
+        );
         Ok(())
     }
 }

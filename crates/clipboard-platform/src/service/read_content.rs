@@ -6,9 +6,13 @@ use clipboard_core::preferences::CaptureFormatPreference;
 use clipboard_core::{MAX_FILE_PATHS, MAX_PATH_LIST_BYTES, MAX_TEXT_BYTES};
 #[cfg(not(windows))]
 use clipboard_core::{MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
+#[cfg(not(target_os = "linux"))]
+use clipboard_rs::ContentFormat;
+#[cfg(target_os = "linux")]
+use clipboard_rs::RustImageData;
 #[cfg(not(windows))]
 use clipboard_rs::common::RustImage;
-use clipboard_rs::{Clipboard, ClipboardContext, ContentFormat};
+use clipboard_rs::{Clipboard, ClipboardContext};
 use std::{
     thread,
     time::{Duration, Instant},
@@ -100,9 +104,30 @@ pub(super) fn read_content(
     Option<&'static str>,
     Option<String>,
 )> {
+    #[cfg(target_os = "linux")]
+    let fetched_formats;
+    #[cfg(target_os = "linux")]
+    let linux_formats = match formats {
+        Some(formats) => formats,
+        None => {
+            fetched_formats = super::read_formats::formats(clipboard)?;
+            &fetched_formats
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if allowed.allows_files()
+        && let Some(paths) = super::file_list::read_files(clipboard, linux_formats, allowed)?
+    {
+        if paths.is_empty()
+            || paths.len() > MAX_FILE_PATHS
+            || paths.iter().map(String::len).sum::<usize>() > MAX_PATH_LIST_BYTES
+        {
+            anyhow::bail!("文件路径列表为空或超过限制，本次复制未保存");
+        }
+        return Ok((Some(CapturedClipboard::Files(paths)), None, None));
+    }
+    #[cfg(not(target_os = "linux"))]
     if allowed.allows_files() && clipboard.has(ContentFormat::Files) {
-        #[cfg(target_os = "linux")]
-        let paths = super::file_list::read_files(clipboard)?;
         #[cfg(windows)]
         let paths = super::file_list::read_files()?;
         #[cfg(target_os = "macos")]
@@ -116,6 +141,12 @@ pub(super) fn read_content(
         }
         return Ok((Some(CapturedClipboard::Files(paths)), None, None));
     }
+    #[cfg(target_os = "linux")]
+    let html_capture = allowed
+        .allows_html()
+        .then(|| linux_html(clipboard, linux_formats, allowed))
+        .flatten();
+    #[cfg(not(target_os = "linux"))]
     let html_capture = allowed
         .allows_html()
         .then(|| {
@@ -130,6 +161,12 @@ pub(super) fn read_content(
         .as_ref()
         .and_then(|capture| capture.source_url.clone());
     let html = html_capture.map(|capture| capture.html);
+    #[cfg(target_os = "linux")]
+    let rtf = allowed
+        .allows_rtf()
+        .then(|| linux_rtf(clipboard, linux_formats, allowed))
+        .flatten();
+    #[cfg(not(target_os = "linux"))]
     let rtf = allowed
         .allows_rtf()
         .then(|| {
@@ -143,7 +180,7 @@ pub(super) fn read_content(
     #[cfg(target_os = "linux")]
     let text = allowed
         .allows_text()
-        .then(|| linux_text(clipboard, formats, allowed))
+        .then(|| linux_text(clipboard, linux_formats, allowed))
         .transpose()?
         .flatten();
     #[cfg(not(target_os = "linux"))]
@@ -157,6 +194,20 @@ pub(super) fn read_content(
                 .filter(|value| !value.is_empty())
         })
         .flatten();
+    #[cfg(target_os = "linux")]
+    let linux_images = if allowed.allows_image() {
+        linux_image_formats(linux_formats, allowed)
+    } else {
+        Vec::new()
+    };
+    #[cfg(target_os = "linux")]
+    if prefer_image(html.as_deref(), rtf.as_deref(), text.as_deref())
+        && !linux_images.is_empty()
+        && let Ok(image) = linux_read_image(clipboard, &linux_images)
+    {
+        return Ok((Some(image), None, source_url));
+    }
+    #[cfg(not(target_os = "linux"))]
     if allowed.allows_image()
         && prefer_image(html.as_deref(), rtf.as_deref(), text.as_deref())
         && clipboard.has(ContentFormat::Image)
@@ -187,16 +238,24 @@ pub(super) fn read_content(
         }
         return Ok((Some(CapturedClipboard::Text(text)), warning, source_url));
     }
+    #[cfg(target_os = "linux")]
+    if !linux_images.is_empty() {
+        return Ok((
+            Some(linux_read_image(clipboard, &linux_images)?),
+            None,
+            source_url,
+        ));
+    }
+    #[cfg(not(target_os = "linux"))]
     if allowed.allows_image() && clipboard.has(ContentFormat::Image) {
         match read_image(clipboard) {
             // 源应用广播了图片格式但数据读不到（微信 CF_DIBV5 延迟渲染/空句柄，
             // 重试后仍 OSError(0) 或不完整 PNG）：复制本身成功，静默跳过。
-            Err(error) if is_missing_image_data(&error) => Ok((None, None, source_url)),
-            result => Ok((Some(result?), None, source_url)),
+            Err(error) if is_missing_image_data(&error) => return Ok((None, None, source_url)),
+            result => return Ok((Some(result?), None, source_url)),
         }
-    } else {
-        Ok((None, None, source_url))
     }
+    Ok((None, None, source_url))
 }
 
 #[cfg(windows)]
@@ -204,7 +263,7 @@ fn is_missing_image_data(error: &anyhow::Error) -> bool {
     super::read_image::is_missing_image_data(error)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "linux")))]
 fn is_missing_image_data(_: &anyhow::Error) -> bool {
     false
 }
@@ -223,9 +282,7 @@ fn read_image(clipboard: &ClipboardContext) -> Result<CapturedClipboard> {
 }
 
 #[cfg(not(windows))]
-fn read_image(clipboard: &ClipboardContext) -> Result<CapturedClipboard> {
-    let image = retry_clipboard_read(|| clipboard.get_image())
-        .map_err(|error| anyhow::anyhow!("读取剪贴板图片失败：{error}"))?;
+fn encode_captured_image(image: clipboard_rs::RustImageData) -> Result<CapturedClipboard> {
     let (width, height) = image.get_size();
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
         anyhow::bail!("图片尺寸无效或超过 2500 万像素");
@@ -243,22 +300,121 @@ fn read_image(clipboard: &ClipboardContext) -> Result<CapturedClipboard> {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn read_image(clipboard: &ClipboardContext) -> Result<CapturedClipboard> {
+    let image = retry_clipboard_read(|| clipboard.get_image())
+        .map_err(|error| anyhow::anyhow!("读取剪贴板图片失败：{error}"))?;
+    encode_captured_image(image)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_html(
+    clipboard: &ClipboardContext,
+    formats: &[String],
+    allowed: &CaptureFormatPreference,
+) -> Option<super::read_html::HtmlCapture> {
+    let mut html_formats = formats
+        .iter()
+        .filter_map(|name| {
+            let priority = match name.as_str() {
+                "text/html" => 0,
+                "text/html;charset=utf-8" => 1,
+                "text/html;charset=UTF-8" => 2,
+                other if CaptureFormatPreference::is_utf8_html(other) => 3,
+                _ => return None,
+            };
+            Some((priority, name))
+        })
+        .collect::<Vec<_>>();
+    html_formats.sort_unstable();
+    for (_, format) in html_formats {
+        if !allowed.includes(format)
+            && !(CaptureFormatPreference::is_utf8_html(format)
+                && (allowed.includes("text/html")
+                    || allowed
+                        .names
+                        .iter()
+                        .any(|name| CaptureFormatPreference::is_utf8_html(name))))
+        {
+            continue;
+        }
+        let Ok(bytes) = clipboard.get_buffer(format) else {
+            continue;
+        };
+        let Ok(html) = String::from_utf8(bytes) else {
+            continue;
+        };
+        if !html.is_empty() {
+            return Some(super::read_html::HtmlCapture {
+                html,
+                source_url: None,
+            });
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_rtf(
+    clipboard: &ClipboardContext,
+    formats: &[String],
+    allowed: &CaptureFormatPreference,
+) -> Option<Vec<u8>> {
+    for candidate in ["text/rtf", "application/rtf", "text/richtext"] {
+        if !formats.iter().any(|name| name == candidate) || !allowed.includes(candidate) {
+            continue;
+        }
+        if let Ok(bytes) = clipboard.get_buffer(candidate)
+            && !bytes.is_empty()
+        {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_image_formats<'a>(
+    formats: &'a [String],
+    allowed: &CaptureFormatPreference,
+) -> Vec<&'a str> {
+    ["image/png", "image/jpeg", "image/bmp"]
+        .into_iter()
+        .filter(|candidate| {
+            allowed.includes(candidate) && formats.iter().any(|name| name == candidate)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_read_image(
+    clipboard: &ClipboardContext,
+    candidates: &[&str],
+) -> Result<CapturedClipboard> {
+    let mut last_error = None;
+    for format in candidates {
+        match clipboard
+            .get_buffer(format)
+            .map_err(|error| anyhow::anyhow!("读取剪贴板图片失败：{error}"))
+            .and_then(|bytes| {
+                RustImageData::from_bytes(&bytes)
+                    .map_err(|error| anyhow::anyhow!("解析剪贴板图片失败：{error}"))
+            })
+            .and_then(encode_captured_image)
+        {
+            Ok(captured) => return Ok(captured),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("读取剪贴板图片失败")))
+}
+
 #[cfg(target_os = "linux")]
 fn linux_text(
     clipboard: &ClipboardContext,
-    formats: Option<&[String]>,
+    formats: &[String],
     allowed: &CaptureFormatPreference,
 ) -> Result<Option<String>> {
-    let fetched;
-    let formats = match formats {
-        Some(formats) => formats,
-        None => {
-            fetched = clipboard
-                .available_formats()
-                .map_err(|error| anyhow::anyhow!("读取文本格式失败：{error}"))?;
-            &fetched
-        }
-    };
     // Wayland offers are unordered. Prefer canonical names and request the exact spelling.
     let mut text_formats = formats
         .iter()

@@ -50,6 +50,7 @@ windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
+image = { workspace = true, features = ["bmp"] }
 async-io = "2.6"
 futures-lite = "2.7"
 wl-clipboard-rs = "0.9.5"
