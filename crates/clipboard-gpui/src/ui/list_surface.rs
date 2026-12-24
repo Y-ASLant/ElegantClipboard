@@ -116,19 +116,23 @@ impl Render for ListSurface {
                     drop(layout);
                     view.render_todos(cx).into_any_element()
                 } else {
-                    let request = if view.card_drag_active(cx) {
-                        view.drag_source_id().zip(view.drop_target)
-                    } else if view.reorder_pending {
-                        view.drag_motion.request
-                    } else {
-                        None
-                    };
-                    view.drag_motion.update(
-                        request,
-                        |id| view.history.item_index(id),
-                        &view.row_offsets,
-                    );
-                    view.render_history_list(history_empty_state(view, cx), cx)
+                    if view.display.value.layout_mode
+                        == clipboard_core::preferences::HistoryLayoutMode::List
+                    {
+                        let request = if view.card_drag_active(cx) {
+                            view.drag_source_id().zip(view.drop_target)
+                        } else if view.reorder_pending {
+                            view.drag_motion.request
+                        } else {
+                            None
+                        };
+                        view.drag_motion.update(
+                            request,
+                            |id| view.history.item_index(id),
+                            &view.row_offsets,
+                        );
+                    }
+                    view.render_history_list(history_empty_state(view, cx), window, cx)
                         .into_any_element()
                 }
             })

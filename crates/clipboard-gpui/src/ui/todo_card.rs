@@ -332,18 +332,12 @@ impl ClipboardView {
                 self.drag_motion.progress.clone(),
                 cx,
             )
-        } else if let Some(offset) = self.todo_move_offsets.get(&id).copied() {
-            visual::reflow(
-                div().child(row),
-                offset,
-                format!("todo-move-{}-{id}", self.todo_motion_revision),
-                cx,
-            )
         } else {
             row
         };
-        if let Some((section, count)) = header {
-            // It shares a virtual-list slot with the first card but not its transform.
+        let item = if let Some((section, count)) = header {
+            // Completion reflow includes the section header, so the header and
+            // its first card keep the same transform during a status move.
             div()
                 .flex()
                 .flex_col()
@@ -360,6 +354,16 @@ impl ClipboardView {
                 .into_any_element()
         } else {
             row
+        };
+        if let Some(offset) = self.todo_move_offsets.get(&id).copied() {
+            visual::reflow(
+                item,
+                offset,
+                format!("todo-move-{}-{id}", self.todo_motion_revision),
+                cx,
+            )
+        } else {
+            item
         }
     }
 
@@ -424,7 +428,7 @@ impl ClipboardView {
                             this.todo_drop_target = None;
                             this.todo_move_offsets.clear();
                             this.drag_motion.hovered = None;
-                            this.start_card_drag_scroll(cx);
+                            this.start_card_drag_scroll(window, cx);
                             preview.native_preview = this.begin_card_drag(
                                 external_drag::CardDrag::Todo(Rc::new(drag.clone())),
                                 offset,

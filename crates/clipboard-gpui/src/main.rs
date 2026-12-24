@@ -6,6 +6,7 @@ mod design_system;
 mod diagnostics;
 mod fonts;
 mod links_core;
+mod motion;
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
 mod native;

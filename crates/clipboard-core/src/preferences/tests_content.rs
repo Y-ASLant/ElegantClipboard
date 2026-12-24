@@ -98,6 +98,8 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
             url: false,
             other: false,
         },
+        layout_mode: HistoryLayoutMode::Masonry,
+        masonry_columns: 3,
         card_density: CardDensity::Compact,
         card_max_lines: 5,
         pin_marker_style: PinMarkerStyle::SideBars,

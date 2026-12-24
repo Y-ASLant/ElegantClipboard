@@ -52,6 +52,7 @@ pub fn control_shadow() -> Vec<BoxShadow> {
 }
 
 pub const PAGE_PADDING: f32 = 10.;
+pub const LIST_CHROME_GAP: f32 = PAGE_PADDING - 2.;
 pub fn card_padding(density: CardDensity) -> f32 {
     match density {
         CardDensity::Compact => SPACE_2,
@@ -69,7 +70,11 @@ pub const FILE_THUMBNAIL_HEIGHT: f32 = 36.;
 pub const DAILY_CHART_HEIGHT: f32 = 152.;
 
 pub fn history_body_width(viewport: Pixels, density: CardDensity) -> Pixels {
-    (viewport - px(2. * (PAGE_PADDING + BORDER_WIDTH + card_padding(density)))).max(px(1.))
+    history_card_body_width((viewport - px(2. * PAGE_PADDING)).max(px(1.)), density)
+}
+
+pub fn history_card_body_width(card_width: Pixels, density: CardDensity) -> Pixels {
+    (card_width - px(2. * (BORDER_WIDTH + card_padding(density)))).max(px(1.))
 }
 
 pub fn row_height_for_body(density: CardDensity, body_height: f32) -> f32 {
@@ -237,23 +242,47 @@ pub fn reveal(element: Div, id: impl Into<ElementId>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn reflow(element: Div, offset: f32, id: impl Into<ElementId>, cx: &App) -> AnyElement {
+pub fn reflow(
+    element: impl IntoElement,
+    offset: f32,
+    id: impl Into<ElementId>,
+    cx: &App,
+) -> AnyElement {
     if cx.reduce_motion() {
         return element.into_any_element();
     }
     let easing = cx.theme().motion.easing_move.clone();
-    RowTranslation::new(element)
+    RowTranslation::new(element.into_any_element())
         .with_animation(
             id,
             Animation::new(DRAG_MOTION_DURATION)
                 .with_easing(move |progress| easing.sample(progress)),
             move |mut element, progress| {
-                element.from = offset * (1. - progress);
+                element.from = point(0., offset * (1. - progress));
                 element.to = element.from;
                 element
             },
         )
         .into_any_element()
+}
+
+pub fn drag_yield_2d(
+    element: impl IntoElement,
+    from: Point<f32>,
+    to: Point<f32>,
+    started: Option<Instant>,
+    progress: Rc<DragProgress>,
+    cx: &App,
+) -> AnyElement {
+    let mut translated = RowTranslation::new(element);
+    translated.from = from;
+    translated.to = to;
+    translated.started = started;
+    translated.progress = Some(progress);
+    if !crate::design_system::motion_enabled(cx) {
+        translated.started = None;
+    }
+    translated.into_any_element()
 }
 
 #[derive(Default)]
@@ -286,33 +315,32 @@ pub fn drag_yield(
     progress: Rc<DragProgress>,
     cx: &App,
 ) -> AnyElement {
-    let mut translated = RowTranslation::new(element);
-    translated.from = from;
-    translated.to = to;
-    translated.started = started;
-    translated.progress = Some(progress);
-    if !crate::design_system::motion_enabled(cx) {
-        translated.started = None;
-    }
-    translated.into_any_element()
+    drag_yield_2d(
+        element,
+        point(0., from),
+        point(0., to),
+        started,
+        progress,
+        cx,
+    )
 }
 
 // The virtual list owns the row's layout origin. Translate only its child during
 // prepaint so drawing and hitboxes move together without changing Taffy geometry.
 struct RowTranslation {
     child: AnyElement,
-    from: f32,
-    to: f32,
+    from: Point<f32>,
+    to: Point<f32>,
     started: Option<Instant>,
     progress: Option<Rc<DragProgress>>,
 }
 
 impl RowTranslation {
-    fn new(child: Div) -> Self {
+    fn new(child: impl IntoElement) -> Self {
         Self {
             child: child.into_any_element(),
-            from: 0.,
-            to: 0.,
+            from: point(0., 0.),
+            to: point(0., 0.),
             started: None,
             progress: None,
         }
@@ -371,8 +399,11 @@ impl Element for RowTranslation {
         } else {
             sample()
         };
-        let offset = self.from + (self.to - self.from) * progress;
-        window.with_element_offset(point(px(0.), px(offset)), |window| {
+        let offset = point(
+            self.from.x + (self.to.x - self.from.x) * progress,
+            self.from.y + (self.to.y - self.from.y) * progress,
+        );
+        window.with_element_offset(point(px(offset.x), px(offset.y)), |window| {
             self.child.prepaint(window, cx);
         });
         if progress < 1. && self.from != self.to {
@@ -469,7 +500,10 @@ mod color_transition_tests {
 
 #[cfg(test)]
 mod card_height_tests {
-    use super::{CardDensity, FILE_THUMBNAIL_HEIGHT, row_height, row_height_for_body};
+    use super::{
+        CardDensity, FILE_THUMBNAIL_HEIGHT, PAGE_PADDING, history_body_width,
+        history_card_body_width, px, row_height, row_height_for_body,
+    };
 
     #[test]
     fn unused_preview_lines_do_not_stretch_the_card() {
@@ -477,6 +511,15 @@ mod card_height_tests {
         assert!(row_height(density, 1) < row_height(density, 2));
         assert!(row_height(density, 2) < row_height(density, 3));
         assert!(row_height_for_body(density, FILE_THUMBNAIL_HEIGHT) < row_height(density, 3));
+    }
+    #[test]
+    fn viewport_and_card_body_widths_share_the_same_surface_chrome() {
+        let density = CardDensity::Standard;
+        let card_width = px(320.);
+        assert_eq!(
+            history_body_width(card_width + px(2. * PAGE_PADDING), density),
+            history_card_body_width(card_width, density)
+        );
     }
 }
 
