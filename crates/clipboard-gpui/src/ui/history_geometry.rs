@@ -89,7 +89,7 @@ struct Metrics {
     width: Pixels,
     masonry: Option<history_masonry::Columns>,
     pin_inset: Pixels,
-    action_space: f32,
+    extra_bottom_padding: f32,
     density: CardDensity,
     max_lines: u8,
     family: SharedString,
@@ -118,7 +118,7 @@ impl Metrics {
             scale_factor: window.scale_factor(),
             width,
             masonry,
-            action_space: ActionPosition::new(display, width).reserved_height(display),
+            extra_bottom_padding: ActionPosition::new(display, width).extra_bottom_padding(),
             pin_inset: (drag_visual::pin_marker_clearance(display.pin_marker_style, cx)
                 - px(visual::card_padding(density)))
             .max(px(0.)),
@@ -147,7 +147,7 @@ impl Metrics {
     fn row_height(&self, body: f32) -> Pixels {
         px(visual::row_height_for_body(
             self.density,
-            body + self.action_space,
+            body + self.extra_bottom_padding,
         ))
     }
 }
@@ -649,7 +649,7 @@ mod tests {
             width: visual::history_body_width(px(320.), density),
             masonry: None,
             pin_inset: px(15.),
-            action_space: 0.,
+            extra_bottom_padding: 0.,
             density,
             max_lines: 2,
             family: "".into(),

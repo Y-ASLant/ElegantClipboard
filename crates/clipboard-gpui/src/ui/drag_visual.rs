@@ -403,8 +403,9 @@ impl HistoryCardSnapshot {
         let pin_inset = pin
             .as_ref()
             .map_or(px(0.), |pin| (pin.clearance(cx) - px(padding)).max(px(0.)));
-        let actions = width.map(|width| ActionPosition::new(self.display, width));
-        let reserved = actions.map_or(0., |position| position.reserved_height(self.display));
+        let extra_bottom_padding = width.map_or(0., |width| {
+            ActionPosition::new(self.display, width).extra_bottom_padding()
+        });
         let title = self.content_text(self.display.card_max_lines, cx);
         let body = div()
             .min_w_0()
@@ -436,13 +437,7 @@ impl HistoryCardSnapshot {
             .h_full()
             .group("")
             .p(px(padding))
-            .when(reserved > 0., |card| {
-                if actions == Some(ActionPosition::TopRight) {
-                    card.pt(px(padding + reserved))
-                } else {
-                    card.pb(px(padding + reserved))
-                }
-            })
+            .pb(px(padding + extra_bottom_padding))
             .rounded(crate::card_radius::card_radius(cx))
             .when(translated, |card| card.rounded_b(px(0.)))
             .overflow_hidden()

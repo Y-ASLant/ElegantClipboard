@@ -24,10 +24,9 @@ impl ActionPosition {
         }
     }
 
-    // On the narrowest cards even two actions would cover the summary.
-    // Reserve the separate strip independently of hover/keyboard visibility.
-    pub(super) fn reserved_height(self, display: DisplayPreference) -> f32 {
-        if display.layout_mode == HistoryLayoutMode::Masonry && self != Self::Footer {
+    // Only the narrow bottom bar needs its own row to keep the source filter clickable.
+    pub(super) fn extra_bottom_padding(self) -> f32 {
+        if self == Self::BottomRight {
             visual::CONTROL_HEIGHT_COMPACT
         } else {
             0.
@@ -426,13 +425,16 @@ mod tests {
                             } else {
                                 if position == CardActionBarPosition::TopRight {
                                     assert!(bar.right >= pin);
+                                    assert_eq!(bar.position.extra_bottom_padding(), 0.);
+                                } else {
+                                    assert!(
+                                        bar.position.extra_bottom_padding()
+                                            >= f32::from(bar.button)
+                                    );
                                 }
                                 assert!(
                                     bar.overlay_width() + bar.right + bar.inset
                                         <= card - px(2. * visual::BORDER_WIDTH)
-                                );
-                                assert!(
-                                    bar.position.reserved_height(display) >= f32::from(bar.button)
                                 );
                             }
                         }
