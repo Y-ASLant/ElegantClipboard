@@ -119,16 +119,43 @@ pub(super) fn read_paste_snapshot(
 ) -> Result<ClipboardSnapshot> {
     // Before per-format history filtering, temporary paste snapshots could use any
     // standard Linux text target when text was enabled. Keep that local to restoration.
-    if !allowed.all && allowed.allows_text() {
-        allowed.names.extend(
-            [
-                "UTF8_STRING",
-                "text/plain;charset=utf-8",
-                "text/plain",
-                "STRING",
-            ]
-            .map(String::from),
-        );
+    if !allowed.all {
+        if allowed.allows_text() {
+            allowed.names.extend(
+                [
+                    "UTF8_STRING",
+                    "text/plain;charset=utf-8",
+                    "text/plain",
+                    "STRING",
+                ]
+                .map(String::from),
+            );
+        }
+        if allowed.allows_html() {
+            allowed
+                .names
+                .extend(["text/html", "text/html;charset=utf-8"].map(String::from));
+        }
+        if allowed.allows_rtf() {
+            allowed
+                .names
+                .extend(["text/rtf", "application/rtf", "text/richtext"].map(String::from));
+        }
+        if allowed.allows_image() {
+            allowed
+                .names
+                .extend(["image/png", "image/jpeg", "image/bmp"].map(String::from));
+        }
+        if allowed.allows_files() {
+            allowed.names.extend(
+                [
+                    "text/uri-list",
+                    "x-special/gnome-copied-files",
+                    "x-special/nautilus-clipboard",
+                ]
+                .map(String::from),
+            );
+        }
     }
     read_clipboard(clipboard, &allowed)
 }
@@ -211,7 +238,12 @@ pub(super) fn read_current_capture(
         && formats.iter().any(|name| {
             matches!(
                 name.as_str(),
-                "image/png" | "image/tiff" | "image/bmp" | "public.png" | "public.tiff"
+                "image/png"
+                    | "image/jpeg"
+                    | "image/tiff"
+                    | "image/bmp"
+                    | "public.png"
+                    | "public.tiff"
             )
         });
     Ok((content, formats, undecidable))
@@ -329,5 +361,111 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
     );
     copy::clear(ClipboardType::Regular, Seat::All)?;
     assert_eq!(current_sequence(&clipboard)?, empty);
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires a private headless Sway session"]
+fn wayland_multi_format_capture() -> Result<()> {
+    use crate::sequence::new_clipboard;
+    use wl_clipboard_rs::copy::{self, ClipboardType, MimeSource, MimeType, Options, Seat, Source};
+
+    assert_eq!(
+        std::env::var("ELEGANT_WAYLAND_TEST_SERVER").as_deref(),
+        Ok("private-sway")
+    );
+    assert!(std::env::var_os("DISPLAY").is_none());
+    let clipboard = new_clipboard()?;
+    assert!(matches!(clipboard, ClipboardContext::Wayland(_)));
+    let allowed = CaptureFormatPreference::default();
+
+    // Parameterized UTF-8 HTML MIME (e.g. Chromium/Firefox on Wayland)
+    let html = "<p>Wayland 富文本</p>";
+    let mut html_opts = Options::new();
+    html_opts.omit_additional_text_mime_types(true);
+    html_opts.copy(
+        Source::Bytes(html.as_bytes().into()),
+        MimeType::Specific("text/html; charset=UTF-8".into()),
+    )?;
+    assert!(matches!(
+        read_clipboard(&clipboard, &allowed)?.content,
+        Some(CapturedClipboard::Rich {
+            html: Some(value),
+            rtf: None,
+            text: None,
+        }) if value == html
+    ));
+    let no_html = CaptureFormatPreference {
+        all: false,
+        names: vec!["UTF8_STRING".into()],
+    };
+    assert!(read_clipboard(&clipboard, &no_html)?.content.is_none());
+
+    // application/rtf and text/richtext
+    let rtf = b"{\\rtf1\\ansi Wayland RTF}";
+    let mut rtf_opts = Options::new();
+    rtf_opts.omit_additional_text_mime_types(true);
+    rtf_opts.copy(
+        Source::Bytes(rtf.as_slice().into()),
+        MimeType::Specific("application/rtf".into()),
+    )?;
+    let rtf_snapshot = read_clipboard(&clipboard, &allowed)?;
+    assert!(matches!(
+        rtf_snapshot.content,
+        Some(CapturedClipboard::Rich {
+            html: None,
+            rtf: Some(value),
+            text: None,
+        }) if value == rtf
+    ));
+    assert!(
+        rtf_snapshot
+            .extra
+            .iter()
+            .any(|extra| extra.name == "application/rtf" && extra.data == rtf)
+    );
+
+    // Non-PNG image (1x1 24-bit BMP) decoded and normalized to PNG
+    let bmp: [u8; 58] = [
+        0x42, 0x4D, 0x3A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00, 0x28,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x18, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x13, 0x0B, 0x00, 0x00, 0x13, 0x0B, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00,
+    ];
+    let mut img_opts = Options::new();
+    img_opts.omit_additional_text_mime_types(true);
+    img_opts.copy(
+        Source::Bytes(bmp.as_slice().into()),
+        MimeType::Specific("image/bmp".into()),
+    )?;
+    assert!(matches!(
+        read_clipboard(&clipboard, &allowed)?.content,
+        Some(CapturedClipboard::Image {
+            width: 1,
+            height: 1,
+            ref png,
+        }) if png.starts_with(b"\x89PNG")
+    ));
+
+    // GNOME/Nautilus file copy fallback even when text/uri-list is empty
+    let mut file_opts = Options::new();
+    file_opts.omit_additional_text_mime_types(true);
+    file_opts.copy_multi(vec![
+        MimeSource {
+            source: Source::Bytes(Box::default()),
+            mime_type: MimeType::Specific("text/uri-list".into()),
+        },
+        MimeSource {
+            source: Source::Bytes(b"copy\nfile:///tmp/wayland%20file.txt\n".as_slice().into()),
+            mime_type: MimeType::Specific("x-special/gnome-copied-files".into()),
+        },
+    ])?;
+    assert!(matches!(
+        read_clipboard(&clipboard, &allowed)?.content,
+        Some(CapturedClipboard::Files(ref paths)) if paths == &["/tmp/wayland file.txt"]
+    ));
+
+    copy::clear(ClipboardType::Regular, Seat::All)?;
     Ok(())
 }

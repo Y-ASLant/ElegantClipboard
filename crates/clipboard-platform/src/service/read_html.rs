@@ -1,4 +1,6 @@
+#[cfg(any(not(target_os = "linux"), test))]
 use anyhow::Result;
+#[cfg(not(target_os = "linux"))]
 use clipboard_rs::{Clipboard, ClipboardContext};
 
 /// HTML body from the clipboard, plus CF_HTML `SourceURL` when the header has one.
@@ -7,6 +9,7 @@ pub(crate) struct HtmlCapture {
     pub source_url: Option<String>,
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn read_html(clipboard: &ClipboardContext) -> Result<HtmlCapture> {
     #[cfg(windows)]
     {

@@ -87,7 +87,12 @@ impl ClipboardView {
                 #[cfg(target_os = "linux")]
                 native_window::show_without_activation(window);
             }
-            let result = position::position_window(window, self.window_position.value);
+            let result =
+                if crate::capabilities::positioning_unavailable_reason(self.language).is_some() {
+                    Ok(false)
+                } else {
+                    position::position_window(window, self.window_position.value)
+                };
             self.finish_show_window(result, window, cx);
         }
     }
