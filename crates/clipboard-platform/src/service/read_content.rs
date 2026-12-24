@@ -255,23 +255,31 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
             &fetched
         }
     };
-    // Keep the offered spelling for the data-control request, including MIME whitespace.
-    for preferred in [
-        "UTF8_STRING",
-        "text/plain;charset=utf-8",
-        "text/plain",
-        "STRING",
-    ] {
-        let Some(format) = formats.iter().find(|name| {
-            *name == preferred
-                || (preferred == "text/plain;charset=utf-8"
-                    && name.split_once(';').is_some_and(|(mime, parameter)| {
+    // Wayland offers are unordered. Prefer canonical names and request the exact spelling.
+    let mut text_formats = formats
+        .iter()
+        .filter_map(|name| {
+            let priority = match name.as_str() {
+                "UTF8_STRING" => 0,
+                "text/plain;charset=utf-8" => 1,
+                "text/plain;charset=UTF-8" => 2,
+                "text/plain" => 4,
+                "STRING" => 5,
+                other
+                    if other.split_once(';').is_some_and(|(mime, parameter)| {
                         mime.trim().eq_ignore_ascii_case("text/plain")
                             && parameter.trim().eq_ignore_ascii_case("charset=utf-8")
-                    }))
-        }) else {
-            continue;
-        };
+                    }) =>
+                {
+                    3
+                }
+                _ => return None,
+            };
+            Some((priority, name))
+        })
+        .collect::<Vec<_>>();
+    text_formats.sort_unstable();
+    for (_, format) in text_formats {
         let bytes = clipboard
             .get_buffer(format)
             .map_err(|error| anyhow::anyhow!("读取剪贴板文本失败：{error}"))?;
@@ -284,7 +292,9 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
             String::from_utf8(bytes)
                 .map_err(|error| anyhow::anyhow!("剪贴板文本不是 UTF-8：{error}"))?
         };
-        return Ok((!text.is_empty()).then_some(text));
+        if !text.is_empty() {
+            return Ok(Some(text));
+        }
     }
     Ok(None)
 }

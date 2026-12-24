@@ -214,7 +214,7 @@ mod tests {
 #[ignore = "requires a private headless Sway session"]
 fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
     use crate::sequence::{current_sequence, new_clipboard};
-    use wl_clipboard_rs::copy::{self, ClipboardType, MimeType, Options, Seat, Source};
+    use wl_clipboard_rs::copy::{self, ClipboardType, MimeSource, MimeType, Options, Seat, Source};
 
     // This test replaces the private compositor's clipboard.
     assert_eq!(
@@ -238,6 +238,22 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
         MimeType::Specific("text/plain; charset=UTF-8".into()),
     )?;
     assert_ne!(current_sequence(&clipboard)?, empty);
+    assert!(matches!(
+        read_clipboard(&clipboard, &allowed)?.content,
+        Some(CapturedClipboard::Text(value)) if value == text
+    ));
+    let mut aliases = Options::new();
+    aliases.omit_additional_text_mime_types(true);
+    aliases.copy_multi(vec![
+        MimeSource {
+            source: Source::Bytes(Box::default()),
+            mime_type: MimeType::Specific("text/plain;charset=utf-8".into()),
+        },
+        MimeSource {
+            source: Source::Bytes(text.as_bytes().into()),
+            mime_type: MimeType::Specific("text/plain;charset=UTF-8".into()),
+        },
+    ])?;
     assert!(matches!(
         read_clipboard(&clipboard, &allowed)?.content,
         Some(CapturedClipboard::Text(value)) if value == text
