@@ -44,7 +44,8 @@ cargo run -p ElegantClipboard --locked
 | `clipboard-platform/src/` | `drag_content.rs` 准备外拖数据；`windows/`、`macos/`、`linux/` 封装系统能力，`unix/` 共享剪贴板读写。 |
 | `clipboard-gpui/src/` | `main.rs` 按目标分派原生窗口；`tray.rs` 处理托盘，`state.rs` 管理历史，`design_system.rs`、`visual.rs` 管理样式。 |
 | `clipboard-gpui/src/ui/` | `startup`、`view_init`、`events` 管理生命周期；`history_*`、`todo_*`、`settings_*` 分别负责列表、待办和设置。 |
-| `gpui-kit-013-bridge/` | 临时把仍约束 gpui-kit 0.13 的 Markdown 编辑器转发到应用使用的 gpui-kit 1.0（复用全部 API 与编辑器所需特性）；上游兼容后移除。 |
+
+桌面界面使用 GPUI Kit 1.1 和官方 GPUI 0.3.0 后端。Markdown 编辑器 0.7 直接依赖 Kit 1.x，与应用共用同一套组件和运行时，无需本地补丁。
 
 - Rust 文件不设固定物理行数上限。源码边界按职责划分，避免让单个模块同时承担协议、状态、渲染和系统调用；[check-source-size.ps1](../scripts/check-source-size.ps1) 仅统计源码规模，不阻断构建。
 - 按职责划分协议、状态、渲染和系统调用。禁止按行数编号分片、用 `include!` 规避模块边界、只挪测试凑行数或为拆分扩大公共 API。

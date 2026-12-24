@@ -12,8 +12,8 @@ async-channel.workspace = true
 clipboard-platform = { path = "../clipboard-platform" }
 chrono.workspace = true
 gpui-kit.workspace = true
-gpui-kit-markdown-editor = { version = "0.6.0", default-features = false }
-htmd = "0.7.0"
+gpui-kit-markdown-editor = { version = "0.7.0", default-features = false }
+htmd = "0.8.1"
 indexmap = "2"
 directories.workspace = true
 raw-window-handle.workspace = true
