@@ -73,7 +73,7 @@ impl History {
         }
         let hash = hasher.finalize().to_hex().to_string();
         if self.dedup_allows_reuse() {
-            if let Some(id) = self.repo.touch_by_hash(&hash, None)? {
+            if let Some(id) = self.repo.touch_by_hash(&hash, None, text)? {
                 return Ok(id);
             }
             // 同文合并：默认分组内已有相同纯文本的条目时并入而不新建。

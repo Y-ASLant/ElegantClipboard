@@ -280,8 +280,8 @@ impl History {
 
 fn checked_content<'a>(title: &'a str, text: &'a str) -> Result<(&'a str, &'a str)> {
     let title = title.trim();
-    let text = text.trim();
-    if title.is_empty() && text.is_empty() {
+    // Markdown indentation and trailing spaces are significant, including on reminder-only edits.
+    if title.is_empty() && text.trim().is_empty() {
         bail!("请填写待办标题或正文");
     }
     if title.contains(['\r', '\n']) {

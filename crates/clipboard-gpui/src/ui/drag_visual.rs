@@ -2,6 +2,7 @@ mod metadata;
 mod motion;
 
 use super::*;
+use super::{history_geometry::MediaLayout, row_actions::ActionPosition};
 
 use clipboard_core::preferences::PinMarkerStyle;
 
@@ -256,15 +257,9 @@ pub(super) enum CardSurface<'a> {
 }
 
 impl HistoryCardSnapshot {
-    fn media_visual(&self, preview: bool, cx: &App) -> Div {
+    fn media_visual(&self, preview: bool, media: MediaLayout, cx: &App) -> Div {
         let is_image = self.is_image;
         let show_file_icon = self.is_files && self.thumbnail_path.is_none();
-        let (thumbnail_width, thumbnail_height) = if is_image {
-            visual::thumbnail_size(self.display.card_density)
-        } else {
-            (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT)
-        };
-        let visual_height = thumbnail_height;
         let image_unavailable = tr(self.language, "无法显示", "Cannot display");
         let image_unavailable_color = cx.theme().muted_foreground;
         let unavailable = move || {
@@ -275,7 +270,7 @@ impl HistoryCardSnapshot {
                 .justify_center()
                 .text_size(px(visual::TEXT_SMALL))
                 .text_color(image_unavailable_color)
-                .child(image_unavailable)
+                .child(div().min_w_0().truncate().child(image_unavailable))
         };
         let icon_color = if self.file_warning {
             cx.theme().danger
@@ -283,8 +278,8 @@ impl HistoryCardSnapshot {
             cx.theme().primary
         };
         div()
-            .w(px(thumbnail_width))
-            .h(px(visual_height))
+            .w(px(media.width))
+            .h(px(media.height))
             .flex_none()
             .rounded(crate::card_radius::card_radius(cx))
             .overflow_hidden()
@@ -320,7 +315,7 @@ impl HistoryCardSnapshot {
                         .size_full()
                         // GPUI otherwise uses the source ratio for block layout,
                         // enlarging portrait bounds before Contain is applied.
-                        .aspect_ratio(thumbnail_width / visual_height)
+                        .aspect_ratio(media.width / media.height)
                         .object_fit(ObjectFit::Contain)
                         .with_fallback(move || unavailable().into_any_element()),
                 )
@@ -362,6 +357,15 @@ impl HistoryCardSnapshot {
     }
 
     pub(super) fn surface(&self, surface: CardSurface<'_>, cx: &App) -> Div {
+        self.surface_at_width(None, surface, cx)
+    }
+
+    pub(super) fn surface_at_width(
+        &self,
+        width: Option<Pixels>,
+        surface: CardSurface<'_>,
+        cx: &App,
+    ) -> Div {
         let preview = matches!(surface, CardSurface::Drag(_));
         let translated = matches!(
             surface,
@@ -396,6 +400,11 @@ impl HistoryCardSnapshot {
         let pin = self
             .is_pinned
             .then(|| PinMarker::new(self.display.pin_marker_style, cx));
+        let pin_inset = pin
+            .as_ref()
+            .map_or(px(0.), |pin| (pin.clearance(cx) - px(padding)).max(px(0.)));
+        let actions = width.map(|width| ActionPosition::new(self.display, width));
+        let reserved = actions.map_or(0., |position| position.reserved_height(self.display));
         let title = self.content_text(self.display.card_max_lines, cx);
         let body = div()
             .min_w_0()
@@ -406,9 +415,20 @@ impl HistoryCardSnapshot {
         // The summary stays on its own row. Beside a thumbnail it wraps mid-token
         // ("今天 20" / "24 · 文件") once the source name takes the remaining width.
         let body = if media_layout {
-            body.gap(px(visual::SPACE_3))
-                .child(self.media_visual(preview, cx))
-                .child(title.flex_1().overflow_hidden())
+            let available = width.map_or(px(f32::MAX), |width| (width - pin_inset).max(px(1.)));
+            let media = MediaLayout::new(available, self.display.card_density, self.is_image);
+            let body = if media.stacked {
+                body.flex_col().gap(px(visual::SPACE_1))
+            } else {
+                body.gap(px(visual::SPACE_3))
+            };
+            let title = if media.stacked {
+                title.w_full()
+            } else {
+                title.flex_1()
+            };
+            body.child(self.media_visual(preview, media, cx))
+                .child(title.overflow_hidden())
         } else {
             body.flex_1().child(title.flex_1())
         };
@@ -416,6 +436,13 @@ impl HistoryCardSnapshot {
             .h_full()
             .group("")
             .p(px(padding))
+            .when(reserved > 0., |card| {
+                if actions == Some(ActionPosition::TopRight) {
+                    card.pt(px(padding + reserved))
+                } else {
+                    card.pb(px(padding + reserved))
+                }
+            })
             .rounded(crate::card_radius::card_radius(cx))
             .when(translated, |card| card.rounded_b(px(0.)))
             .overflow_hidden()
@@ -426,10 +453,8 @@ impl HistoryCardSnapshot {
             .flex()
             .flex_col()
             .gap(px(spacing))
-            .child(body.when_some(pin.as_ref(), |body, pin| {
-                body.pr((pin.clearance(cx) - px(padding)).max(px(0.)))
-            }))
-            .child(self.metadata_row(surface, cx))
+            .child(body.pr(pin_inset))
+            .child(self.metadata_row(width, surface, cx))
             .when_some(pin, |card, pin| pin.decorate(card, self.language, cx))
     }
 }
@@ -475,8 +500,14 @@ impl HistoryDrag {
             .hovered
             .get()
             .then(|| favorite_drop::release_hint(self.card.language, self.favorite_only));
-        drag_card(self.size(), self.card.display.card_density, cx)
-            .child(self.card.surface(CardSurface::Drag(drop_hint), cx))
+        let dimensions = self.size();
+        let density = self.card.display.card_density;
+        let width = visual::history_body_width(dimensions.width, density);
+        drag_card(dimensions, density, cx)
+            .child(
+                self.card
+                    .surface_at_width(Some(width), CardSurface::Drag(drop_hint), cx),
+            )
             .into_any_element()
     }
 }

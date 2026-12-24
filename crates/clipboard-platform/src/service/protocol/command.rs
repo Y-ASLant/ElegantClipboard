@@ -26,6 +26,12 @@ pub enum Command {
         offset: i64,
         generation: u64,
     },
+    /// Switch to the group's unfiltered timeline and load the page containing this ID.
+    LocateInTimeline {
+        id: i64,
+        group_id: Option<i64>,
+        generation: u64,
+    },
     /// 来源列表的请求代次独立于当前历史分页。
     HistorySources {
         search: String,
@@ -326,7 +332,9 @@ impl Command {
             | Self::CaptureFiles(_)
             | Self::CaptureImage { .. }
             | Self::ObservedCapture { .. } => None,
-            Self::Query { generation, .. } => Some(FailureKind::Query(*generation)),
+            Self::Query { generation, .. } | Self::LocateInTimeline { generation, .. } => {
+                Some(FailureKind::Query(*generation))
+            }
             Self::Copy {
                 purpose: CopyPurpose::Paste { request_id },
                 ..

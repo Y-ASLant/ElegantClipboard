@@ -257,6 +257,35 @@ fn reselecting_a_source_retries_a_failed_switch_without_reloading_valid_rows() {
 }
 
 #[test]
+fn reopening_during_reset_cannot_select_the_old_favorite_in_the_new_timeline() {
+    let mut state = HistoryState::default();
+    let favorites = state.set_favorite_filter(true).unwrap().generation();
+    state.apply(vec![paging_item(3)], 1, 0, false, favorites);
+    let all = state.reset_filters().generation();
+    assert_eq!(state.select_index(0), None);
+    assert_eq!(state.select_relative(1), None);
+    state.apply(vec![paging_item(7), paging_item(3)], 2, 0, false, all);
+    assert_eq!(state.selected, Some(7));
+    assert_eq!(state.select_relative(1), Some(1));
+    assert_eq!(state.selected, Some(3));
+}
+
+#[test]
+fn timeline_target_can_land_beyond_the_cached_all_window() {
+    let mut state = HistoryState::default();
+    state.apply(vec![paging_item(1)], 2048, 0, false, 0);
+    let favorites = state.set_favorite_filter(true).unwrap().generation();
+    state.apply(vec![paging_item(2)], 1, 0, false, favorites);
+    let timeline = state.begin_timeline().generation();
+    assert!(state.loading);
+    let offset = 6 * clipboard_core::HISTORY_PAGE_ROWS;
+    assert!(state.apply(vec![paging_item(2)], 2048, offset, false, timeline));
+    assert_eq!(state.item_index(2), Some(offset));
+    assert_eq!(state.selected, Some(2));
+    assert!(state.items.wants_page(offset));
+}
+
+#[test]
 fn locating_a_filtered_favorite_never_restores_the_source_only_timeline() {
     let mut state = HistoryState::default();
     super::settle(state.set_group(Some(3)));

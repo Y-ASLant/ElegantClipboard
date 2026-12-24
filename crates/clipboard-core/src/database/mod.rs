@@ -15,12 +15,16 @@ pub use schema::*;
 
 #[cfg(test)]
 pub(crate) const V1_2_10_SCHEMA: &str = include_str!("v1_2_10.sql");
+#[cfg(test)]
+pub(crate) const V2_BETA_8_SCHEMA: &str = include_str!("v2_beta_8.sql");
 
 use parking_lot::Mutex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::info;
+
+const ENABLE_MMAP: &str = "PRAGMA mmap_size = 268435456;";
 
 /// 数据库管理器（读写分离）
 #[derive(Clone)]
@@ -37,13 +41,16 @@ impl Database {
         }
 
         let write_conn = Connection::open(&db_path)?;
-        Self::configure_connection(&write_conn, false)?;
-
-        let read_conn = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        write_conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+              PRAGMA synchronous = NORMAL;
+              PRAGMA cache_size = -64000;
+              PRAGMA temp_store = MEMORY;
+              PRAGMA foreign_keys = ON;",
         )?;
-        Self::configure_connection(&read_conn, true)?;
+        write_conn.execute_batch(ENABLE_MMAP)?;
+        let read_conn = Self::open_reader(&db_path)?;
+        read_conn.execute_batch(ENABLE_MMAP)?;
 
         info!("Database opened at {:?}", db_path);
 
@@ -63,25 +70,17 @@ impl Database {
         &self.db_path
     }
 
-    fn configure_connection(conn: &Connection, read_only: bool) -> Result<(), rusqlite::Error> {
-        if read_only {
-            conn.execute_batch(
-                "PRAGMA query_only = ON;
-                 PRAGMA cache_size = -32000;
-                 PRAGMA temp_store = MEMORY;
-                 PRAGMA mmap_size = 268435456;",
-            )?;
-        } else {
-            conn.execute_batch(
-                "PRAGMA journal_mode = WAL;
-                 PRAGMA synchronous = NORMAL;
-                 PRAGMA cache_size = -64000;
-                 PRAGMA temp_store = MEMORY;
-                 PRAGMA mmap_size = 268435456;
-                 PRAGMA foreign_keys = ON;",
-            )?;
-        }
-        Ok(())
+    fn open_reader(path: &std::path::Path) -> rusqlite::Result<Connection> {
+        let reader = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        reader.execute_batch(
+            "PRAGMA query_only = ON;
+              PRAGMA cache_size = -32000;
+              PRAGMA temp_store = MEMORY;",
+        )?;
+        Ok(reader)
     }
 
     fn init_schema(&self) -> Result<(), rusqlite::Error> {
@@ -148,25 +147,46 @@ impl Database {
         Ok(())
     }
 
-    /// 读写双连接时直接 VACUUM 会拿不到 exclusive lock（Windows 上常见“整理了体积不变”）。
-    /// 先关掉只读连接，checkpoint + VACUUM，再挂回只读连接。
+    /// Windows 上旧读连接的文件映射会阻止文件收缩。先准备好未映射的读连接，
+    /// 成功后再释放旧句柄；整理期间持锁，不让查询重新映射文件。
     pub fn vacuum(&self) -> Result<(), rusqlite::Error> {
         let write = self.write_conn.lock();
         let mut read = self.read_conn.lock();
-        // 释放只读句柄，否则 VACUUM 无法独占文件。
-        *read = Connection::open_in_memory()?;
-        write.execute_batch(
+        *read = Self::open_reader(&self.db_path)?;
+        let vacuum = write.execute_batch(
             "PRAGMA wal_checkpoint(TRUNCATE);
-             VACUUM;
-             PRAGMA wal_checkpoint(TRUNCATE);",
-        )?;
-        let reopened = Connection::open_with_flags(
-            &self.db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        Self::configure_connection(&reopened, true)?;
-        *read = reopened;
+              VACUUM;
+              PRAGMA wal_checkpoint(TRUNCATE);",
+        );
+        let remap = read.execute_batch(ENABLE_MMAP);
+        vacuum?;
+        remap?;
         info!("Database vacuumed");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Database;
+
+    #[test]
+    fn failed_vacuum_and_reader_reopen_keep_existing_history_readable() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Database::new(dir.path().join("clipboard.db"))?;
+        let history = crate::History::new(&db);
+        let id = history.capture("keep this")?.unwrap();
+
+        // SQLite forbids VACUUM inside a transaction.
+        db.write_conn.lock().execute_batch("BEGIN")?;
+        assert!(db.vacuum().is_err());
+        db.write_conn.lock().execute_batch("ROLLBACK")?;
+        assert_eq!(history.text(id)?, "keep this");
+
+        // A read-only open cannot create this file; the active handle must survive.
+        db.db_path = dir.path().join("absent.db");
+        assert!(db.vacuum().is_err());
+        assert_eq!(history.text(id)?, "keep this");
         Ok(())
     }
 }

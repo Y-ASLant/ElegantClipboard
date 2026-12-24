@@ -37,10 +37,10 @@ enum HistoryScrollGeometry<'a> {
 }
 
 impl HistoryScrollGeometry<'_> {
-    fn height(self) -> Pixels {
+    fn height(self, viewport: Pixels) -> Pixels {
         match self {
             Self::List(offsets) => offsets.last().copied().unwrap_or_default(),
-            Self::Masonry(layout) => layout.total_height(),
+            Self::Masonry(layout) => layout.scroll_height(viewport),
         }
     }
 
@@ -71,7 +71,7 @@ impl HistoryAnchor {
     fn capture(geometry: HistoryScrollGeometry<'_>, y: Pixels, viewport: Pixels) -> Self {
         // End can reach the bottom while the last page still contains placeholders.
         // GPUI rounds the scroll limit to hundredths of a logical pixel.
-        if y < px(0.) && viewport > px(0.) && geometry.height() + y <= viewport + px(0.01) {
+        if y < px(0.) && viewport > px(0.) && geometry.height(viewport) + y <= viewport + px(0.01) {
             return Self::Bottom;
         }
         let (index, partial) = geometry.row_at(y);
@@ -79,7 +79,7 @@ impl HistoryAnchor {
     }
 
     fn restore(self, geometry: HistoryScrollGeometry<'_>, viewport: Pixels) -> Pixels {
-        let limit = (geometry.height() - viewport).max(px(0.));
+        let limit = (geometry.height(viewport) - viewport).max(px(0.));
         let Self::Row(index, partial) = self else {
             return -limit;
         };
@@ -442,7 +442,7 @@ impl ClipboardView {
         }
         self.row_search = self.history_search.clone();
         self.reconcile_history_rows(cx);
-        self.finish_locate();
+        self.finish_locate(cx);
     }
 
     pub(super) fn finish_drag_updates(&mut self, cx: &mut Context<Self>) {
@@ -471,7 +471,8 @@ impl ClipboardView {
     }
 
     pub(super) fn history_content_height(&self) -> Pixels {
-        self.history_scroll_geometry().height()
+        self.history_scroll_geometry()
+            .height(self.scroll.bounds().size.height)
     }
 
     pub(super) fn rebuild_rows_keeping_scroll(&mut self) {
@@ -551,15 +552,18 @@ mod tests {
         let mut layout = Layout::default();
         let viewport = px(160.);
         layout.rebuild(&[size(px(0.), px(80.)); 6], columns);
-        let end =
-            HistoryAnchor::capture(HistoryScrollGeometry::Masonry(&layout), px(-80.), viewport);
+        let end = HistoryAnchor::capture(
+            HistoryScrollGeometry::Masonry(&layout),
+            viewport - layout.scroll_height(viewport),
+            viewport,
+        );
 
         let heights = [80., 80., 80., 80., 200., 100.].map(|height| size(px(0.), px(height)));
         layout.rebuild(&heights, columns);
 
         assert_eq!(
             end.restore(HistoryScrollGeometry::Masonry(&layout), viewport),
-            px(-200.)
+            viewport - layout.scroll_height(viewport)
         );
     }
 

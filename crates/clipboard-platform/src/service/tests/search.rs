@@ -6,6 +6,68 @@ use clipboard_core::{
 };
 
 #[test]
+fn locating_a_filtered_favorite_fetches_its_actual_group_page() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = Database::new(directory.path().join("clipboard.db"))?;
+    let history = History::new(&db);
+    let group_id = Some(history.create_group("Timeline")?.id);
+    let page = clipboard_core::HISTORY_PAGE_ROWS as i64;
+    db.write_connection().lock().execute(
+        "WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n < ?1)
+         INSERT INTO clipboard_items
+             (id, content_type, content_hash, semantic_hash, group_id, sort_order, is_pinned, is_favorite)
+         SELECT n, 'text', n, n, ?2, n, n=1, n=4 FROM rows",
+        rusqlite::params![page + 3, group_id],
+    )?;
+    history.capture("outside group")?;
+    drop(history);
+    drop(db);
+    let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
+    next_snapshot(&events, 0);
+    service.send(Command::Query {
+        search: String::new(),
+        favorite_only: true,
+        category: ContentCategory::All,
+        group_id,
+        source_app: None,
+        limit: page,
+        offset: 0,
+        generation: 1,
+    })?;
+    let favorite = next_snapshot(&events, 1);
+    assert_eq!(favorite[0].id, 4);
+    service.send(Command::LocateInTimeline {
+        id: favorite[0].id,
+        group_id,
+        generation: 2,
+    })?;
+    let Event::Snapshot {
+        items,
+        offset,
+        total,
+        generation: 2,
+        ..
+    } = next_event(&events)
+    else {
+        bail!("expected the destination timeline page");
+    };
+    assert_eq!((offset, total), (page, page + 3));
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        [4, 3, 2]
+    );
+
+    service.send(Command::LocateInTimeline {
+        id: 4,
+        group_id: None,
+        generation: 3,
+    })?;
+    let rows = next_snapshot(&events, 3);
+    assert_eq!(rows[0].preview.as_deref(), Some("outside group"));
+    Ok(())
+}
+
+#[test]
 fn source_lookup_preserves_filtered_favorites_paging_and_mutation_scope() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let history = History::open(directory.path().join("clipboard.db"))?;

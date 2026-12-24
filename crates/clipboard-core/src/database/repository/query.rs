@@ -62,6 +62,32 @@ impl ClipboardRepository {
             .optional()
     }
 
+    pub(crate) fn timeline_index(
+        &self,
+        id: i64,
+        group_id: Option<i64>,
+    ) -> rusqlite::Result<Option<i64>> {
+        let options = QueryOptions {
+            group_id,
+            ..Default::default()
+        };
+        let builder = ConditionBuilder::filtered(&options).param(id);
+        // Rank only IDs, using the same index and tie order as the unfiltered list.
+        let sql = format!(
+            "SELECT position FROM (
+                SELECT id, row_number() OVER ({}) - 1 AS position
+                FROM clipboard_items{}{}
+             ) WHERE id = ? LIMIT 1",
+            Self::order_clause(false),
+            Self::order_index(&options),
+            builder.where_clause()
+        );
+        self.read_conn
+            .lock()
+            .query_row(&sql, params_from_iter(&builder.params), |row| row.get(0))
+            .optional()
+    }
+
     /// The planner prefers `idx_clipboard_group` and then sorts. These indexes already
     /// match the list order, so non-search reads name them explicitly.
     fn order_index(options: &QueryOptions) -> &'static str {

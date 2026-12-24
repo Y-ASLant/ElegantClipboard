@@ -335,6 +335,8 @@ fn todo_scroll_anchor(offsets: &[Pixels], scroll_y: Pixels) -> (usize, Pixels) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::todo_motion::{TodoMove, TodoPositions};
+    use super::super::{DragMotionState, DragPlacement};
     use super::{Todo, TodoListLayout, TodoSection, TodoStatus, px, todo_scroll_anchor};
 
     #[test]
@@ -342,6 +344,57 @@ mod tests {
         let offsets = [px(0.), px(64.), px(172.)];
         assert_eq!(todo_scroll_anchor(&offsets, px(-93.)), (1, px(29.)));
         assert_eq!(todo_scroll_anchor(&offsets, px(-190.)), (2, px(18.)));
+    }
+
+    #[test]
+    fn completion_reflow_anchors_the_whole_row_when_a_header_appears_or_disappears() {
+        let mut layout = TodoListLayout {
+            ids: vec![1, 2, 3],
+            order_ends: [0, 3, 3, 3],
+            offsets: vec![px(0.), px(90.), px(140.), px(200.)],
+            ..Default::default()
+        };
+        let before = TodoPositions::capture(&layout, px(-10.), None);
+        // Completing the last row adds a header, but the row itself hasn't moved.
+        layout.order_ends = [0, 2, 2, 3];
+        layout.offsets[3] = px(200.) + layout.header_height(2);
+        assert!(before.offsets(&layout, px(-10.)).is_empty());
+
+        let before = TodoPositions::capture(&layout, px(-10.), None);
+        // Reopening the task ahead of the second row moves both by one card height.
+        layout.order_ends = [0, 3, 3, 3];
+        layout.ids.swap(1, 2);
+        layout.offsets = vec![px(0.), px(90.), px(150.), px(200.)];
+        let offsets = before.offsets(&layout, px(-10.));
+        assert_eq!(offsets[&3], TodoMove::Row(50.));
+        assert_eq!(offsets[&2], TodoMove::Row(-60.));
+    }
+
+    #[test]
+    fn dropping_the_first_card_finishes_the_yield_without_moving_the_header() {
+        let mut layout = TodoListLayout {
+            ids: vec![1, 2],
+            order_ends: [0, 2, 2, 2],
+            offsets: vec![px(0.), px(90.), px(140.)],
+            drag_offsets: vec![px(0.), px(60.), px(110.)],
+            ..Default::default()
+        };
+        let drag = DragMotionState {
+            to: Some(DragPlacement {
+                source: 0,
+                insertion: 1,
+            }),
+            started: Some(std::time::Instant::now()),
+            ..Default::default()
+        };
+        drag.progress.set(0.5);
+        let before = TodoPositions::capture(&layout, px(0.), Some(&drag));
+        layout.ids.swap(0, 1);
+        layout.offsets[1] = px(80.);
+        layout.drag_offsets[1] = px(50.);
+        let offsets = before.offsets(&layout, px(0.));
+        assert!(!offsets.contains_key(&1));
+        assert_eq!(offsets[&2], TodoMove::Card(30.));
     }
 
     #[test]

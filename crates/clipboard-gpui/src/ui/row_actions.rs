@@ -1,4 +1,104 @@
 use super::*;
+use clipboard_core::preferences::{CardActionBarPosition, HistoryLayoutMode};
+
+const OVERLAY_CHROME: f32 = visual::SPACE_1 + visual::BORDER_WIDTH * 2.;
+const FOOTER_RESERVE: f32 = visual::SPACE_2 + visual::CONTROL_HEIGHT;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ActionPosition {
+    Footer,
+    TopRight,
+    BottomRight,
+}
+
+impl ActionPosition {
+    pub(super) fn new(display: DisplayPreference, width: Pixels) -> Self {
+        if display.action_bar_position == CardActionBarPosition::TopRight {
+            Self::TopRight
+        } else if display.layout_mode == HistoryLayoutMode::Masonry
+            && width < px(2. * visual::METADATA_ROW_HEIGHT + FOOTER_RESERVE)
+        {
+            Self::BottomRight
+        } else {
+            Self::Footer
+        }
+    }
+
+    // On the narrowest cards even two actions would cover the summary.
+    // Reserve the separate strip independently of hover/keyboard visibility.
+    pub(super) fn reserved_height(self, display: DisplayPreference) -> f32 {
+        if display.layout_mode == HistoryLayoutMode::Masonry && self != Self::Footer {
+            visual::CONTROL_HEIGHT_COMPACT
+        } else {
+            0.
+        }
+    }
+}
+
+pub(super) struct ActionBar {
+    pub(super) position: ActionPosition,
+    pub(super) inset: Pixels,
+    pub(super) right: Pixels,
+    pub(super) width: Pixels,
+    count: usize,
+    button: Pixels,
+    gap: Pixels,
+}
+
+impl ActionBar {
+    pub(super) fn new(
+        display: DisplayPreference,
+        body_width: Pixels,
+        pin_clearance: Pixels,
+        can_translate: bool,
+    ) -> Self {
+        let position = ActionPosition::new(display, body_width);
+        let padding = px(visual::card_padding(display.card_density));
+        let inset = padding - px(visual::SPACE_1);
+        let right = if position == ActionPosition::TopRight {
+            inset.max(pin_clearance)
+        } else {
+            inset
+        };
+        let (button, gap) = if body_width < px(320.) {
+            (px(visual::METADATA_ROW_HEIGHT), px(0.))
+        } else {
+            (px(visual::SPACE_6), px(visual::SPACE_1 * 0.5))
+        };
+        let mut count = 5 + usize::from(can_translate);
+        if display.layout_mode == HistoryLayoutMode::Masonry {
+            let budget = match position {
+                ActionPosition::Footer => {
+                    let mut budget = body_width - px(FOOTER_RESERVE);
+                    if display.show_source_app {
+                        budget -= px(visual::SPACE_2 + visual::ICON_SIZE);
+                    }
+                    if display.show_card_number {
+                        budget -= px(visual::SPACE_2 + visual::SPACE_6);
+                    }
+                    budget
+                }
+                _ => body_width + padding * 2. - right - inset - px(OVERLAY_CHROME),
+            };
+            while count > 2 && button * count + gap * (count - 1) > budget {
+                count -= 1;
+            }
+        }
+        Self {
+            position,
+            inset,
+            right,
+            width: button * count + gap * (count - 1),
+            count,
+            button,
+            gap,
+        }
+    }
+
+    pub(super) fn overlay_width(&self) -> Pixels {
+        self.width + px(OVERLAY_CHROME)
+    }
+}
 
 impl ClipboardView {
     /// 「移动到分组」是否可用：有待处理移动、或无分组且在默认分组时禁用。
@@ -125,45 +225,27 @@ impl ClipboardView {
         }
     }
 
-    /// Return the button strip's width even when hidden so the footer stays stable.
     pub(super) fn render_row_action_bar(
         &self,
         item: &DbClipboardItem,
-        visible: bool,
-        window: &Window,
+        layout: &ActionBar,
         cx: &Context<Self>,
-    ) -> (Pixels, Option<Div>) {
-        if self.batch_mode {
-            return (px(0.), None);
-        }
-        let can_translate =
-            item.kind().is_some_and(|kind| kind.is_text_like()) && self.translation.config.enabled;
-        let body_width = visual::history_body_width(
-            window.viewport_size().width,
-            self.display.value.card_density,
-        );
-        // Pin and delete stay reachable even alongside translation and the source filter.
-        let count = 5 + usize::from(can_translate);
-        let (button_width, gap) = if body_width < px(320.) {
-            (px(visual::METADATA_ROW_HEIGHT), px(0.))
-        } else {
-            (px(visual::SPACE_6), px(visual::SPACE_1 * 0.5))
-        };
-        let width = button_width * count + gap * (count - 1);
-        if !visible {
-            return (width, None);
-        }
+    ) -> Div {
+        // Drop optional actions before shrinking the pin/delete hit targets.
+        // Copy, favorite, select and translate remain in the row context menu.
+        let count = layout.count;
+        let button = |button: Button| button.size(layout.button).flex_none();
         let id = item.id;
         let marked = self.selected_ids.contains(&id);
         let favorite = item.is_favorite;
         let favorite_only = self.history.favorite_only();
         let pinned = item.pinned_in(favorite_only);
         let translation_open = self.translation.inline_for(item).is_some();
-        let bar = h_flex()
-            .w(width)
+        h_flex()
+            .w(layout.width)
             .flex_none()
-            .h(px(visual::SPACE_6))
-            .gap(gap)
+            .h(layout.button)
+            .gap(layout.gap)
             .text_color(cx.theme().foreground)
             .on_mouse_down(
                 MouseButton::Left,
@@ -171,53 +253,57 @@ impl ClipboardView {
                     cx.stop_propagation();
                 }),
             )
-            .child(self.action_button(
-                "select",
-                id,
-                IconName::Check,
-                if marked {
-                    tr(
-                        self.language,
-                        "取消选择；Shift 点击可连选",
-                        "Deselect; Shift-click to select a range",
-                    )
-                } else {
-                    tr(
-                        self.language,
-                        "选择；Shift 点击可连选",
-                        "Select; Shift-click to select a range",
-                    )
-                },
-                self.batch_pending || self.history.loading,
-                marked,
-                cx,
-                move |this, event, window, cx| {
-                    this.toggle_selection(id, event.modifiers().shift, window, cx);
-                },
-            ))
-            .child(self.action_button(
-                "favorite",
-                id,
-                if favorite {
-                    IconName::HeartOff
-                } else {
-                    IconName::Heart
-                },
-                if favorite {
-                    tr(self.language, "取消收藏", "Unfavorite")
-                } else {
-                    tr(self.language, "收藏", "Favorite")
-                },
-                false,
-                false,
-                cx,
-                move |this, _, _, cx| {
-                    if this.send(Command::ToggleFavorite(id), cx) {
-                        this.start_favorite_flash(id, cx);
-                    }
-                },
-            ))
-            .child(self.action_button(
+            .when(count >= 5, |bar| {
+                bar.child(button(self.action_button(
+                    "select",
+                    id,
+                    IconName::Check,
+                    if marked {
+                        tr(
+                            self.language,
+                            "取消选择；Shift 点击可连选",
+                            "Deselect; Shift-click to select a range",
+                        )
+                    } else {
+                        tr(
+                            self.language,
+                            "选择；Shift 点击可连选",
+                            "Select; Shift-click to select a range",
+                        )
+                    },
+                    self.batch_pending || self.history.loading,
+                    marked,
+                    cx,
+                    move |this, event, window, cx| {
+                        this.toggle_selection(id, event.modifiers().shift, window, cx);
+                    },
+                )))
+            })
+            .when(count >= 4, |bar| {
+                bar.child(button(self.action_button(
+                    "favorite",
+                    id,
+                    if favorite {
+                        IconName::HeartOff
+                    } else {
+                        IconName::Heart
+                    },
+                    if favorite {
+                        tr(self.language, "取消收藏", "Unfavorite")
+                    } else {
+                        tr(self.language, "收藏", "Favorite")
+                    },
+                    false,
+                    false,
+                    cx,
+                    move |this, _, _, cx| {
+                        if this.send(Command::ToggleFavorite(id), cx) {
+                            this.start_favorite_flash(id, cx);
+                        }
+                    },
+                )))
+            })
+            .child(button(self.action_button(
                 "pin",
                 id,
                 if pinned {
@@ -236,9 +322,9 @@ impl ClipboardView {
                 move |this, _, _, cx| {
                     this.toggle_history_pin(id, favorite_only, cx);
                 },
-            ))
-            .when(can_translate, |bar| {
-                bar.child(self.action_button(
+            )))
+            .when(count == 6, |bar| {
+                bar.child(button(self.action_button(
                     "translate",
                     id,
                     gpui_kit::assets::IconName::Languages,
@@ -253,43 +339,45 @@ impl ClipboardView {
                     move |this, _, _, cx| {
                         this.toggle_inline_translation(id, cx);
                     },
-                ))
+                )))
             })
-            .child(self.action_button(
-                "copy",
-                id,
-                IconName::Copy,
-                tr(self.language, "复制", "Copy"),
-                self.paste_state.pending(),
-                false,
-                cx,
-                move |this, _, _, cx| {
-                    if this.history.loading
-                        || this.batch_pending
-                        || this.batch_mode
-                        || this.paste_state.pending()
-                        || !this
-                            .history
-                            .items
-                            .iter()
-                            .flatten()
-                            .any(|item| item.id == id)
-                    {
-                        return;
-                    }
-                    this.history.selected = Some(id);
-                    this.send(
-                        Command::Copy {
-                            id,
-                            mode: CopyMode::Original,
-                            purpose: CopyPurpose::Copy,
-                        },
-                        cx,
-                    );
-                    cx.notify();
-                },
-            ))
-            .child(self.action_button(
+            .when(count >= 3, |bar| {
+                bar.child(button(self.action_button(
+                    "copy",
+                    id,
+                    IconName::Copy,
+                    tr(self.language, "复制", "Copy"),
+                    self.paste_state.pending(),
+                    false,
+                    cx,
+                    move |this, _, _, cx| {
+                        if this.history.loading
+                            || this.batch_pending
+                            || this.batch_mode
+                            || this.paste_state.pending()
+                            || !this
+                                .history
+                                .items
+                                .iter()
+                                .flatten()
+                                .any(|item| item.id == id)
+                        {
+                            return;
+                        }
+                        this.history.selected = Some(id);
+                        this.send(
+                            Command::Copy {
+                                id,
+                                mode: CopyMode::Original,
+                                purpose: CopyPurpose::Copy,
+                            },
+                            cx,
+                        );
+                        cx.notify();
+                    },
+                )))
+            })
+            .child(button(self.action_button(
                 "delete",
                 id,
                 Icon::new(gpui_kit::assets::IconName::Trash).text_color(cx.theme().danger),
@@ -298,7 +386,68 @@ impl ClipboardView {
                 false,
                 cx,
                 move |this, _, window, cx| this.request_delete_item(id, window, cx),
-            ));
-        (width, Some(bar))
+            )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ActionBar, ActionPosition, CardActionBarPosition, CardDensity, DisplayPreference,
+        FOOTER_RESERVE, HistoryLayoutMode, history_masonry::Columns, px, visual,
+    };
+
+    #[test]
+    fn masonry_preserves_pin_delete_and_clears_the_marker_and_summary() {
+        for viewport in [320., 420.] {
+            for count in [2, 3] {
+                for density in [
+                    CardDensity::Compact,
+                    CardDensity::Standard,
+                    CardDensity::Spacious,
+                ] {
+                    let card = Columns::new(px(viewport), density, count).card_width;
+                    let width = visual::history_card_body_width(card, density);
+                    for position in [
+                        CardActionBarPosition::Bottom,
+                        CardActionBarPosition::TopRight,
+                    ] {
+                        let display = DisplayPreference {
+                            layout_mode: HistoryLayoutMode::Masonry,
+                            card_density: density,
+                            action_bar_position: position,
+                            ..Default::default()
+                        };
+                        for pin in [px(0.), px(35.)] {
+                            let bar = ActionBar::new(display, width, pin, true);
+                            assert!(bar.width >= px(2. * visual::METADATA_ROW_HEIGHT));
+                            if bar.position == ActionPosition::Footer {
+                                assert!(bar.width + px(FOOTER_RESERVE) <= width);
+                            } else {
+                                if position == CardActionBarPosition::TopRight {
+                                    assert!(bar.right >= pin);
+                                }
+                                assert!(
+                                    bar.overlay_width() + bar.right + bar.inset
+                                        <= card - px(2. * visual::BORDER_WIDTH)
+                                );
+                                assert!(
+                                    bar.position.reserved_height(display) >= f32::from(bar.button)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_list_keeps_all_actions_in_the_footer() {
+        let display = DisplayPreference::default();
+        let width = visual::history_body_width(px(320.), display.card_density);
+        let bar = ActionBar::new(display, width, px(35.), true);
+        assert!(bar.position == ActionPosition::Footer);
+        assert_eq!(bar.count, 6);
     }
 }

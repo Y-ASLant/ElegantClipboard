@@ -182,6 +182,7 @@ impl PasteHotkeys {
     /// Registers configured slots, including a number-pad variant for digit keys.
     /// `sequence_shortcut` 是序列粘贴推进键（决策 0004）；空串表示停用。
     /// 推进键常驻注册（未激活序列时事件由 UI 忽略）；`slots_enabled` 控制槽位是否注册。
+    /// 没有成功注册的按键时返回 `None`，保留各键警告供调用方判断是否接受修改。
     pub fn start(
         events: Sender<PasteHotkeyEvent>,
         sequence_events: Sender<SequenceAdvanceEvent>,
@@ -190,7 +191,7 @@ impl PasteHotkeys {
         slots_enabled: bool,
         allow_slot_repeat: bool,
         main_hotkey: &HotkeyPreference,
-    ) -> Result<(Self, Vec<PasteRegistrationWarning>)> {
+    ) -> Result<(Option<Self>, Vec<PasteRegistrationWarning>)> {
         validate_paste_shortcuts(shortcuts, main_hotkey)?;
         validate_sequence_shortcut(shortcuts, sequence_shortcut, main_hotkey)?;
         let shortcuts = shortcuts.clone();
@@ -297,15 +298,11 @@ impl PasteHotkeys {
                 }
             },
         )?;
-        if bindings.is_empty() && !failures.is_empty() {
+        if bindings.is_empty() {
             thread.join_worker();
-            return Err(anyhow!(
-                "全部 {} 个快速粘贴组合键无法注册（如 {}）；请在设置 → 快捷键中更换组合键或关闭快速粘贴",
-                failures.len(),
-                failures[0],
-            ));
+            return Ok((None, failures));
         }
-        Ok((Self { thread, bindings }, failures))
+        Ok((Some(Self { thread, bindings }), failures))
     }
 }
 

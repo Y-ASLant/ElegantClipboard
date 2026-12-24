@@ -129,12 +129,7 @@ fn imports_by_group_name_and_scoped_hash_without_mutating_existing_items() -> Re
         "same-hash",
         "same hash in the default group",
     )?;
-    add_text(
-        &source_repo,
-        None,
-        "alias",
-        "must deduplicate to local canonical",
-    )?;
+    add_text(&source_repo, None, "alias", "local canonical")?;
     let imported_id = add_text(
         &source_repo,
         Some(source_new),
@@ -184,6 +179,33 @@ fn imports_by_group_name_and_scoped_hash_without_mutating_existing_items() -> Re
     assert_eq!(local_after.sort_order, local_before.sort_order);
     assert_eq!(local_after.favorite_order, local_before.favorite_order);
     assert_eq!(local_after.updated_at, local_before.updated_at);
+    Ok(())
+}
+
+#[test]
+fn an_alias_redirected_by_an_old_editor_cannot_suppress_import_or_capture() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = Database::new(directory.path().join("dest.db"))?;
+    let dest = History::new(&db);
+    let source = History::open(directory.path().join("source.db"))?;
+    let edited = dest.capture("edited")?.unwrap();
+    let canonical = dest.item(edited)?.content_hash;
+    let original = source.capture("before edit")?.unwrap();
+    let item = source.item(original)?;
+    db.write_connection().lock().execute(
+        "INSERT INTO content_hash_aliases (alias_hash, canonical_hash) VALUES (?1, ?2)",
+        params![item.content_hash, canonical],
+    )?;
+    let report = dest.merge_webdav(SyncArchive {
+        items: vec![item],
+        ..Default::default()
+    })?;
+    assert_eq!(report.items, 1);
+    let imported = dest.list("", 1, false)?[0].id;
+    dest.delete(imported)?;
+    let captured = dest.capture("before edit")?.unwrap();
+    assert_eq!(dest.text(captured)?, "before edit");
+    assert_eq!(dest.text(edited)?, "edited");
     Ok(())
 }
 

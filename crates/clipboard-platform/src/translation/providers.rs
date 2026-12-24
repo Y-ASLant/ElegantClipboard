@@ -42,7 +42,7 @@ pub(super) fn translate(
     check_size(text)?;
     match config.provider {
         TranslationProvider::Google | TranslationProvider::Microsoft => {
-            free::translate(config.provider, text, to, config.proxy, &config.proxy_url)
+            free::translate(config, text, from, to)
         }
         TranslationProvider::Llm(protocol) => {
             let endpoint = endpoint(config)?;

@@ -62,11 +62,14 @@ impl History {
         if affected != 1 {
             bail!("记录内容已变化，请重新打开后编辑");
         }
-        // 编辑后旧富文本格式失效：丢弃全部额外格式，并把指向旧哈希的别名改指新哈希。
+        // Aliases name the old content, not this row. A duplicate in the default
+        // group may still own those representations after the edit.
         let blobs = crate::native_format::detach_rows_in_transaction(&tx, &[id])?;
         tx.execute(
-            "UPDATE content_hash_aliases SET canonical_hash = ?1 WHERE canonical_hash = ?2",
-            params![hash, expected_hash],
+            "DELETE FROM content_hash_aliases WHERE canonical_hash = ?1
+             AND NOT EXISTS (SELECT 1 FROM clipboard_items
+                             WHERE content_hash = ?1 AND group_id IS NULL)",
+            [expected_hash],
         )?;
         tx.commit()?;
         drop(connection);
@@ -170,6 +173,23 @@ mod tests {
         let reopened = History::open(path)?;
         assert_eq!(reopened.item(id)?.content_type, "text");
         assert_eq!(reopened.text(id)?, "https://example.com/edited");
+        Ok(())
+    }
+
+    #[test]
+    fn recapturing_a_merged_format_after_edit_preserves_both_bodies() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let history = History::open(dir.path().join("clipboard.db"))?;
+        let html = Some("<b>original</b>");
+        let id = history.capture("original")?.unwrap();
+        let merged = history.capture_rich(html, None, Some("original"), dir.path())?;
+        assert_eq!(merged, id);
+        history.edit_text(id, &history.item(id)?.content_hash, "edited", dir.path())?;
+
+        let captured = history.capture_rich(html, None, Some("original"), dir.path())?;
+        assert_eq!(history.text(id)?, "edited");
+        assert_eq!(history.text(captured)?, "original");
+        assert_eq!(history.item(captured)?.html_content.as_deref(), html);
         Ok(())
     }
 

@@ -4,17 +4,31 @@ pub(super) fn paste_registration_summary(
     language: LanguagePreference,
     warnings: &[PasteRegistrationWarning],
 ) -> Option<String> {
-    let first = warnings.first()?;
-    Some(match language {
-        LanguagePreference::Chinese => format!(
-            "{} 个快速粘贴组合键不可用（如 {first}）；可在设置 → 快捷键中更换或关闭快速粘贴",
-            warnings.len()
-        ),
-        LanguagePreference::English => format!(
-            "{} quick paste shortcuts are unavailable (e.g. {first}); change or disable them in Settings → Shortcuts",
-            warnings.len()
-        ),
-    })
+    let sequence = warnings.iter().find(|warning| warning.slot == 0);
+    let mut message = sequence.map(|warning| match language {
+        LanguagePreference::Chinese => format!("序列粘贴推进键不可用：{warning}"),
+        LanguagePreference::English => {
+            format!("The sequence paste advance key is unavailable: {warning}")
+        }
+    });
+    if let Some(first) = warnings.iter().find(|warning| warning.slot != 0) {
+        let count = warnings.len() - usize::from(sequence.is_some());
+        let slots = match language {
+            LanguagePreference::Chinese => format!(
+                "{count} 个快速粘贴组合键不可用（如 {first}）；可在设置 → 快捷键中更换或关闭快速粘贴"
+            ),
+            LanguagePreference::English => format!(
+                "{count} quick paste shortcuts are unavailable (e.g. {first}); change or disable them in Settings → Shortcuts"
+            ),
+        };
+        if let Some(message) = &mut message {
+            message.push_str("; ");
+            message.push_str(&slots);
+        } else {
+            return Some(slots);
+        }
+    }
+    message
 }
 
 pub(super) fn hover_zoom_modifier(modifiers: Modifiers) -> bool {

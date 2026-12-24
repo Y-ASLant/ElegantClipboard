@@ -12,7 +12,7 @@ pub(super) struct WebDavState {
     pub restart_needed: bool,
     valid_server: bool,
     manual: Option<WebDavAction>,
-    active: Option<(WebDavAction, bool)>,
+    active: Option<WebDavAction>,
 }
 
 impl WebDavState {
@@ -33,7 +33,7 @@ impl WebDavState {
     }
 
     pub(super) fn operation(&self) -> Option<WebDavAction> {
-        self.active.map(|(action, _)| action).or(self.manual)
+        self.active.or(self.manual)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -42,6 +42,29 @@ impl WebDavState {
 
     pub(super) fn can_run(&self, action: WebDavAction) -> bool {
         self.valid_server && !self.busy() && (!action.is_sync() || self.config.enabled)
+    }
+
+    pub(super) fn started(&mut self, action: WebDavAction, automatic: bool) -> bool {
+        if !automatic {
+            self.manual = None;
+        }
+        self.active = Some(action);
+        true
+    }
+
+    pub(super) fn failed(
+        &mut self,
+        action: WebDavAction,
+        automatic: bool,
+        message: String,
+    ) -> bool {
+        if automatic {
+            self.automatic_error = Some(message);
+        } else {
+            self.manual = None;
+            self.manual_error = Some((action, message));
+        }
+        true
     }
 }
 
@@ -112,11 +135,6 @@ impl ClipboardView {
         true
     }
 
-    pub(super) fn apply_webdav_started(&mut self, action: WebDavAction, automatic: bool) -> bool {
-        self.webdav.active = Some((action, automatic));
-        true
-    }
-
     pub(super) fn apply_webdav_finished(
         &mut self,
         action: WebDavAction,
@@ -125,26 +143,13 @@ impl ClipboardView {
         result: Result<WebDavReport, String>,
         cx: &App,
     ) -> bool {
-        // A rejected manual request can finish while an automatic upload is still running.
-        if self.webdav.active == Some((action, automatic)) {
-            self.webdav.active = None;
-        }
-        if !automatic {
-            self.webdav.manual = None;
-        }
+        self.webdav.active = None;
         if action.is_sync() && last_sync.is_some() {
             self.webdav.last_sync = last_sync;
         }
         let report = match result {
             Ok(report) => report,
-            Err(error) => {
-                if automatic {
-                    self.webdav.automatic_error = Some(error);
-                } else {
-                    self.webdav.manual_error = Some((action, error));
-                }
-                return true;
-            }
+            Err(error) => return self.webdav.failed(action, automatic, error),
         };
         if automatic {
             self.webdav.automatic_error = None;
@@ -222,5 +227,21 @@ impl ClipboardView {
         };
         Notice::Activity.show_desktop_notice(message, cx);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WebDavAction, WebDavConfig, WebDavState};
+
+    #[test]
+    fn rejected_manual_request_keeps_automatic_upload_active() {
+        let mut state = WebDavState::new(WebDavConfig::default(), None);
+        state.manual = Some(WebDavAction::Download);
+        state.started(WebDavAction::Upload, true);
+        state.failed(WebDavAction::Download, false, "busy".into());
+        assert_eq!(state.operation(), Some(WebDavAction::Upload));
+        state.active = None;
+        assert!(!state.busy());
     }
 }

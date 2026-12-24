@@ -104,9 +104,7 @@ pub fn card_spacing(density: CardDensity) -> f32 {
     }
 }
 
-/// Extra height the last row carries so its bottom inset is PAGE_PADDING
-/// instead of the usual card_spacing. Row height, padding, and the virtual
-/// list's trailing offset all derive from this single delta.
+/// Trailing space below the final list row or the tallest masonry column.
 pub fn last_row_extra(density: CardDensity) -> f32 {
     PAGE_PADDING - card_spacing(density)
 }

@@ -165,6 +165,11 @@ pub enum Event {
     ApplicationSettingsReset(Result<ResetApplicationScope, String>),
     BackupExported(Result<BackupReport, String>),
     WebDavConfigured(Result<Box<WebDavConfig>, String>),
+    WebDavRejected {
+        action: WebDavAction,
+        automatic: bool,
+        message: String,
+    },
     WebDavStarted {
         action: WebDavAction,
         automatic: bool,
@@ -175,7 +180,6 @@ pub enum Event {
         last_sync: Option<String>,
         result: Result<WebDavReport, String>,
     },
-    HistoryRefreshRequested,
     Translation(TranslationEvent),
     BackgroundError(String),
     CommandFailed {

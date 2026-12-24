@@ -1,4 +1,4 @@
-use super::super::capture::lock_capture_state;
+use super::super::capture::{lock_capture_state, uses_content_identity};
 use super::{Event, Worker};
 use crate::sequence::current_sequence;
 use anyhow::{Context, Result};
@@ -207,7 +207,10 @@ impl Worker {
             .context("无法保存暂停状态")?;
         let mut state = lock_capture_state(&self.state)?;
         state.paused = paused;
-        state.last_sequence = current_sequence(&self.clipboard)?;
+        state.set_baseline(
+            current_sequence(&self.clipboard)?,
+            uses_content_identity(&self.clipboard),
+        );
         drop(state);
         self.send_event(Event::Paused(paused))
     }

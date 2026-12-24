@@ -218,7 +218,7 @@ impl ClipboardView {
         if let Some((first, last)) = placements.first().zip(placements.last()) {
             self.update_history_visible_range(first.index..last.index + 1, window, cx);
         }
-        let total_height = self.history_masonry.total_height();
+        let total_height = self.history_masonry.scroll_height(viewport_height);
         let cards = placements.into_iter().map(|placement| {
             let id = self
                 .history

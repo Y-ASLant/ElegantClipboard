@@ -1,6 +1,25 @@
 use super::*;
 
 pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
+    // Resolve the destination and read it in one worker turn so no capture
+    // or reorder can shift the page in between.
+    let command = match command {
+        Command::LocateInTimeline {
+            id,
+            group_id,
+            generation,
+        } => Command::Query {
+            search: String::new(),
+            favorite_only: false,
+            category: clipboard_core::ContentCategory::All,
+            group_id,
+            source_app: None,
+            limit: clipboard_core::HISTORY_PAGE_ROWS as i64,
+            offset: worker.history.timeline_page_offset(id, group_id)?,
+            generation,
+        },
+        other => other,
+    };
     match command {
         Command::Query {
             search,

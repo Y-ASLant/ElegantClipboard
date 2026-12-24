@@ -263,6 +263,7 @@ pub struct PasteHotkeys {
 impl PasteHotkeys {
     /// `sequence_shortcut` 是序列粘贴推进键（决策 0004）；空串表示停用。
     /// 推进键常驻注册（未激活序列时事件由 UI 忽略）；`slots_enabled` 控制槽位是否注册。
+    /// 没有成功注册的按键时返回 `None`，保留各键警告供调用方判断是否接受修改。
     pub fn start(
         events: Sender<PasteHotkeyEvent>,
         sequence_events: Sender<SequenceAdvanceEvent>,
@@ -271,7 +272,7 @@ impl PasteHotkeys {
         slots_enabled: bool,
         _allow_slot_repeat: bool,
         main: &HotkeyPreference,
-    ) -> Result<(Self, Vec<PasteRegistrationWarning>)> {
+    ) -> Result<(Option<Self>, Vec<PasteRegistrationWarning>)> {
         validate_paste_shortcuts(shortcuts, main)?;
         validate_sequence_shortcut(shortcuts, sequence_shortcut, main)?;
         let mut registration = Registration::new()?;
@@ -309,13 +310,13 @@ impl PasteHotkeys {
                 }
             }
         }
-        if registration.keys.is_empty() && !warnings.is_empty() {
-            bail!("全部快速粘贴快捷键注册失败：{}", warnings[0]);
+        if registration.keys.is_empty() {
+            return Ok((None, warnings));
         }
         Ok((
-            Self {
+            Some(Self {
                 _registration: registration,
-            },
+            }),
             warnings,
         ))
     }

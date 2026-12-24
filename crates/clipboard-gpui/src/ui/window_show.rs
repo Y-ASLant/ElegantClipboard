@@ -139,8 +139,7 @@ impl ClipboardView {
                 self.search
                     .update(cx, |input, cx| input.set_value("", window, cx));
             }
-            let scope_reloaded = clear_search || self.history.source_app().is_some();
-            if scope_reloaded {
+            if clear_search || self.history.source_app().is_some() {
                 self.release_history_drag(cx);
                 self.located = None;
                 self.locate_id = None;
@@ -150,11 +149,9 @@ impl ClipboardView {
                     .unwrap_or_else(|| self.history.begin_search());
                 self.scroll_to_top();
                 self.arm_history_query(reload, false, cx);
-            }
-            // Captures arriving while the window sits hidden keep the selection pinned
-            // to their sinking item; re-anchor to the top row or the first arrow key
-            // resumes from that stale position. A reload re-selects row zero itself.
-            if !scope_reloaded && self.auto_reset_state.value {
+            } else if self.auto_reset_state.value {
+                // Hidden captures can push the previous selection down. A pending
+                // reset will select its own first row when the snapshot arrives.
                 self.history.select_index(0);
             }
             if self.editor.id.is_none() && self.editor_window.is_none() {

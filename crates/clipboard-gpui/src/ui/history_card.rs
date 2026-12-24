@@ -1,7 +1,7 @@
 use super::file_cards::{FileCardAvailability, FileCardKind};
 use super::presentation::content_type_label;
+use super::row_actions::{ActionBar, ActionPosition};
 use super::*;
-use clipboard_core::preferences::CardActionBarPosition;
 
 #[derive(Default)]
 struct CardHover {
@@ -175,9 +175,21 @@ impl ClipboardView {
             )
         };
         let inline_translation = self.translation.inline_for(item);
-        let (width, bar) = self.render_row_action_bar(item, action_opacity > 0., window, cx);
-        let actions = bar.map(|bar| {
-            bar.id(("history-row-actions", id as usize))
+        let body_width = self.history_layout.body_width();
+        let clearance = if card.is_pinned {
+            drag_visual::pin_marker_clearance(card.display.pin_marker_style, cx)
+        } else {
+            px(0.)
+        };
+        let layout = ActionBar::new(
+            card.display,
+            body_width,
+            clearance,
+            self.translation.config.enabled && item.kind().is_some_and(|kind| kind.is_text_like()),
+        );
+        let actions = (!self.batch_mode && action_opacity > 0.).then(|| {
+            self.render_row_action_bar(item, &layout, cx)
+                .id(("history-row-actions", id as usize))
                 .block_mouse_except_scroll()
                 .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
                     action_hover.update(cx, |hovered, _| hovered.actions = *is_hovered);
@@ -188,25 +200,25 @@ impl ClipboardView {
                 }))
                 .opacity(action_opacity)
         });
-        let (action_width, actions, overlay) = match card.display.action_bar_position {
-            CardActionBarPosition::Bottom => {
+        let (action_width, actions, overlay) = match layout.position {
+            ActionPosition::Footer => {
+                let width = if self.batch_mode {
+                    px(0.)
+                } else {
+                    layout.width
+                };
                 (width, actions.map(IntoElement::into_any_element), None)
             }
-            CardActionBarPosition::TopRight => {
+            ActionPosition::TopRight | ActionPosition::BottomRight => {
                 let overlay = actions.map(|bar| {
-                    let bar_width = width + px(visual::SPACE_1 + visual::BORDER_WIDTH * 2.);
-                    let inset =
-                        px(visual::card_padding(card.display.card_density) - visual::SPACE_1);
-                    let right = if card.is_pinned {
-                        drag_visual::pin_marker_clearance(card.display.pin_marker_style, cx)
-                            .max(inset)
+                    let bar = if layout.position == ActionPosition::TopRight {
+                        bar.top(layout.inset)
                     } else {
-                        inset
+                        bar.bottom(layout.inset)
                     };
                     bar.absolute()
-                        .top(inset)
-                        .right(right)
-                        .w(bar_width)
+                        .right(layout.right)
+                        .w(layout.overlay_width())
                         .h(px(visual::CONTROL_HEIGHT_COMPACT))
                         .px(px(visual::SPACE_1 * 0.5))
                         .rounded(crate::card_radius::card_radius(cx))
@@ -220,7 +232,8 @@ impl ClipboardView {
             }
         };
         let surface = card
-            .surface(
+            .surface_at_width(
+                Some(body_width),
                 drag_visual::CardSurface::History {
                     background,
                     border,
@@ -256,8 +269,7 @@ impl ClipboardView {
             && (!self.batch_mode || marked);
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
         let card_spacing = visual::card_spacing(self.display.value.card_density);
-        let last = index + 1 == self.history.items.len();
-        let bottom = px(if last { PAGE_PADDING } else { card_spacing });
+        let bottom = self.history_row_bottom(index);
         let (source_height, source_bottom) = match inline_translation {
             Some(_) => (row_height - measured.inline_height - bottom, px(0.)),
             None => (row_height, bottom),
@@ -434,7 +446,6 @@ impl ClipboardView {
     fn render_skeleton_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let spacing = visual::card_spacing(self.display.value.card_density);
         let padding = visual::card_padding(self.display.value.card_density);
-        let last = index + 1 == self.history.items.len();
         let height = self
             .row_sizes
             .get(index)
@@ -445,7 +456,7 @@ impl ClipboardView {
             .h(height)
             .px(px(PAGE_PADDING))
             .pt(px(spacing))
-            .pb(px(if last { PAGE_PADDING } else { spacing }))
+            .pb(self.history_row_bottom(index))
             .child(
                 div()
                     .size_full()

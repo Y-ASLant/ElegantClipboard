@@ -15,6 +15,13 @@ impl StashedClipboard {
         sequence != 0 && sequence == self.clipboard_sequence
     }
 
+    /// A Wayland payload can recur after the watcher has seen another copy.
+    /// Its hash alone no longer proves this is still our paste write.
+    #[cfg(any(unix, test))]
+    pub(super) fn can_restore(&self, sequence: u32, last_write: Option<u32>) -> bool {
+        self.is_current(sequence) && last_write.is_none_or(|write| self.is_current(write))
+    }
+
     pub(super) fn cancel(slot: &mut Option<Self>, request_id: u64) {
         if slot
             .as_ref()
@@ -81,15 +88,12 @@ impl Worker {
         request_id: u64,
         clipboard_sequence: u32,
     ) -> Option<StashedClipboard> {
-        if !self.preferences.restore_clipboard().unwrap_or(false) {
-            self.clipboard_stash = None;
-            return None;
-        }
-        StashedClipboard::take_for_restore(
+        let stash = StashedClipboard::take_for_restore(
             &mut self.clipboard_stash,
             request_id,
             clipboard_sequence,
-        )
+        )?;
+        self.preferences.restore_clipboard().ok()?.then_some(stash)
     }
 
     pub(super) fn cancel_paste_stash(&mut self, request_id: u64) {
@@ -143,6 +147,15 @@ mod tests {
             assert!(StashedClipboard::take_for_restore(&mut slot, 7, token_sequence).is_none());
             assert!(slot.is_none());
         }
+    }
+
+    #[test]
+    fn a_recopied_wayland_payload_does_not_reauthorize_restore() {
+        let snapshot = stash(3, 30);
+        assert!(snapshot.can_restore(30, Some(30)));
+        assert!(!snapshot.can_restore(31, Some(30)));
+        assert!(!snapshot.can_restore(30, Some(0)));
+        assert!(!snapshot.can_restore(30, Some(31)));
     }
 
     #[test]
