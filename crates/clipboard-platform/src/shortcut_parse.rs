@@ -1,13 +1,30 @@
-//! Windows 快捷键解析与冲突校验（从 hotkey.rs 拆分，保持 500 行限制）。
+//! Windows 快捷键解析与冲突校验。
 
 use anyhow::{Context, Result, anyhow};
 use clipboard_core::preferences::{HotkeyPreference, PasteShortcutConfig};
 use std::collections::HashSet;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_OEM_1, VK_OEM_2,
+    VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD,
+    VK_OEM_PLUS,
 };
 
-use super::hotkey::main_hotkey_binding;
+use super::{hotkey::main_hotkey_binding, shortcut_key::ShortcutParts};
+
+// The passive panel must forward the same base key that RegisterHotKey receives.
+pub(crate) const OEM_KEYS: [(&str, VIRTUAL_KEY); 11] = [
+    ("`", VK_OEM_3),
+    ("-", VK_OEM_MINUS),
+    ("=", VK_OEM_PLUS),
+    ("[", VK_OEM_4),
+    ("]", VK_OEM_6),
+    ("\\", VK_OEM_5),
+    (";", VK_OEM_1),
+    ("'", VK_OEM_7),
+    (",", VK_OEM_COMMA),
+    (".", VK_OEM_PERIOD),
+    ("/", VK_OEM_2),
+];
 
 pub(super) struct ParsedPasteShortcut {
     pub(super) canonical: String,
@@ -25,15 +42,12 @@ pub fn normalize_main_shortcut(value: &str) -> Result<String> {
 }
 
 pub(super) fn parse_shortcut(value: &str, main: bool) -> Result<ParsedPasteShortcut> {
-    let parts: Vec<_> = value.split('+').map(str::trim).collect();
-    if parts.len() < 2 || parts.iter().any(|part| part.is_empty()) {
-        return Err(anyhow!("快捷键需要修饰键和主键"));
-    }
+    let parts = ShortcutParts::parse(value).context("快捷键需要修饰键和主键")?;
     let mut control = false;
     let mut alt = false;
     let mut shift = false;
     let mut win = false;
-    for modifier in &parts[..parts.len() - 1] {
+    for modifier in parts.modifiers.split('+').map(str::trim) {
         let used = match modifier.to_ascii_uppercase().as_str() {
             "CTRL" | "CONTROL" => &mut control,
             "ALT" => &mut alt,
@@ -53,7 +67,8 @@ pub(super) fn parse_shortcut(value: &str, main: bool) -> Result<ParsedPasteShort
             "快速粘贴快捷键至少需要 Ctrl 或 Alt"
         }));
     }
-    let key_name = parts[parts.len() - 1].to_ascii_uppercase();
+    shift |= parts.implied_shift;
+    let key_name = parts.key.to_ascii_uppercase();
     let (key, numpad_key, key_label) =
         if key_name.len() == 1 && key_name.as_bytes()[0].is_ascii_alphanumeric() {
             let key = u32::from(key_name.as_bytes()[0]);
@@ -90,7 +105,10 @@ pub(super) fn parse_shortcut(value: &str, main: bool) -> Result<ParsedPasteShort
                 "UP" => 0x26,
                 "RIGHT" => 0x27,
                 "DOWN" => 0x28,
-                _ => return Err(anyhow!("不支持的快捷键主键：{}", parts[parts.len() - 1])),
+                _ => OEM_KEYS
+                    .iter()
+                    .find_map(|&(label, vk)| (label == parts.key).then_some(u32::from(vk.0)))
+                    .with_context(|| format!("不支持的快捷键主键：{}", parts.key))?,
             };
             (key, None, key_name)
         };

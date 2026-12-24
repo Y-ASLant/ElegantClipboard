@@ -132,13 +132,10 @@ impl Hotkey {
 }
 
 fn parse(value: &str) -> Result<(HotKey, String)> {
-    let mut parts: Vec<_> = value.split('+').map(str::trim).collect();
-    if parts.len() < 2 || parts.iter().any(|part| part.is_empty()) {
-        bail!("快捷键需要修饰键和主键");
-    }
-    let key = parts.pop().expect("nonempty shortcut");
+    let parts =
+        crate::shortcut_key::ShortcutParts::parse(value).context("快捷键需要修饰键和主键")?;
     let mut modifiers = [false; 4];
-    for part in parts {
+    for part in parts.modifiers.split('+').map(str::trim) {
         let index = match part.to_ascii_uppercase().as_str() {
             "CTRL" | "CONTROL" => 0,
             "ALT" | "OPTION" => 1,
@@ -154,13 +151,14 @@ fn parse(value: &str) -> Result<(HotKey, String)> {
     if !modifiers[0] && !modifiers[1] && !modifiers[3] {
         bail!("快捷键至少需要 Ctrl、Alt 或 Command");
     }
+    modifiers[2] |= parts.implied_shift;
     let mut canonical = Vec::new();
     for (used, label) in modifiers.into_iter().zip(["Ctrl", "Alt", "Shift", "Cmd"]) {
         if used {
             canonical.push(label);
         }
     }
-    let key = key.to_ascii_uppercase();
+    let key = parts.key.to_ascii_uppercase();
     let key = match key.as_str() {
         "LEFT" => "ArrowLeft",
         "RIGHT" => "ArrowRight",
@@ -175,11 +173,12 @@ fn parse(value: &str) -> Result<(HotKey, String)> {
 }
 
 fn variants(value: &str) -> Result<Vec<HotKey>> {
-    let (key, _) = parse(value)?;
+    let (key, canonical) = parse(value)?;
     let mut result = vec![key];
-    let last = value.rsplit('+').next().unwrap_or_default().trim();
-    if last.len() == 1 && last.as_bytes()[0].is_ascii_digit() {
-        let prefix = value.rsplit_once('+').expect("validated shortcut").0;
+    if let Some((prefix, last)) = canonical.rsplit_once('+')
+        && last.len() == 1
+        && last.as_bytes()[0].is_ascii_digit()
+    {
         result.push(parse(&format!("{prefix}+Numpad{last}"))?.0);
     }
     Ok(result)

@@ -53,8 +53,9 @@ pub fn shortcut_trigger_held(shortcut: &str) -> bool {
 }
 
 fn shortcut_main_key_code(shortcut: &str) -> Option<(u16, u16)> {
-    let last = shortcut.rsplit('+').next()?.trim();
-    virtual_key::code_for_shortcut_key(last)
+    let key = crate::shortcut_key::ShortcutParts::parse(shortcut)
+        .map_or_else(|| shortcut.trim(), |parts| parts.key);
+    virtual_key::code_for_shortcut_key(key)
 }
 
 pub fn shift_pressed() -> bool {

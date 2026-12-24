@@ -32,6 +32,7 @@ pub mod notification;
 pub mod outside_click;
 pub mod paste_delivery;
 pub mod paste_types;
+mod shortcut_key;
 #[cfg(windows)]
 mod shortcut_parse;
 #[cfg(windows)]

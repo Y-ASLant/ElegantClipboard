@@ -106,23 +106,6 @@ pub(super) fn shortcut_from_keystroke(
     if modifiers.function || (!main && modifiers.platform && !cfg!(target_os = "macos")) {
         return Err("不支持此修饰键".into());
     }
-    let key = if shift_down {
-        match keystroke.key.as_str() {
-            "!" => "1",
-            "@" => "2",
-            "#" => "3",
-            "$" => "4",
-            "%" => "5",
-            "^" => "6",
-            "&" => "7",
-            "*" => "8",
-            "(" => "9",
-            ")" => "0",
-            key => key,
-        }
-    } else {
-        keystroke.key.as_str()
-    };
     let mut parts = Vec::new();
     if modifiers.control {
         parts.push("Ctrl");
@@ -140,7 +123,7 @@ pub(super) fn shortcut_from_keystroke(
             "Win"
         });
     }
-    parts.push(key);
+    parts.push(keystroke.key.as_str());
     if main {
         clipboard_platform::hotkey::normalize_main_shortcut(&parts.join("+"))
     } else {
@@ -211,6 +194,38 @@ mod tests {
             ..Default::default()
         };
         assert!(shortcut_from_keystroke(&bare, false, false).is_err());
+    }
+
+    #[test]
+    fn recording_keeps_the_base_key_when_gpui_consumes_shift() {
+        let mut stroke = Keystroke {
+            modifiers: Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (plain, shifted) in "`-=[]\\;',./".chars().zip("~_+{}|:\"<>?".chars()) {
+            stroke.key = plain.to_string();
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, false, true).unwrap(),
+                format!("Alt+{plain}")
+            );
+            let with_shift = format!("Alt+Shift+{plain}");
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, true, false).unwrap(),
+                with_shift
+            );
+            stroke.key = shifted.to_string();
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, false, true).unwrap(),
+                with_shift
+            );
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, true, false).unwrap(),
+                with_shift
+            );
+        }
     }
 
     #[test]

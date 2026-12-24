@@ -137,8 +137,12 @@ fn shortcut_key(vk: VIRTUAL_KEY) -> Option<String> {
         }
         _ => {
             let ascii = u8::try_from(vk.0).ok()?;
-            return (ascii.is_ascii_uppercase() || ascii.is_ascii_digit())
-                .then(|| char::from(ascii.to_ascii_lowercase()).into());
+            if ascii.is_ascii_uppercase() || ascii.is_ascii_digit() {
+                return Some(char::from(ascii.to_ascii_lowercase()).into());
+            }
+            crate::shortcut_parse::OEM_KEYS
+                .iter()
+                .find_map(|&(label, code)| (vk == code).then_some(label))?
         }
     };
     Some(key.into())
@@ -180,6 +184,34 @@ mod tests {
         HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_A, VK_DELETE, VK_END, VK_ESCAPE,
         VK_F, VK_HOME, VK_NEXT, VK_PRIOR, VK_V,
     };
+
+    #[test]
+    fn punctuation_bindings_round_trip_through_the_passive_panel() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+        for (key, code) in "`-=[]\\;',./".chars().zip([
+            0xc0, 0xbd, 0xbb, 0xdb, 0xdd, 0xdc, 0xba, 0xde, 0xbc, 0xbe, 0xbf,
+        ]) {
+            let vk = VIRTUAL_KEY(code);
+            let parsed =
+                crate::shortcut_parse::parse_paste_shortcut(&format!("Ctrl+Shift+{key}")).unwrap();
+            let mods = MOD_CONTROL | MOD_SHIFT;
+            assert_eq!(parsed.modifiers, mods);
+            assert_eq!(parsed.key, u32::from(code));
+            assert_eq!(
+                route_key(Full, vk, mods, &[(parsed.modifiers, parsed.key)]),
+                PassThrough
+            );
+            let Some(super::PanelInput::Shortcut {
+                key: forwarded,
+                control: true,
+                shift: true,
+            }) = super::panel_input(CaptureAll, vk, 0, 0, mods)
+            else {
+                panic!("missing panel shortcut for {key}");
+            };
+            assert_eq!(forwarded, key.to_string());
+        }
+    }
 
     #[test]
     fn system_and_registered_hotkeys_take_precedence_in_both_modes() {

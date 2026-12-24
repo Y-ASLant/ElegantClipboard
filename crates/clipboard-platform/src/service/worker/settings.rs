@@ -21,11 +21,24 @@ fn save_hotkey(preferences: &Preferences, hotkey: HotkeyPreference) -> Result<Ho
         &preferences.sequence_paste_hotkey()?,
         &hotkey,
     )?;
+    if let HotkeyPreference::Shortcut(value) = &hotkey {
+        check_batch_binding(&preferences.batch_mode_hotkey()?, value)?;
+    }
     preferences.set_hotkey(hotkey.clone())?;
     Ok(hotkey)
 }
 
-fn save_paste_shortcuts(preferences: &Preferences, shortcuts: &PasteShortcutConfig) -> Result<()> {
+fn save_paste_shortcuts(
+    preferences: &Preferences,
+    shortcuts: &mut PasteShortcutConfig,
+) -> Result<()> {
+    let batch = preferences.batch_mode_hotkey()?;
+    for slot in shortcuts.recent.iter_mut().chain(&mut shortcuts.favorites) {
+        if !slot.is_empty() {
+            *slot = crate::hotkey::normalize_paste_shortcut(slot)?;
+            check_batch_binding(&batch, slot)?;
+        }
+    }
     let hotkey = preferences.hotkey()?;
     crate::hotkey::validate_paste_shortcuts(shortcuts, &hotkey)?;
     crate::hotkey::validate_sequence_shortcut(
@@ -42,6 +55,7 @@ fn save_sequence_hotkey(preferences: &Preferences, shortcut: &str) -> Result<Str
     let hotkey = preferences.hotkey()?;
     crate::hotkey::validate_paste_shortcuts(&shortcuts, &hotkey)?;
     crate::hotkey::validate_sequence_shortcut(&shortcuts, &shortcut, &hotkey)?;
+    check_batch_binding(&preferences.batch_mode_hotkey()?, &shortcut)?;
     preferences.set_sequence_paste_hotkey(&shortcut)?;
     Ok(shortcut)
 }
@@ -51,6 +65,13 @@ fn shortcut_conflicts(other: &str, normalized: &str) -> bool {
     !other.trim().is_empty()
         && crate::hotkey::normalize_paste_shortcut(other)
             .is_ok_and(|other| normalized.eq_ignore_ascii_case(&other))
+}
+
+fn check_batch_binding(batch: &str, normalized: &str) -> Result<()> {
+    if !normalized.is_empty() && shortcut_conflicts(batch, normalized) {
+        anyhow::bail!("{normalized} 与多选快捷键冲突");
+    }
+    Ok(())
 }
 
 /// 多选切换快捷键：窗口内生效；不得撞主热键、序列推进键或槽位。
@@ -122,9 +143,9 @@ impl Worker {
 
     pub(super) fn handle_set_paste_shortcuts(
         &mut self,
-        shortcuts: Box<PasteShortcutConfig>,
+        mut shortcuts: Box<PasteShortcutConfig>,
     ) -> Result<()> {
-        let result = save_paste_shortcuts(&self.preferences, &shortcuts)
+        let result = save_paste_shortcuts(&self.preferences, &mut shortcuts)
             .map(|()| shortcuts)
             .map_err(|error| error.to_string());
         self.send_event(Event::PasteShortcutsSaved(result))
@@ -222,6 +243,50 @@ mod tests {
     use clipboard_core::database::Database;
 
     #[test]
+    fn punctuation_shortcuts_survive_restart_and_alias_conflicts_in_both_directions() -> Result<()>
+    {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.db");
+        {
+            let db = Database::new(path.clone())?;
+            let prefs = Preferences::new(&db);
+            save_hotkey(&prefs, HotkeyPreference::Shortcut("Alt+Backquote".into()))?;
+            save_sequence_hotkey(&prefs, "Ctrl++")?;
+            save_batch_hotkey(&prefs, "Ctrl+?")?;
+            let mut slots = prefs.paste_shortcuts()?;
+            slots.set_slot(false, 1, "Ctrl+Backslash".into())?;
+            slots.set_slot(true, 1, "Alt+~".into())?;
+            save_paste_shortcuts(&prefs, &mut slots)?;
+            for collision in [
+                "Alt+`",
+                "Ctrl+Shift+=",
+                "Ctrl+Shift+/",
+                "Alt+Shift+Backquote",
+            ] {
+                slots.set_slot(false, 2, collision.into())?;
+                assert!(
+                    save_paste_shortcuts(&prefs, &mut slots).is_err(),
+                    "{collision}"
+                );
+            }
+            assert!(save_batch_hotkey(&prefs, "Ctrl+Shift+Equal").is_err());
+            assert!(save_sequence_hotkey(&prefs, "Ctrl+Shift+Slash").is_err());
+            assert!(
+                save_hotkey(&prefs, HotkeyPreference::Shortcut("Ctrl+Shift+/".into())).is_err()
+            );
+        }
+        let db = Database::new(path)?;
+        let saved = Preferences::new(&db).snapshot()?;
+        assert_eq!(saved.hotkey, HotkeyPreference::Shortcut("Alt+`".into()));
+        assert_eq!(saved.sequence_hotkey, "Ctrl+Shift+=");
+        assert_eq!(saved.batch_hotkey, "Ctrl+Shift+/");
+        assert_eq!(saved.paste_shortcuts.slot(false, 1), Some("Ctrl+\\"));
+        assert_eq!(saved.paste_shortcuts.slot(true, 1), Some("Alt+Shift+`"));
+        assert_eq!(saved.paste_shortcuts.slot(false, 2), Some(""));
+        Ok(())
+    }
+
+    #[test]
     fn conflicting_changes_leave_all_persisted_shortcuts_intact() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("settings.db");
@@ -232,11 +297,11 @@ mod tests {
         let sequence = save_sequence_hotkey(&preferences, " alt + control + f8 ")?;
         let mut slots = preferences.paste_shortcuts()?;
         slots.set_slot(false, 1, "Alt+1".into())?;
-        save_paste_shortcuts(&preferences, &slots)?;
+        save_paste_shortcuts(&preferences, &mut slots)?;
         assert!(save_hotkey(&preferences, HotkeyPreference::Shortcut(sequence.clone())).is_err());
         let mut conflicting = slots.clone();
         conflicting.set_slot(false, 1, sequence.clone())?;
-        assert!(save_paste_shortcuts(&preferences, &conflicting).is_err());
+        assert!(save_paste_shortcuts(&preferences, &mut conflicting).is_err());
         assert!(save_sequence_hotkey(&preferences, "Ctrl+Alt+F7").is_err());
         assert!(save_sequence_hotkey(&preferences, slots.slot(false, 1).unwrap()).is_err());
         assert!(save_sequence_hotkey(&preferences, "Ctrl+").is_err());
@@ -272,7 +337,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(save_paste_shortcuts(&preferences, &next_slots).is_err());
+        assert!(save_paste_shortcuts(&preferences, &mut next_slots).is_err());
         assert!(save_sequence_hotkey(&preferences, "Ctrl+Alt+F8").is_err());
         assert_eq!(preferences.hotkey()?, main);
         assert_eq!(preferences.paste_shortcuts()?, slots);
@@ -284,7 +349,7 @@ mod tests {
             &preferences,
             HotkeyPreference::Shortcut("Ctrl+Alt+F7".into()),
         )?;
-        save_paste_shortcuts(&preferences, &next_slots)?;
+        save_paste_shortcuts(&preferences, &mut next_slots)?;
         save_sequence_hotkey(&preferences, "Ctrl+Alt+F8")?;
         assert_eq!(
             preferences.hotkey()?,
