@@ -85,7 +85,7 @@ fn click_activate_rect_with_scale(handle: isize, live_scale: Option<f32>) -> Opt
 fn live_window_scale(hwnd: HWND) -> Option<f32> {
     // SAFETY: hwnd is a live top-level window; GetDpiForWindow returns 0 when unavailable.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
-    (dpi != 0).then(|| dpi as f32 / 96.0)
+    (dpi != 0).then_some(dpi as f32 / 96.0)
 }
 
 fn bounds_to_physical_rect(bounds: Bounds<Pixels>, scale: f32) -> Option<RECT> {
