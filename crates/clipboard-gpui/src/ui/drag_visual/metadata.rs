@@ -66,8 +66,8 @@ impl HistoryCardSnapshot {
                 .text_system()
                 .layout_line(&summary, font, &[style.to_run(summary.len())], None)
         });
-        // Always plan for the buttons to avoid moving the filter under the
-        // pointer. Only spend their reserved space while they are visible.
+        // Always reserve the button strip so hover cannot re-truncate the
+        // summary or move the source filter under the pointer.
         let primary = line.as_ref().map_or(px(0.), |line| {
             let end = summary.find(" · ").unwrap_or(summary.len());
             line.x_for_index(end).ceil()
@@ -83,7 +83,7 @@ impl HistoryCardSnapshot {
                 available -= width + gap;
                 badge
             });
-        if actions.is_some() {
+        if action_width > px(0.) {
             available -= action_width + gap;
         }
         let (visible, hidden) = if let Some(line) = line {
