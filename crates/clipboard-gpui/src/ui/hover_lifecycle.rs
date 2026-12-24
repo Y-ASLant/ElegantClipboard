@@ -155,46 +155,9 @@ impl ClipboardView {
 
     #[cfg(windows)]
     fn hover_pointer_on_source(&self, id: Option<i64>, x: f32, y: f32) -> bool {
-        let Some(id) = id else {
-            tracing::debug!("Hover source miss: no preview id");
-            return false;
-        };
-        let Some(viewport) = self.drag_viewport.get() else {
-            tracing::debug!(id, x, y, "Hover source miss: list viewport missing");
-            return false;
-        };
-        if !viewport.contains(&point(px(x), px(y))) {
-            tracing::debug!(
-                id,
-                x,
-                y,
-                ?viewport,
-                "Hover source miss: pointer outside list"
-            );
-            return false;
-        }
-        let Some(index) = self.history.item_index(id) else {
-            tracing::debug!(id, "Hover source miss: history row not found");
-            return false;
-        };
-        let Some(row) = self.history_hover_row(index) else {
-            tracing::debug!(id, index, "Hover source miss: history offset missing");
-            return false;
-        };
-        let origin = viewport.top() + self.scroll.offset().y;
-        let top = origin + row.start;
-        let bottom = origin + row.end;
-        let hit = px(y) >= top && px(y) < bottom;
-        if !hit {
-            tracing::debug!(
-                id,
-                y,
-                ?top,
-                ?bottom,
-                "Hover source miss: outside history row"
-            );
-        }
-        hit
+        id.and_then(|id| self.history.item_index(id))
+            .and_then(|index| self.history_hover_bounds(index))
+            .is_some_and(|bounds| bounds.contains(&point(px(x), px(y))))
     }
 
     pub(super) fn zoom_hover_from_card(

@@ -277,7 +277,20 @@ impl ClipboardView {
         self.display.pending = false;
         match result {
             Ok(display) => {
+                let previous = self.display.value;
                 self.display.value = display;
+                if previous.layout_mode != display.layout_mode
+                    || previous.masonry_columns != display.masonry_columns
+                {
+                    self.close_hover_preview("history_layout_changed", cx);
+                    self.scroll_to_top_task = None;
+                    if !self.todos_open {
+                        self.list_smooth_scroll.reset();
+                    }
+                    self.masonry_reorder_before.clear();
+                    self.masonry_drag_motion = history_masonry::DragMotion::default();
+                }
+                self.sync_history_layout(window, cx);
                 if !self.active_category_tab_visible() {
                     self.select_category(Some(ContentCategory::All), window, cx);
                 }

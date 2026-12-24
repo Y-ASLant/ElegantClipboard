@@ -1,6 +1,7 @@
 use super::presentation::content_type_label;
 use super::*;
-use std::{borrow::Cow, ops::Range};
+use clipboard_core::preferences::HistoryLayoutMode;
+use std::borrow::Cow;
 
 /// The virtual list and the card must lay out the very same title. In particular,
 /// a multi-file row displays names, not the count stored in `preview`.
@@ -42,10 +43,11 @@ fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, s
     (title, count)
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Metrics {
     scale_factor: f32,
     width: Pixels,
+    masonry: Option<history_masonry::Columns>,
     pin_inset: Pixels,
     density: CardDensity,
     max_lines: u8,
@@ -63,9 +65,18 @@ impl Metrics {
     ) -> Self {
         let font = &crate::design_system::active_fonts(cx).card;
         let density = display.card_density;
+        let viewport_width = window.viewport_size().width;
+        let masonry = (display.layout_mode == HistoryLayoutMode::Masonry).then(|| {
+            history_masonry::Columns::new(viewport_width, density, display.masonry_columns)
+        });
+        let width = masonry.map_or_else(
+            || visual::history_body_width(viewport_width, density),
+            |columns| visual::history_card_body_width(columns.card_width, density),
+        );
         Self {
             scale_factor: window.scale_factor(),
-            width: visual::history_body_width(window.viewport_size().width, density),
+            width,
+            masonry,
             pin_inset: (drag_visual::pin_marker_clearance(display.pin_marker_style, cx)
                 - px(visual::card_padding(density)))
             .max(px(0.)),
@@ -97,41 +108,6 @@ pub(super) struct MeasuredRow {
     width: Pixels,
     lines: u8,
     pub inline_height: Pixels,
-}
-
-/// Only the visible title reflows on hover. The list keeps its measured row height.
-pub(super) struct TitleLayout {
-    pub top: Pixels,
-    pub right: Pixels,
-    pub lines: u8,
-}
-
-impl MeasuredRow {
-    pub(super) fn fit_corner_bar(
-        &self,
-        bar_width: Pixels,
-        font: Pixels,
-        image: bool,
-    ) -> TitleLayout {
-        let right = bar_width + px(visual::SPACE_1);
-        if image && self.width < right + font * 4. {
-            // A thumbnail already provides vertical room for at least one line below the bar.
-            let top = px(visual::CONTROL_HEIGHT_COMPACT - visual::SPACE_1 / 2.);
-            let covered =
-                (f32::from(top) / (f32::from(font) * visual::COPY_LINE_HEIGHT)).ceil() as u8;
-            TitleLayout {
-                top,
-                right: px(0.),
-                lines: self.lines.saturating_sub(covered).max(1),
-            }
-        } else {
-            TitleLayout {
-                top: px(0.),
-                right,
-                lines: self.lines,
-            }
-        }
-    }
 }
 
 /// Snapshot replies can arrive outside render. Use this window's shaping cache,
@@ -249,6 +225,39 @@ fn align_history_rows(
     }
 }
 
+/// Use the visible card, not its padded slot or the inline translation below it.
+fn visible_history_card(
+    masonry: Option<&history_masonry::Layout>,
+    row_offsets: &[Pixels],
+    index: usize,
+    viewport: Bounds<Pixels>,
+    scroll_offset: Point<Pixels>,
+    top_inset: Pixels,
+    bottom_inset: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let slot = if let Some(layout) = masonry {
+        let placement = layout.placement(index)?;
+        Bounds::new(
+            point(layout.column_left(placement), placement.top),
+            size(placement.width, placement.height),
+        )
+    } else {
+        let top = *row_offsets.get(index)?;
+        let bottom = *row_offsets.get(index + 1)?;
+        Bounds::new(point(px(0.), top), size(viewport.size.width, bottom - top))
+    };
+    let origin = viewport.origin + scroll_offset + slot.origin;
+    let card = Bounds::new(
+        origin + point(px(PAGE_PADDING), top_inset),
+        size(
+            slot.size.width - px(2. * PAGE_PADDING),
+            slot.size.height - top_inset - bottom_inset,
+        ),
+    )
+    .intersect(&viewport);
+    (card.size.width > px(0.) && card.size.height > px(0.)).then_some(card)
+}
+
 impl ClipboardView {
     /// Reflow even if window-size persistence is off, or a different font of
     /// the same size was selected. Height-only resizes don't change wrapping.
@@ -261,20 +270,27 @@ impl ClipboardView {
         }
     }
 
-    /// The trailing page inset belongs to the virtual list, not the hover source.
-    pub(super) fn history_hover_row(&self, index: usize) -> Option<Range<Pixels>> {
-        let top = *self.row_offsets.get(index)?;
-        let mut bottom = *self.row_offsets.get(index + 1)?;
-        if index + 1 == self.row_sizes.len() {
-            bottom -= px(visual::last_row_extra(self.display.value.card_density));
-        }
-        if let Some(item) = self.history.items.get(index)?.as_ref() {
-            let inline = self.history_layout.row(item.id).inline_height;
-            if inline > px(0.) {
-                bottom -= inline + px(visual::card_spacing(self.display.value.card_density));
-            }
-        }
-        Some(top..bottom)
+    /// The hover source rectangle in logical window coordinates.
+    pub(super) fn history_hover_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
+        let item = self.history.items.get(index)?.as_ref()?;
+        let density = self.display.value.card_density;
+        let spacing = px(visual::card_spacing(density));
+        let bottom = if index + 1 == self.history.items.len() {
+            px(PAGE_PADDING)
+        } else {
+            spacing
+        };
+        let inline = self.history_layout.rows.get(&item.id)?.inline_height;
+        visible_history_card(
+            (self.display.value.layout_mode == HistoryLayoutMode::Masonry)
+                .then_some(&self.history_masonry),
+            &self.row_offsets,
+            index,
+            self.scroll.bounds(),
+            self.scroll.offset(),
+            spacing,
+            bottom + inline,
+        )
     }
 
     pub(super) fn rebuild_row_layout(&mut self) {
@@ -342,6 +358,12 @@ impl ClipboardView {
             last.height += px(visual::last_row_extra(density));
         }
         align_history_rows(&mut sizes, &mut self.row_offsets, metrics.scale_factor);
+        if let Some(columns) = metrics.masonry {
+            self.history_masonry.rebuild(&sizes, columns);
+            self.masonry_drag_motion.invalidate_preview();
+        } else {
+            self.history_masonry = history_masonry::Layout::default();
+        }
         self.row_sizes = Rc::new(sizes);
         self.drag_motion = DragMotionState::default();
     }
@@ -349,7 +371,11 @@ impl ClipboardView {
 
 #[cfg(test)]
 mod tests {
-    use super::{CardDensity, LanguagePreference, Metrics, body_height, px, row_title, visual};
+    use super::{
+        Bounds, CardDensity, LanguagePreference, Metrics, body_height,
+        history_masonry::{Columns, Layout},
+        point, px, row_title, size, visible_history_card, visual,
+    };
     use clipboard_core::History;
 
     #[test]
@@ -374,27 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn narrow_image_title_fits_below_the_corner_actions_without_growing_the_card() {
-        let font = px(18.);
-        let bar_width = px(106.);
-        let thumbnail = visual::thumbnail_size(CardDensity::Compact);
-        let mut row = super::MeasuredRow {
-            width: px(120.),
-            lines: 1,
-            ..Default::default()
-        };
-        let narrow = row.fit_corner_bar(bar_width, font, true);
-        let bar_bottom = px(visual::CONTROL_HEIGHT_COMPACT - visual::SPACE_1);
-        assert!(narrow.top >= bar_bottom);
-        assert!(narrow.top + font * visual::COPY_LINE_HEIGHT <= px(thumbnail.1));
-        assert_eq!(narrow.lines, 1);
-        row.width = px(300.);
-        let wide = row.fit_corner_bar(bar_width, font, true);
-        assert_eq!(wide.top, px(0.));
-        assert!(wide.right >= bar_width);
-    }
-
-    #[test]
     fn deep_hover_stays_on_the_rendered_row_after_a_scale_change() {
         let index = 2354;
         let mut offsets = Vec::new();
@@ -409,11 +414,80 @@ mod tests {
     }
 
     #[test]
+    fn scrolled_masonry_hover_is_clipped_to_the_card_in_its_own_column() {
+        let mut layout = Layout::default();
+        let heights = [100., 150., 120., 75.].map(|height| size(px(0.), px(height)));
+        layout.rebuild(&heights, Columns::new(px(400.), CardDensity::Standard, 2));
+
+        let source = visible_history_card(
+            Some(&layout),
+            &[0., 100., 250., 370., 445.].map(px),
+            3,
+            Bounds::new(point(px(16.), px(80.)), size(px(400.), px(85.))),
+            point(px(0.), px(-165.)),
+            px(4.),
+            px(10.),
+        );
+
+        assert_eq!(
+            source,
+            Some(Bounds::new(
+                point(px(220.), px(80.)),
+                size(px(186.), px(50.))
+            ))
+        );
+    }
+
+    #[test]
+    fn masonry_card_above_the_viewport_has_no_hover_source() {
+        let mut layout = Layout::default();
+        layout.rebuild(
+            &[size(px(0.), px(80.)); 4],
+            Columns::new(px(440.), CardDensity::Standard, 3),
+        );
+
+        assert_eq!(
+            visible_history_card(
+                Some(&layout),
+                &[0., 80., 160., 240., 320.].map(px),
+                2,
+                Bounds::new(point(px(0.), px(100.)), size(px(440.), px(60.))),
+                point(px(0.), px(-90.)),
+                px(4.),
+                px(4.),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn list_hover_excludes_inline_translation_and_the_trailing_inset() {
+        let source = visible_history_card(
+            None,
+            &[0., 64., 144., 248.].map(px),
+            2,
+            Bounds::new(point(px(15.), px(60.)), size(px(380.), px(120.))),
+            point(px(0.), px(-118.)),
+            px(4.),
+            px(54.),
+        );
+
+        assert_eq!(
+            source,
+            Some(Bounds::new(
+                point(px(25.), px(90.)),
+                size(px(360.), px(46.))
+            ))
+        );
+    }
+
+    #[test]
     fn pinned_thumbnail_leaves_only_the_visible_title_column() {
         let density = CardDensity::Spacious;
         let mut metrics = Metrics {
             scale_factor: 1.,
             width: visual::history_body_width(px(320.), density),
+            masonry: None,
             pin_inset: px(15.),
             density,
             max_lines: 2,

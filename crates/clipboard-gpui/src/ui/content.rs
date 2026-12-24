@@ -163,7 +163,9 @@ impl ClipboardView {
                     .id("toolbar-row")
                     .w_full()
                     .px(px(PAGE_PADDING))
-                    .pb(px(visual::SPACE_2))
+                    .pb(px((visual::LIST_CHROME_GAP
+                        - visual::card_spacing(self.display.value.card_density))
+                    .max(0.)))
                     .flex_none()
                     // Filters, mode controls, and the drag target share one row.
                     .child(self.render_toolbar_slot(window, cx)),

@@ -16,6 +16,16 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.render_row_with_height(index, self.row_sizes[index].height, window, cx)
+    }
+
+    pub(super) fn render_row_with_height(
+        &self,
+        index: usize,
+        row_height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(item) = self.history.items[index].as_ref() else {
             return self.render_skeleton_row(index, cx);
         };
@@ -120,10 +130,16 @@ impl ClipboardView {
         };
         let motion = gpui_kit::base::motion::Transition::new(crate::design_system::MOTION_STANDARD)
             .easing(cx.theme().motion.easing_move.clone());
-        // Only hover interpolates. A selection may last just one key-repeat frame.
+        // Hover and selection share one color transition so keyboard navigation
+        // does not snap the card surface between two unrelated states.
         // Translucent surfaces still snap to avoid additive-alpha fringes.
-        let hover_background = if cx.theme().colors.list.a < 1. {
+        let background_target = if card.selected {
+            cx.theme().list_active
+        } else {
             hover_background
+        };
+        let background = if cx.theme().colors.list.a < 1. {
+            background_target
         } else {
             let channel = if cx.theme().is_dark() {
                 "history-surface-dark"
@@ -132,16 +148,11 @@ impl ClipboardView {
             };
             visual::transition_color(
                 ElementId::from((channel, id as usize)),
-                hover_background,
+                background_target,
                 motion.clone(),
                 window,
                 cx,
             )
-        };
-        let background = if card.selected {
-            cx.theme().list_active
-        } else {
-            hover_background
         };
         let keyboard_actions =
             focused && self.keyboard_row_actions && self.list_focus.is_focused(window);
@@ -177,7 +188,6 @@ impl ClipboardView {
                 }))
                 .opacity(action_opacity)
         });
-        let mut corner_title = None;
         let (action_width, actions, overlay) = match card.display.action_bar_position {
             CardActionBarPosition::Bottom => {
                 (width, actions.map(IntoElement::into_any_element), None)
@@ -185,11 +195,6 @@ impl ClipboardView {
             CardActionBarPosition::TopRight => {
                 let overlay = actions.map(|bar| {
                     let bar_width = width + px(visual::SPACE_1 + visual::BORDER_WIDTH * 2.);
-                    corner_title = Some(measured.fit_corner_bar(
-                        bar_width,
-                        crate::design_system::active_fonts(cx).card.size,
-                        card.is_image,
-                    ));
                     let inset =
                         px(visual::card_padding(card.display.card_density) - visual::SPACE_1);
                     let right = if card.is_pinned {
@@ -223,13 +228,27 @@ impl ClipboardView {
                     window,
                     action_width,
                     actions,
-                    corner_title,
                     source_filter: (!self.batch_mode && self.display.value.show_source_app)
                         .then(|| cx.weak_entity()),
                 },
                 cx,
             )
-            .children(overlay);
+            .children(overlay)
+            .id(("history-card-surface", id as usize))
+            .on_hover(cx.listener(move |this, is_hovered: &bool, window, cx| {
+                hovered.update(cx, |hovered, _| hovered.content = *is_hovered);
+                this.set_hover_source(id, *is_hovered, window, cx);
+                cx.notify();
+            }))
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    // Native menus can close without changing this card's cached hover state.
+                    if !this.hover_source_active {
+                        this.set_hover_source(id, true, window, cx);
+                    }
+                    this.update_hover_anchor(id, event.position.y, cx);
+                }),
+            );
         let measured_size = Rc::new(Cell::new(size(px(0.), px(0.))));
         let drag_enabled = !self.reorder_pending
             && !self.history.loading
@@ -238,7 +257,6 @@ impl ClipboardView {
         let live_drag_source = self.card_drag_active(cx) && self.drag_source_id() == Some(id);
         let card_spacing = visual::card_spacing(self.display.value.card_density);
         let last = index + 1 == self.history.items.len();
-        let row_height = self.row_sizes[index].height;
         let bottom = px(if last { PAGE_PADDING } else { card_spacing });
         let (source_height, source_bottom) = match inline_translation {
             Some(_) => (row_height - measured.inline_height - bottom, px(0.)),
@@ -251,20 +269,6 @@ impl ClipboardView {
         let row = div()
             .id(("history-row", id as usize))
             .relative()
-            .on_hover(cx.listener(move |this, is_hovered: &bool, window, cx| {
-                hovered.update(cx, |hovered, _| hovered.content = *is_hovered);
-                this.set_hover_source(id, *is_hovered, window, cx);
-                cx.notify();
-            }))
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    // Native menus can close without changing this row's cached hover state.
-                    if !this.hover_source_active {
-                        this.set_hover_source(id, true, window, cx);
-                    }
-                    this.update_hover_anchor(id, event.position.y, cx);
-                }),
-            )
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
                 if hover_zoom_modifier(event.modifiers)
                     && this.zoom_hover_from_card(
@@ -326,7 +330,7 @@ impl ClipboardView {
                             this.history.selected = Some(drag.id);
                             this.drop_target = None;
                             this.drag_motion.hovered = None;
-                            this.start_card_drag_scroll(cx);
+                            this.start_card_drag_scroll(window, cx);
                             preview.native_preview = this.begin_card_drag(
                                 external_drag::CardDrag::History(Rc::new(preview.clone())),
                                 offset,
@@ -388,10 +392,12 @@ impl ClipboardView {
                 row.pb(bottom)
                     .child(self.inline_translation_panel(id, state, border, cx))
             });
-        let positioned = if let Some(offset) = self
-            .reorder_offsets
-            .get(&id)
-            .filter(|_| !self.card_drag_active(cx))
+        let positioned = if self.display.value.layout_mode
+            == clipboard_core::preferences::HistoryLayoutMode::List
+            && let Some(offset) = self
+                .reorder_offsets
+                .get(&id)
+                .filter(|_| !self.card_drag_active(cx))
         {
             visual::reflow(
                 row,

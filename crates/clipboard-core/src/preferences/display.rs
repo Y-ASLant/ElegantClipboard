@@ -3,6 +3,14 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum HistoryLayoutMode {
+    #[default]
+    List,
+    Masonry,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TimeFormat {
     #[default]
     Absolute,
@@ -71,6 +79,8 @@ impl CategoryTabVisibility {
 #[serde(default)]
 pub struct DisplayPreference {
     pub category_tabs: CategoryTabVisibility,
+    pub layout_mode: HistoryLayoutMode,
+    pub masonry_columns: u8,
     pub card_density: CardDensity,
     pub card_max_lines: u8,
     pub pin_marker_style: PinMarkerStyle,
@@ -88,6 +98,8 @@ impl Default for DisplayPreference {
     fn default() -> Self {
         Self {
             category_tabs: CategoryTabVisibility::default(),
+            layout_mode: HistoryLayoutMode::List,
+            masonry_columns: 2,
             card_density: CardDensity::Standard,
             card_max_lines: 2,
             pin_marker_style: PinMarkerStyle::default(),
@@ -112,6 +124,8 @@ impl DisplayPreference {
     }
 
     pub fn valid(self) -> bool {
-        (1..=10).contains(&self.card_max_lines) && self.category_tabs.valid_for_filter_bar()
+        (1..=10).contains(&self.card_max_lines)
+            && (2..=3).contains(&self.masonry_columns)
+            && self.category_tabs.valid_for_filter_bar()
     }
 }

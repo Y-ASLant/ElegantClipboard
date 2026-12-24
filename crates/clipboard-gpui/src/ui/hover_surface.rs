@@ -172,7 +172,7 @@ pub(super) fn render_preview(
     } else {
         let animated = surface.with_animation(
             ("hover-preview-size", generation),
-            Animation::new(crate::design_system::MOTION_STANDARD).with_easing(ease_out_quint()),
+            Animation::new(crate::motion::PANEL_IN).with_easing(ease_out_quint()),
             move |this, progress| {
                 let bounds = reveal_bounds(target, source.size, side, anchor_y, viewport, progress);
                 this.left(bounds.left())
@@ -231,7 +231,7 @@ pub(super) fn render_preview(
         preview
             .with_animation(
                 ("hover-preview-opacity", generation),
-                Animation::new(crate::design_system::MOTION_STANDARD).with_easing(ease_out_quint()),
+                Animation::new(crate::motion::PANEL_IN).with_easing(ease_out_quint()),
                 |this, progress| this.opacity(progress),
             )
             .into_any_element()

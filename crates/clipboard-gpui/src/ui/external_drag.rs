@@ -319,6 +319,12 @@ impl ClipboardView {
                     let client_pointer = if outside {
                         this.card_drag_direction = 0;
                         this.set_favorite_drop_hovered(false, cx);
+                        if this.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                            && this.drop_target.take().is_some()
+                        {
+                            this.clear_masonry_drag_preview();
+                            this.list_surface.update(cx, |_, cx| cx.notify());
+                        }
                         None
                     } else {
                         match drag_client_point(source, pointer, window) {
@@ -475,7 +481,15 @@ impl ClipboardView {
             .history()
             .is_some_and(|drag| self.history_favorite_drop_at(drag, pointer));
         self.set_favorite_drop_hovered(over_favorites, cx);
-        let Some(bounds) = self.drag_viewport.get() else {
+        let scroll_bounds = if self.todos_open {
+            self.todo_scroll.bounds()
+        } else {
+            self.scroll.bounds()
+        };
+        let bounds = (scroll_bounds.size.width > px(0.) && scroll_bounds.size.height > px(0.))
+            .then_some(scroll_bounds)
+            .or_else(|| self.drag_viewport.get());
+        let Some(bounds) = bounds else {
             return;
         };
         let inside = bounds.contains(&pointer);
@@ -490,13 +504,20 @@ impl ClipboardView {
         };
         let target = if inside && drag.valid(self, cx) {
             match drag {
-                CardDrag::History(drag) => self.history_drag_target(drag, bounds.top(), pointer.y),
+                CardDrag::History(drag) => self.history_drag_target(
+                    drag,
+                    bounds.top(),
+                    Point::new(pointer.x - bounds.left(), pointer.y),
+                ),
                 CardDrag::Todo(drag) => self.todo_drag_target(drag, bounds.top(), pointer.y, cx),
             }
         } else {
             self.drag_motion.hovered = None;
             None
         };
+        if target.is_none() {
+            self.clear_masonry_drag_preview();
+        }
         let current = match drag {
             CardDrag::History(_) => &mut self.drop_target,
             CardDrag::Todo(_) => &mut self.todo_drop_target,
@@ -551,6 +572,7 @@ impl ClipboardView {
         }
         if !self.reorder_pending {
             self.drop_target = None;
+            self.clear_masonry_drag_preview();
         }
         self.card_drag_direction = 0;
         if !self.todo_reorder_pending {

@@ -15,29 +15,53 @@ impl ClipboardView {
             Ok(()) if generation == self.history.generation => {
                 self.feedback_revision += 1;
                 self.reorder_offsets.clear();
-                for (index, item) in self.history.items.loaded() {
-                    if let Some(old_top) = self.reorder_before.get(&item.id) {
-                        let offset = old_top - f32::from(self.row_offsets[index]);
-                        if offset != 0. {
-                            self.reorder_offsets.insert(item.id, offset);
+                if self.display.value.layout_mode
+                    == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                {
+                    let offsets = self
+                        .history
+                        .items
+                        .loaded()
+                        .filter_map(|(index, item)| {
+                            let before = self.masonry_reorder_before.get(&item.id)?;
+                            let after = self.history_masonry.origin(index)? + self.scroll.offset();
+                            let painted = self.masonry_drag_motion.painted_offset(item.id);
+                            let offset = Point::new(
+                                f32::from(before.x - after.x) + painted.x,
+                                f32::from(before.y - after.y) + painted.y,
+                            );
+                            (offset != Point::default()).then_some((item.id, offset))
+                        })
+                        .collect();
+                    self.masonry_drag_motion.land(offsets);
+                } else {
+                    for (index, item) in self.history.items.loaded() {
+                        if let Some(old_top) = self.reorder_before.get(&item.id) {
+                            let offset = old_top - f32::from(self.row_offsets[index]);
+                            if offset != 0. {
+                                self.reorder_offsets.insert(item.id, offset);
+                            }
                         }
                     }
                 }
                 if self.history.item_index(from).is_some() {
                     self.history.selected = Some(from);
                 }
-                self.feedback_task = Some(cx.spawn(async move |view, cx| {
-                    cx.background_executor()
-                        .timer(visual::DRAG_MOTION_DURATION)
-                        .await;
-                    let _ = view.update(cx, |this, cx| {
-                        this.reorder_offsets.clear();
-                        cx.notify();
-                    });
-                }));
+                if !self.reorder_offsets.is_empty() {
+                    self.feedback_task = Some(cx.spawn(async move |view, cx| {
+                        cx.background_executor()
+                            .timer(visual::DRAG_MOTION_DURATION)
+                            .await;
+                        let _ = view.update(cx, |this, cx| {
+                            this.reorder_offsets.clear();
+                            cx.notify();
+                        });
+                    }));
+                }
                 self.is_error = false;
             }
             Ok(()) => {
+                self.clear_masonry_drag_preview();
                 self.set_feedback_message(
                     tr(
                         self.language,
@@ -49,11 +73,13 @@ impl ClipboardView {
                 self.is_error = false;
             }
             Err(error) => {
+                self.clear_masonry_drag_preview();
                 self.set_feedback_message(error);
                 self.is_error = true;
             }
         }
         self.reorder_before.clear();
+        self.masonry_reorder_before.clear();
         true
     }
     pub(super) fn valid_drag(&self, drag: &HistoryDrag) -> bool {
@@ -131,17 +157,50 @@ impl ClipboardView {
         true
     }
 
+    pub(super) fn clear_masonry_drag_preview(&mut self) {
+        self.masonry_drag_motion.clear();
+    }
+
+    fn masonry_drag_target(&mut self, source: usize, pointer: Point<Pixels>) -> Option<DropTarget> {
+        let layout = &self.history_masonry;
+        let items = &self.history.items;
+        let hit = layout.target_at(pointer).and_then(|(index, after)| {
+            Some((
+                index,
+                DropTarget {
+                    id: items.id_at(index)?,
+                    after,
+                },
+            ))
+        });
+        let movement =
+            hit.and_then(|(index, target)| DragPlacement::new(source, index, target.after));
+        self.masonry_drag_motion.preview(movement, |placement| {
+            layout
+                .preview_offsets(placement)
+                .filter_map(|(index, offset)| {
+                    items.get(index)?.as_ref().map(|item| (item.id, offset))
+                })
+                .collect()
+        });
+        hit.map(|(_, target)| target)
+    }
+
     pub(super) fn history_drag_target(
         &mut self,
         drag: &HistoryDrag,
         viewport_top: Pixels,
-        pointer_y: Pixels,
+        pointer: Point<Pixels>,
     ) -> Option<DropTarget> {
         if drag.batch_count > 0 || !self.valid_drag(drag) {
             return None;
         }
         let source = drag.card.card_index;
-        let content_y = pointer_y - viewport_top - self.scroll.offset().y;
+        let content_y = pointer.y - viewport_top - self.scroll.offset().y;
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
+        {
+            return self.masonry_drag_target(source, point(pointer.x, content_y));
+        }
         let items = &self.history.items;
         self.drag_motion.hover_target(
             source,
@@ -174,22 +233,33 @@ impl ClipboardView {
             },
             cx,
         ) {
+            self.clear_masonry_drag_preview();
             return;
         }
-        self.drag_motion.update(
-            Some((drag.id, target)),
-            |id| self.history.item_index(id),
-            &self.row_offsets,
-        );
+        if self.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::List {
+            self.drag_motion.update(
+                Some((drag.id, target)),
+                |id| self.history.item_index(id),
+                &self.row_offsets,
+            );
+            let placement = self.drag_motion.to;
+            self.reorder_before.clear();
+            self.reorder_before
+                .extend(self.history.items.loaded().map(|(index, item)| {
+                    let shift = placement.map_or(0., |p| p.shift(index, &self.row_offsets));
+                    (item.id, f32::from(self.row_offsets[index]) + shift)
+                }));
+        } else if crate::design_system::motion_enabled(cx) {
+            let scroll = self.scroll.offset();
+            self.masonry_reorder_before
+                .extend(self.history.items.loaded().filter_map(|(index, item)| {
+                    self.history_masonry
+                        .origin(index)
+                        .map(|origin| (item.id, origin + scroll))
+                }));
+        }
         self.reorder_pending = true;
         self.drop_target = Some(target);
-        let placement = self.drag_motion.to;
-        self.reorder_before.clear();
-        self.reorder_before
-            .extend(self.history.items.loaded().map(|(index, item)| {
-                let shift = placement.map_or(0., |p| p.shift(index, &self.row_offsets));
-                (item.id, f32::from(self.row_offsets[index]) + shift)
-            }));
     }
 
     pub(super) fn drop_history_card(&mut self, drag: &HistoryDrag, cx: &mut Context<Self>) {
@@ -209,32 +279,20 @@ impl ClipboardView {
                 .into(),
             );
             self.is_error = true;
-        } else if let Some(target) = target {
-            let loaded_pin = self
-                .history
-                .items
-                .loaded()
-                .find(|(_, item)| item.id == target.id)
-                .map(|(_, item)| item.pinned_in(drag.favorite_only));
-            if target.id != drag.id && loaded_pin == Some(drag.pinned) {
-                self.commit_history_reorder(drag, target, cx);
-            } else if loaded_pin.is_some_and(|pinned| pinned != drag.pinned) {
-                self.set_feedback_message(
-                    tr(
-                        self.language,
-                        "只能在同一置顶分区内排序",
-                        "Reorder stays within the same pinned section.",
-                    )
-                    .into(),
-                );
-                self.is_error = true;
-            }
+        } else if let Some(target) = target
+            && target.id != drag.id
+        {
+            self.commit_history_reorder(drag, target, cx);
+        }
+        if !self.reorder_pending {
+            self.clear_masonry_drag_preview();
         }
         cx.notify();
     }
 
-    pub(super) fn start_card_drag_scroll(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_card_drag_scroll(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.card_drag_direction = 0;
+        let main = window.window_handle();
         self.card_drag_scroll_task = Some(cx.spawn(async move |view, cx| {
             let mut ticks = 0usize;
             let mut scroll_target = None;
@@ -242,7 +300,7 @@ impl ClipboardView {
                 cx.background_executor()
                     .timer(visual::DRAG_SCROLL_INTERVAL)
                     .await;
-                let Ok(active) = view.update(cx, |this, cx| {
+                let Ok(active) = update_clipboard_window(&view, main, cx, |this, window, cx| {
                     if !this.card_drag_active(cx) {
                         if std::mem::take(&mut this.history_drag_uses_gpui) {
                             this.favorite_drop.hovered.set(false);
@@ -251,6 +309,7 @@ impl ClipboardView {
                         this.card_drag_direction = 0;
                         if !this.reorder_pending {
                             this.drop_target = None;
+                            this.clear_masonry_drag_preview();
                         }
                         this.list_surface.update(cx, |_, cx| cx.notify());
                         return false;
@@ -267,6 +326,32 @@ impl ClipboardView {
                     }
                     if this.todos_open {
                         this.scroll_todo_drag(cx);
+                        return true;
+                    }
+                    if this.display.value.layout_mode
+                        == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                    {
+                        let viewport = this.scroll.bounds();
+                        let offset = this.scroll.offset();
+                        let step = px(visual::DRAG_EDGE_ZONE) * f32::from(this.card_drag_direction);
+                        let limit =
+                            (this.history_content_height() - viewport.size.height).max(px(0.));
+                        let y = (offset.y - step).clamp(-limit, px(0.));
+                        if y != offset.y {
+                            let next = point(offset.x, y);
+                            this.scroll.set_offset(next);
+                            // The native loop samples the real pointer itself; GPUI's
+                            // fallback needs a fresh target even if the mouse didn't move.
+                            if this.external_drag.is_none()
+                                && let Some(source) = this
+                                    .drag_source_id()
+                                    .and_then(|id| this.history.item_index(id))
+                            {
+                                let pointer = window.mouse_position() - viewport.origin - next;
+                                this.drop_target = this.masonry_drag_target(source, pointer);
+                            }
+                            this.list_surface.update(cx, |_, cx| cx.notify());
+                        }
                         return true;
                     }
                     let current = scroll_target.unwrap_or_else(|| {

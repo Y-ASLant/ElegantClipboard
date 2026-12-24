@@ -30,31 +30,61 @@ enum HistoryAnchor {
     Row(usize, Pixels),
 }
 
+#[derive(Clone, Copy)]
+enum HistoryScrollGeometry<'a> {
+    List(&'a [Pixels]),
+    Masonry(&'a history_masonry::Layout),
+}
+
+impl HistoryScrollGeometry<'_> {
+    fn height(self) -> Pixels {
+        match self {
+            Self::List(offsets) => offsets.last().copied().unwrap_or_default(),
+            Self::Masonry(layout) => layout.total_height(),
+        }
+    }
+
+    fn row_at(self, y: Pixels) -> (usize, Pixels) {
+        match self {
+            Self::List(offsets) => history_top_row(offsets, y),
+            Self::Masonry(layout) => layout.first_on_screen(-y).map_or((0, px(0.)), |card| {
+                (card.index, (-y - card.top).max(px(0.)))
+            }),
+        }
+    }
+
+    fn row_extent(self, index: usize) -> (Pixels, Pixels) {
+        match self {
+            Self::List(offsets) => {
+                let index = index.min(offsets.len().saturating_sub(2));
+                let top = offsets[index];
+                (top, offsets.get(index + 1).copied().unwrap_or(top) - top)
+            }
+            Self::Masonry(layout) => layout
+                .clamped_placement(index)
+                .map_or((px(0.), px(0.)), |card| (card.top, card.height)),
+        }
+    }
+}
+
 impl HistoryAnchor {
-    fn capture(offsets: &[Pixels], y: Pixels, viewport: Pixels) -> Self {
+    fn capture(geometry: HistoryScrollGeometry<'_>, y: Pixels, viewport: Pixels) -> Self {
         // End can reach the bottom while the last page still contains placeholders.
         // GPUI rounds the scroll limit to hundredths of a logical pixel.
-        if y < px(0.)
-            && viewport > px(0.)
-            && offsets
-                .last()
-                .is_some_and(|end| *end + y <= viewport + px(0.01))
-        {
+        if y < px(0.) && viewport > px(0.) && geometry.height() + y <= viewport + px(0.01) {
             return Self::Bottom;
         }
-        let (index, partial) = history_top_row(offsets, y);
+        let (index, partial) = geometry.row_at(y);
         Self::Row(index, partial)
     }
 
-    fn restore(self, offsets: &[Pixels], viewport: Pixels) -> Pixels {
-        let limit = (offsets.last().copied().unwrap_or_default() - viewport).max(px(0.));
+    fn restore(self, geometry: HistoryScrollGeometry<'_>, viewport: Pixels) -> Pixels {
+        let limit = (geometry.height() - viewport).max(px(0.));
         let Self::Row(index, partial) = self else {
             return -limit;
         };
-        let index = index.min(offsets.len().saturating_sub(2));
-        let top = offsets[index];
-        let bottom = offsets.get(index + 1).copied().unwrap_or(top);
-        -(top + partial.min((bottom - top - px(1.)).max(px(0.)))).min(limit)
+        let (top, height) = geometry.row_extent(index);
+        -(top + partial.min((height - px(1.)).max(px(0.)))).min(limit)
     }
 }
 
@@ -431,12 +461,31 @@ impl ClipboardView {
         }
     }
 
+    fn history_scroll_geometry(&self) -> HistoryScrollGeometry<'_> {
+        // At a layout switch the old geometry, not the new preference, owns the scroll offset.
+        if self.history_masonry.total_height() > px(0.) {
+            HistoryScrollGeometry::Masonry(&self.history_masonry)
+        } else {
+            HistoryScrollGeometry::List(&self.row_offsets)
+        }
+    }
+
+    pub(super) fn history_content_height(&self) -> Pixels {
+        self.history_scroll_geometry().height()
+    }
+
     pub(super) fn rebuild_rows_keeping_scroll(&mut self) {
         let viewport = self.scroll.bounds().size.height;
-        let anchor = HistoryAnchor::capture(&self.row_offsets, self.scroll.offset().y, viewport);
+        let anchor = HistoryAnchor::capture(
+            self.history_scroll_geometry(),
+            self.scroll.offset().y,
+            viewport,
+        );
         self.rebuild_row_layout();
-        self.scroll
-            .set_offset(point(px(0.), anchor.restore(&self.row_offsets, viewport)));
+        self.scroll.set_offset(point(
+            px(0.),
+            anchor.restore(self.history_scroll_geometry(), viewport),
+        ));
     }
 
     fn reconcile_history_rows(&mut self, cx: &mut Context<Self>) {
@@ -473,23 +522,63 @@ impl ClipboardView {
 #[cfg(test)]
 mod tests {
     use super::{
-        DbClipboardItem, DeferredSnapshots, HistoryAnchor, HistorySnapshot, HistoryState, px,
+        DbClipboardItem, DeferredSnapshots, HistoryAnchor, HistoryScrollGeometry, HistorySnapshot,
+        HistoryState,
+        history_masonry::{Columns, Layout},
+        px, size,
     };
-    use clipboard_core::{HISTORY_PAGE_ROWS, History};
+    use clipboard_core::{HISTORY_PAGE_ROWS, History, preferences::CardDensity};
 
     #[test]
     fn end_follows_measured_rows_but_scrolling_away_releases_the_bottom() {
         let viewport = px(160.);
         let placeholders = [px(0.), px(80.), px(160.), px(240.)];
         let measured = [px(0.), px(120.), px(280.), px(400.)];
-        let end = HistoryAnchor::capture(&placeholders, px(-80.), viewport);
-        assert_eq!(end.restore(&measured, viewport), px(-240.));
+        let list = HistoryScrollGeometry::List;
+        let end = HistoryAnchor::capture(list(&placeholders), px(-80.), viewport);
+        assert_eq!(end.restore(list(&measured), viewport), px(-240.));
 
-        let away = HistoryAnchor::capture(&measured, px(-145.), viewport);
+        let away = HistoryAnchor::capture(list(&measured), px(-145.), viewport);
         let resized = [px(0.), px(100.), px(250.), px(360.)];
-        assert_eq!(away.restore(&resized, viewport), px(-125.));
-        let short = HistoryAnchor::capture(&placeholders[..3], px(0.), viewport);
-        assert_eq!(short.restore(&measured, viewport), px(0.));
+        assert_eq!(away.restore(list(&resized), viewport), px(-125.));
+        let short = HistoryAnchor::capture(list(&placeholders[..3]), px(0.), viewport);
+        assert_eq!(short.restore(list(&measured), viewport), px(0.));
+    }
+
+    #[test]
+    fn masonry_end_stays_at_the_bottom_when_placeholders_get_measured() {
+        let columns = Columns::new(px(500.), CardDensity::Standard, 2);
+        let mut layout = Layout::default();
+        let viewport = px(160.);
+        layout.rebuild(&[size(px(0.), px(80.)); 6], columns);
+        let end =
+            HistoryAnchor::capture(HistoryScrollGeometry::Masonry(&layout), px(-80.), viewport);
+
+        let heights = [80., 80., 80., 80., 200., 100.].map(|height| size(px(0.), px(height)));
+        layout.rebuild(&heights, columns);
+
+        assert_eq!(
+            end.restore(HistoryScrollGeometry::Masonry(&layout), viewport),
+            px(-200.)
+        );
+    }
+
+    #[test]
+    fn switching_to_list_preserves_the_masonry_leading_card_and_partial_offset() {
+        let mut layout = Layout::default();
+        layout.rebuild(
+            &[size(px(0.), px(100.)); 8],
+            Columns::new(px(500.), CardDensity::Standard, 3),
+        );
+        let viewport = px(100.);
+        let anchor =
+            HistoryAnchor::capture(HistoryScrollGeometry::Masonry(&layout), px(-120.), viewport);
+        let list = [0., 100., 200., 300., 400., 500., 600., 700., 800.].map(px);
+
+        assert_eq!(
+            anchor.restore(HistoryScrollGeometry::List(&list), viewport),
+            px(-320.)
+        );
     }
 
     #[test]
