@@ -112,6 +112,27 @@ fn is_metadata(name: &str) -> bool {
         )
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn read_paste_snapshot(
+    clipboard: &ClipboardContext,
+    mut allowed: CaptureFormatPreference,
+) -> Result<ClipboardSnapshot> {
+    // Before per-format history filtering, temporary paste snapshots could use any
+    // standard Linux text target when text was enabled. Keep that local to restoration.
+    if !allowed.all && allowed.allows_text() {
+        allowed.names.extend(
+            [
+                "UTF8_STRING",
+                "text/plain;charset=utf-8",
+                "text/plain",
+                "STRING",
+            ]
+            .map(String::from),
+        );
+    }
+    read_clipboard(clipboard, &allowed)
+}
+
 pub(super) fn read_clipboard(
     clipboard: &ClipboardContext,
     allowed: &CaptureFormatPreference,
@@ -278,6 +299,10 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
         MimeType::Specific("text/plain".into()),
     )?;
     assert!(read_clipboard(&clipboard, &spaced_only)?.content.is_none());
+    assert!(matches!(
+        read_paste_snapshot(&clipboard, spaced_only)?.content,
+        Some(CapturedClipboard::Text(value)) if value == text
+    ));
 
     let mut aliases = Options::new();
     aliases.omit_additional_text_mime_types(true);
