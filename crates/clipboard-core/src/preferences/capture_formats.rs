@@ -123,6 +123,13 @@ impl CaptureFormatPreference {
         self.names.len() <= MAX_NAMES && self.names.iter().all(|name| Self::valid_name(name))
     }
 
+    pub fn is_utf8_plain_text(name: &str) -> bool {
+        name.split_once(';').is_some_and(|(mime, parameter)| {
+            mime.trim().eq_ignore_ascii_case("text/plain")
+                && parameter.trim().eq_ignore_ascii_case("charset=utf-8")
+        })
+    }
+
     pub fn includes(&self, name: &str) -> bool {
         self.all
             || self
@@ -132,7 +139,7 @@ impl CaptureFormatPreference {
     }
 
     pub fn allows_text(&self) -> bool {
-        self.allows_any(TEXT_NAMES)
+        self.allows_any(TEXT_NAMES) || self.names.iter().any(|name| Self::is_utf8_plain_text(name))
     }
 
     pub fn allows_html(&self) -> bool {

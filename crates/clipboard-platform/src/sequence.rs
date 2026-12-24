@@ -6,12 +6,14 @@ use clipboard_rs::ClipboardContext;
 mod x11_sequence;
 
 pub(crate) fn new_clipboard() -> Result<ClipboardContext> {
+    #[cfg(target_os = "linux")]
+    if crate::linux::x11::wayland_session() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        anyhow::bail!("Wayland 会话缺少 WAYLAND_DISPLAY，无法连接原生剪贴板");
+    }
     let clipboard =
         ClipboardContext::new().map_err(|error| anyhow!("初始化剪贴板失败：{error}"))?;
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && !matches!(&clipboard, ClipboardContext::Wayland(_))
-    {
+    if crate::linux::x11::wayland_session() && !matches!(&clipboard, ClipboardContext::Wayland(_)) {
         anyhow::bail!(
             "Wayland 合成器未提供剪贴板 data-control 协议，无法监听系统剪贴板；请使用支持该协议的桌面或 X11 会话"
         );
@@ -31,7 +33,7 @@ pub fn clipboard_sequence() -> Result<u32> {
     }
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if !crate::linux::x11::wayland_session() {
             return x11_sequence::current();
         }
         current_sequence(&new_clipboard()?)
@@ -69,9 +71,7 @@ fn native_sequence() -> Result<u32> {
 fn linux_content_identity(clipboard: &ClipboardContext) -> Result<u32> {
     use clipboard_rs::Clipboard;
     use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut formats = clipboard
-        .available_formats()
-        .map_err(|error| anyhow!("读取剪贴板格式失败：{error}"))?;
+    let mut formats = crate::service::read_formats::formats(clipboard)?;
     formats.sort_unstable();
     let mut hash = DefaultHasher::new();
     if formats.is_empty() {

@@ -143,7 +143,7 @@ pub(super) fn read_content(
     #[cfg(target_os = "linux")]
     let text = allowed
         .allows_text()
-        .then(|| linux_text(clipboard, formats))
+        .then(|| linux_text(clipboard, formats, allowed))
         .transpose()?
         .flatten();
     #[cfg(not(target_os = "linux"))]
@@ -244,7 +244,11 @@ fn read_image(clipboard: &ClipboardContext) -> Result<CapturedClipboard> {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Result<Option<String>> {
+fn linux_text(
+    clipboard: &ClipboardContext,
+    formats: Option<&[String]>,
+    allowed: &CaptureFormatPreference,
+) -> Result<Option<String>> {
     let fetched;
     let formats = match formats {
         Some(formats) => formats,
@@ -255,14 +259,31 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
             &fetched
         }
     };
-    for format in [
-        "UTF8_STRING",
-        "text/plain;charset=utf-8",
-        "text/plain;charset=UTF-8",
-        "text/plain",
-        "STRING",
-    ] {
-        if !formats.iter().any(|available| available == format) {
+    // Wayland offers are unordered. Prefer canonical names and request the exact spelling.
+    let mut text_formats = formats
+        .iter()
+        .filter_map(|name| {
+            let priority = match name.as_str() {
+                "UTF8_STRING" => 0,
+                "text/plain;charset=utf-8" => 1,
+                "text/plain;charset=UTF-8" => 2,
+                "text/plain" => 4,
+                "STRING" => 5,
+                other if CaptureFormatPreference::is_utf8_plain_text(other) => 3,
+                _ => return None,
+            };
+            Some((priority, name))
+        })
+        .collect::<Vec<_>>();
+    text_formats.sort_unstable();
+    for (_, format) in text_formats {
+        if !allowed.includes(format)
+            && !(CaptureFormatPreference::is_utf8_plain_text(format)
+                && allowed
+                    .names
+                    .iter()
+                    .any(|name| CaptureFormatPreference::is_utf8_plain_text(name)))
+        {
             continue;
         }
         let bytes = clipboard
@@ -277,7 +298,9 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
             String::from_utf8(bytes)
                 .map_err(|error| anyhow::anyhow!("剪贴板文本不是 UTF-8：{error}"))?
         };
-        return Ok((!text.is_empty()).then_some(text));
+        if !text.is_empty() {
+            return Ok(Some(text));
+        }
     }
     Ok(None)
 }

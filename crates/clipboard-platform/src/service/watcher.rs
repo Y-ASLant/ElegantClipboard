@@ -24,7 +24,7 @@ pub(super) fn start(
     let mut watcher =
         ClipboardWatcherContext::new().map_err(|error| anyhow!("初始化监听失败：{error}"))?;
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+    if crate::linux::x11::wayland_session()
         && !matches!(&watcher, ClipboardWatcherContext::Wayland(_))
     {
         anyhow::bail!("Wayland 剪贴板监听不可用，拒绝退回仅能读取 X11 应用的监听器");
