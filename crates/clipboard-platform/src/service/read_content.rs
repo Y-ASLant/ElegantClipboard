@@ -143,7 +143,7 @@ pub(super) fn read_content(
     #[cfg(target_os = "linux")]
     let text = allowed
         .allows_text()
-        .then(|| linux_text(clipboard, formats))
+        .then(|| linux_text(clipboard, formats, allowed))
         .transpose()?
         .flatten();
     #[cfg(not(target_os = "linux"))]
@@ -244,7 +244,11 @@ fn read_image(clipboard: &ClipboardContext) -> Result<CapturedClipboard> {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Result<Option<String>> {
+fn linux_text(
+    clipboard: &ClipboardContext,
+    formats: Option<&[String]>,
+    allowed: &CaptureFormatPreference,
+) -> Result<Option<String>> {
     let fetched;
     let formats = match formats {
         Some(formats) => formats,
@@ -273,6 +277,15 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
         .collect::<Vec<_>>();
     text_formats.sort_unstable();
     for (_, format) in text_formats {
+        if !allowed.includes(format)
+            && !(CaptureFormatPreference::is_utf8_plain_text(format)
+                && allowed
+                    .names
+                    .iter()
+                    .any(|name| CaptureFormatPreference::is_utf8_plain_text(name)))
+        {
+            continue;
+        }
         let bytes = clipboard
             .get_buffer(format)
             .map_err(|error| anyhow::anyhow!("读取剪贴板文本失败：{error}"))?;

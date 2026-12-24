@@ -251,6 +251,14 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
     assert!(matches!(snapshot.content, Some(CapturedClipboard::Text(value)) if value == text));
     assert!(snapshot.extra.is_empty());
 
+    let mut plain = Options::new();
+    plain.omit_additional_text_mime_types(true);
+    plain.copy(
+        Source::Bytes(text.as_bytes().into()),
+        MimeType::Specific("text/plain".into()),
+    )?;
+    assert!(read_clipboard(&clipboard, &spaced_only)?.content.is_none());
+
     let mut aliases = Options::new();
     aliases.omit_additional_text_mime_types(true);
     aliases.copy_multi(vec![
