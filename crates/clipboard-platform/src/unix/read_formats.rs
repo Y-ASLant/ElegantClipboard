@@ -368,7 +368,7 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
 #[ignore = "requires a private headless Sway session"]
 fn wayland_multi_format_capture() -> Result<()> {
     use crate::sequence::new_clipboard;
-    use wl_clipboard_rs::copy::{self, ClipboardType, MimeType, Options, Seat, Source};
+    use wl_clipboard_rs::copy::{self, ClipboardType, MimeSource, MimeType, Options, Seat, Source};
 
     assert_eq!(
         std::env::var("ELEGANT_WAYLAND_TEST_SERVER").as_deref(),
@@ -409,14 +409,21 @@ fn wayland_multi_format_capture() -> Result<()> {
         Source::Bytes(rtf.as_slice().into()),
         MimeType::Specific("application/rtf".into()),
     )?;
+    let rtf_snapshot = read_clipboard(&clipboard, &allowed)?;
     assert!(matches!(
-        read_clipboard(&clipboard, &allowed)?.content,
+        rtf_snapshot.content,
         Some(CapturedClipboard::Rich {
             html: None,
             rtf: Some(value),
             text: None,
         }) if value == rtf
     ));
+    assert!(
+        rtf_snapshot
+            .extra
+            .iter()
+            .any(|extra| extra.name == "application/rtf" && extra.data == rtf)
+    );
 
     // Non-PNG image (1x1 24-bit BMP) decoded and normalized to PNG
     let bmp: [u8; 58] = [
@@ -440,19 +447,19 @@ fn wayland_multi_format_capture() -> Result<()> {
         }) if png.starts_with(b"\x89PNG")
     ));
 
-    // GNOME/Nautilus file copy fallback
+    // GNOME/Nautilus file copy fallback even when text/uri-list is empty
     let mut file_opts = Options::new();
     file_opts.omit_additional_text_mime_types(true);
-    file_opts.copy(
-        Source::Bytes(
-            b"copy
-file:///tmp/wayland%20file.txt
-"
-            .as_slice()
-            .into(),
-        ),
-        MimeType::Specific("x-special/gnome-copied-files".into()),
-    )?;
+    file_opts.copy_multi(vec![
+        MimeSource {
+            source: Source::Bytes(Box::default()),
+            mime_type: MimeType::Specific("text/uri-list".into()),
+        },
+        MimeSource {
+            source: Source::Bytes(b"copy\nfile:///tmp/wayland%20file.txt\n".as_slice().into()),
+            mime_type: MimeType::Specific("x-special/gnome-copied-files".into()),
+        },
+    ])?;
     assert!(matches!(
         read_clipboard(&clipboard, &allowed)?.content,
         Some(CapturedClipboard::Files(ref paths)) if paths == &["/tmp/wayland file.txt"]

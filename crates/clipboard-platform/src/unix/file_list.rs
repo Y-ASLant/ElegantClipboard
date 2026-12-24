@@ -9,6 +9,8 @@ pub(super) fn read_files(
     formats: &[String],
     allowed: &CaptureFormatPreference,
 ) -> Result<Option<Vec<String>>> {
+    let mut last_error = None;
+    let mut saw_empty = false;
     for candidate in [
         "text/uri-list",
         "x-special/gnome-copied-files",
@@ -17,15 +19,27 @@ pub(super) fn read_files(
         if !formats.iter().any(|name| name == candidate) || !allowed.includes(candidate) {
             continue;
         }
-        let bytes = clipboard
+        let decoded = clipboard
             .get_buffer(candidate)
-            .map_err(|error| anyhow!("读取剪贴板文件失败：{error}"))?;
-        let paths = if candidate == "text/uri-list" {
-            decode_files(&bytes)?
-        } else {
-            decode_gnome_files(&bytes)?
-        };
-        return Ok(Some(paths));
+            .map_err(|error| anyhow!("读取剪贴板文件失败：{error}"))
+            .and_then(|bytes| {
+                if candidate == "text/uri-list" {
+                    decode_files(&bytes)
+                } else {
+                    decode_gnome_files(&bytes)
+                }
+            });
+        match decoded {
+            Ok(paths) if !paths.is_empty() => return Ok(Some(paths)),
+            Ok(_) => saw_empty = true,
+            Err(error) => last_error = Some(error),
+        }
+    }
+    if saw_empty {
+        return Ok(None);
+    }
+    if let Some(error) = last_error {
+        return Err(error);
     }
     Ok(None)
 }
