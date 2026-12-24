@@ -138,7 +138,6 @@ pub(super) fn read_clipboard(
         for name in &formats {
             if !allowed.includes(name)
                 || PRIMARY_FORMATS.contains(&name.as_str())
-                || CaptureFormatPreference::is_utf8_plain_text(name)
                 || PRIVATE_FORMATS.contains(&name.as_str())
                 || !is_restorable(name)
             {
@@ -249,7 +248,28 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
     };
     let snapshot = read_clipboard(&clipboard, &spaced_only)?;
     assert!(matches!(snapshot.content, Some(CapturedClipboard::Text(value)) if value == text));
-    assert!(snapshot.extra.is_empty());
+    assert_eq!(snapshot.extra.len(), 1);
+    assert_eq!(snapshot.extra[0].name, "text/plain; charset=UTF-8");
+    assert_eq!(snapshot.extra[0].data, text.as_bytes());
+    let all = CaptureFormatPreference {
+        all: true,
+        ..allowed.clone()
+    };
+    let original = read_clipboard(&clipboard, &all)?;
+    assert_eq!(original.extra.len(), 1);
+    let alias = &original.extra[0];
+    clipboard
+        .set(vec![
+            clipboard_rs::ClipboardContent::Text(text.into()),
+            clipboard_rs::ClipboardContent::Other(alias.name.clone(), alias.data.clone()),
+        ])
+        .map_err(|error| anyhow!(error))?;
+    assert_eq!(
+        clipboard
+            .get_buffer("text/plain; charset=UTF-8")
+            .map_err(|error| anyhow!(error))?,
+        text.as_bytes()
+    );
 
     let mut plain = Options::new();
     plain.omit_additional_text_mime_types(true);
