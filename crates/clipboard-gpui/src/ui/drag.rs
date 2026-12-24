@@ -173,16 +173,38 @@ impl ClipboardView {
                 },
             ))
         });
-        let movement =
-            hit.and_then(|(index, target)| DragPlacement::new(source, index, target.after));
-        self.masonry_drag_motion.preview(movement, |placement| {
-            layout
-                .preview_offsets(placement)
-                .filter_map(|(index, offset)| {
-                    items.get(index)?.as_ref().map(|item| (item.id, offset))
+        let favorites = self.history.favorite_only();
+        let source_item = items.get(source)?.as_ref()?;
+        let source_pinned = source_item.pinned_in(favorites);
+        let target_pinned = hit
+            .and_then(|(index, _)| items.get(index)?.as_ref())
+            .map_or(source_pinned, |item| item.pinned_in(favorites));
+        let movement = hit.and_then(|(index, target)| {
+            DragPlacement::new(source, index, target.after).or_else(|| {
+                // Dropping immediately across a pin boundary changes height
+                // even if the source stays at the same absolute index.
+                (source_pinned != target_pinned).then_some(DragPlacement {
+                    source,
+                    insertion: source,
                 })
-                .collect()
+            })
         });
+        self.masonry_drag_motion
+            .preview(movement, target_pinned, |placement| {
+                let source_height = if source_pinned == target_pinned {
+                    self.row_sizes[source].height
+                } else {
+                    self.history_layout
+                        .height_after_pin(source_item, target_pinned)
+                };
+                let loaded_end = items.loaded().next_back().map_or(0, |(index, _)| index + 1);
+                layout
+                    .preview_offsets(placement, source_height, loaded_end)
+                    .filter_map(|(index, offset)| {
+                        items.get(index)?.as_ref().map(|item| (item.id, offset))
+                    })
+                    .collect()
+            });
         hit.map(|(_, target)| target)
     }
 

@@ -173,6 +173,9 @@ fn restore(
 
     progress(78.0, "整理设置与媒体路径");
     let mut restored_db = Connection::open(&staged_db)?;
+    // Relocating media is not a user edit. Database::new reinstalls this
+    // trigger on the private snapshot before the profile can be installed.
+    restored_db.execute_batch("DROP TRIGGER IF EXISTS clipboard_items_update_timestamp;")?;
     crate::file_copy_cleanup::clear_file_copy_references(&mut restored_db)?;
     let tx = restored_db.transaction()?;
     crate::preferences::prune_non_gpui_settings(&tx)?;

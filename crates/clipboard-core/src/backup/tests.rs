@@ -188,6 +188,59 @@ fn restores_previous_gpui_v1_backup() -> Result<()> {
 }
 
 #[test]
+fn restores_gpui_v2_zip_with_published_beta8_database() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("snapshot.db");
+    let conn = Connection::open(&source)?;
+    conn.execute_batch(crate::database::V2_BETA_8_SCHEMA)?;
+    conn.execute_batch(
+        "DELETE FROM settings;
+         INSERT INTO settings (key, value) VALUES
+             ('gpui_theme_mode', 'dark'), ('_migration_url_content_type', 'done'),
+             ('_migration_backfill_semantic_hash', 'done');
+         INSERT INTO groups (id, name) VALUES (7, 'Saved');
+         INSERT INTO clipboard_items
+            (id, group_id, content_type, text_content, content_hash, semantic_hash, note,
+             is_favorite, is_pinned, favorite_order, source_app_icon, updated_at)
+         VALUES (41, 7, 'text', 'restored text', 'a', 'b', 'beta note', 1, 1, 9,
+                 'icons/app.bin', '2001-01-01 00:00:00');",
+    )?;
+    drop(conn);
+    let archive = dir.path().join("beta8.zip");
+    let mut zip = ZipWriter::new(File::create(&archive)?);
+    zip.start_file("manifest.json", SimpleFileOptions::default())?;
+    zip.write_all(
+        br#"{"format":"elegantclipboard-gpui","version":2,"total_items":1,"missing_images":0,"missing_icons":0,"missing_blobs":0}"#,
+    )?;
+    zip.start_file("clipboard.db", SimpleFileOptions::default())?;
+    io::copy(&mut File::open(&source)?, &mut zip)?;
+    zip.start_file("icons/app.bin", SimpleFileOptions::default())?;
+    zip.write_all(b"icon")?;
+    zip.finish()?;
+
+    let target = dir.path().join("restored");
+    fs::create_dir(&target)?;
+    let report = restore_backup(&archive, &target)?;
+    assert_eq!(report.restored_icons, 1);
+    let restored = History::open(target.join("clipboard.db"))?;
+    assert_eq!(restored.text(41)?, "restored text");
+    assert_eq!(restored.count_in_group("beta note", true, Some(7))?, 1);
+    let item = restored.item(41)?;
+    assert!(item.is_pinned && item.is_favorite_pinned);
+    assert_eq!(item.note.as_deref(), Some("beta note"));
+    assert_eq!(item.favorite_order, 9);
+    assert_eq!(item.updated_at, "2001-01-01 00:00:00");
+    assert_eq!(
+        Preferences::new(&restored.db).theme()?,
+        ThemePreference::Dark
+    );
+    let icon = PathBuf::from(item.source_app_icon.unwrap());
+    assert_eq!(icon, target.join("icons/app.bin"));
+    assert_eq!(fs::read(icon)?, b"icon");
+    Ok(())
+}
+
+#[test]
 fn unreleased_shared_pin_schema_is_not_opened_imported_or_restored() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("development.db");

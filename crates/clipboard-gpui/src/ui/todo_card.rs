@@ -3,6 +3,7 @@ mod details;
 use self::details::{TodoCardDetails, render_todo_header};
 use super::todo_drag::TodoDrag;
 use super::todo_layout::MemoCardLayout;
+use super::todo_motion::TodoMove;
 use super::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -335,6 +336,19 @@ impl ClipboardView {
         } else {
             row
         };
+        let movement = self.todo_move_offsets.get(&id).copied();
+        let reflow = |element, offset| {
+            visual::reflow(
+                element,
+                offset,
+                format!("todo-move-{}-{id}", self.todo_motion_revision),
+                cx,
+            )
+        };
+        let row = match movement {
+            Some(TodoMove::Card(offset)) => reflow(row, offset),
+            _ => row,
+        };
         let item = if let Some((section, count)) = header {
             // Completion reflow includes the section header, so the header and
             // its first card keep the same transform during a status move.
@@ -355,15 +369,9 @@ impl ClipboardView {
         } else {
             row
         };
-        if let Some(offset) = self.todo_move_offsets.get(&id).copied() {
-            visual::reflow(
-                item,
-                offset,
-                format!("todo-move-{}-{id}", self.todo_motion_revision),
-                cx,
-            )
-        } else {
-            item
+        match movement {
+            Some(TodoMove::Row(offset)) => reflow(item, offset),
+            _ => item,
         }
     }
 

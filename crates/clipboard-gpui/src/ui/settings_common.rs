@@ -54,7 +54,7 @@ pub(super) fn form_control<T: Styled + Sizable>(control: T, size: Size) -> T {
     control.with_size(size).h(px(visual::CONTROL_HEIGHT))
 }
 
-/// Kit 1.0 clears undo and redo on disable. Show a disabled snapshot only
+/// Kit clears undo and redo on disable. Show a disabled snapshot only
 /// while the request is pending, leaving the live field and its history intact.
 pub(super) fn draft_state<'a>(
     input: &'a Entity<InputState>,

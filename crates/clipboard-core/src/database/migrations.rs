@@ -141,7 +141,7 @@ impl Database {
         Ok(legacy_columns(&columns) && legacy_tables(&tx)? != LegacyTables::Incompatible)
     }
 
-    /// 校验旧库形状并在创建当前索引前升级列。返回是否从 1.2.10 补上了 `note`。
+    /// 在创建当前索引前升级已发布的旧库。只有 1.2.10 需要提示旧版清理。
     pub(super) fn run_migrations(conn: &Transaction<'_>) -> Result<bool, rusqlite::Error> {
         let columns = clipboard_item_columns(conn)?;
         if columns.is_empty() {
@@ -170,26 +170,97 @@ impl Database {
         if current_columns(&columns) {
             return Ok(false);
         }
-        // 只从发布的 1.2.10 迁移；不尝试修复缺列的 2.0 开发库。
-        if columns.len() != V1_2_10_COLUMNS.len() {
-            return Err(unsupported_database("历史表列不匹配"));
+        let from_1x = columns.len() == V1_2_10_COLUMNS.len()
+            && legacy_tables(conn)? == LegacyTables::Standard;
+        let note = columns.contains("note");
+        let categories = columns.contains("categories");
+        if !from_1x
+            && (columns.len()
+                != V1_2_10_COLUMNS.len() + usize::from(note) + usize::from(categories)
+                || !released_gpui_tables(conn, note, categories)?)
+        {
+            return Err(unsupported_database("不是已发布的 1.2.10 或 GPUI 表结构"));
         }
-        if legacy_tables(conn)? != LegacyTables::Standard {
-            return Err(unsupported_database("不是 1.2.10 的表结构"));
+
+        info!("Migrating shared clipboard pins");
+        // SCHEMA_SQL reinstalls the trigger in this transaction. Backfill metadata
+        // before that so the migration does not change the items' edit times.
+        conn.execute_batch("DROP TRIGGER IF EXISTS clipboard_items_update_timestamp;")?;
+        if !note {
+            conn.execute_batch("ALTER TABLE clipboard_items ADD COLUMN note TEXT;")?;
         }
-        info!("Migrating 1.2.10 clipboard metadata");
-        // 1.2.10 has a timestamp trigger but no FTS or favorite list indexes.
-        // SCHEMA_SQL reinstalls the trigger in the same transaction.
+        if !categories {
+            conn.execute_batch(
+                "ALTER TABLE clipboard_items ADD COLUMN categories INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         conn.execute_batch(
-            "DROP TRIGGER IF EXISTS clipboard_items_update_timestamp;
-             ALTER TABLE clipboard_items ADD COLUMN note TEXT;
-             ALTER TABLE clipboard_items ADD COLUMN categories INTEGER NOT NULL DEFAULT 0;
-             ALTER TABLE clipboard_items ADD COLUMN is_favorite_pinned INTEGER NOT NULL DEFAULT 0;
+            "ALTER TABLE clipboard_items ADD COLUMN is_favorite_pinned INTEGER NOT NULL DEFAULT 0;
              UPDATE clipboard_items SET is_favorite_pinned = 1
              WHERE is_favorite = 1 AND is_pinned != 0;",
         )?;
-        Ok(true)
+        Self::backfill_categories(conn)?;
+        Ok(from_1x)
     }
+}
+
+// beta.1–4 lack note, beta.5 added it, beta.12 added captured_formats,
+// and beta.23–25 added categories and the original completed-based todos.
+// Reject partial newer profiles (notably FTS / desk notes without the pin).
+fn released_gpui_tables(conn: &Connection, note: bool, categories: bool) -> rusqlite::Result<bool> {
+    let mut query = conn.prepare(
+        "SELECT s.name, group_concat(c.name, ',' ORDER BY c.cid),
+                coalesce(group_concat(c.name, ',' ORDER BY c.pk) FILTER (WHERE c.pk > 0), '')
+         FROM sqlite_schema s JOIN pragma_table_info(s.name) c
+         WHERE s.type = 'table' AND s.name NOT GLOB 'sqlite_*'
+         GROUP BY s.name",
+    )?;
+    let mut rows = query.query([])?;
+    let mut count = 0;
+    let mut captured = false;
+    while let Some(row) = rows.next()? {
+        let table: String = row.get(0)?;
+        let fields: String = row.get(1)?;
+        let key: String = row.get(2)?;
+        match (table.as_str(), fields.as_str(), key.as_str()) {
+            ("clipboard_items", _, "id")
+            | ("settings", "key,value,updated_at", "key")
+            | ("groups", "id,name,color,sort_order,created_at", "id")
+            | (
+                "native_formats",
+                "item_id,format_name,data,blob_hash,byte_size",
+                "item_id,format_name",
+            )
+            | ("content_hash_aliases", "alias_hash,canonical_hash,created_at", "alias_hash") => {}
+            ("captured_formats", "item_id,format_name", "item_id,format_name") if note => {
+                captured = true;
+            }
+            ("todos", "id,text,completed,created_at,updated_at", "id") if categories => {}
+            _ => return Ok(false),
+        }
+        count += 1;
+    }
+    if (categories && !captured) || count != 5 + usize::from(captured) + usize::from(categories) {
+        return Ok(false);
+    }
+    // A partial newer database must not skip a required backfill. Format
+    // payloads also depend on the original parent relation for deletion.
+    conn.query_row(
+        "SELECT NOT EXISTS (
+             SELECT 1 FROM settings WHERE key = '_migration_clipboard_fts'
+                OR (key = '_migration_categories' AND NOT ?1)
+         ) AND NOT EXISTS (
+             SELECT 1 FROM sqlite_schema s
+             WHERE s.type = 'table' AND s.name IN ('native_formats', 'captured_formats')
+               AND NOT EXISTS (
+                   SELECT 1 FROM pragma_foreign_key_list(s.name)
+                   WHERE [table] = 'clipboard_items' AND [from] = 'item_id'
+                     AND [to] = 'id' AND on_delete = 'CASCADE'
+               )
+         )",
+        [categories],
+        |row| row.get(0),
+    )
 }
 
 fn legacy_tables(conn: &Connection) -> rusqlite::Result<LegacyTables> {
@@ -317,6 +388,125 @@ mod tests {
         assert!(Database::new(hybrid.clone()).is_err());
         assert!(!columns(&hybrid).contains(&"note".to_string()));
         assert!(!has_table(&hybrid, "captured_formats"));
+    }
+
+    #[test]
+    fn published_gpui_upgrade_keeps_notes_pins_and_native_data() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("beta8.db");
+        let conn = Connection::open(&path)?;
+        conn.execute_batch(crate::database::V2_BETA_8_SCHEMA)?;
+        conn.execute_batch(
+            "INSERT INTO clipboard_items
+                (id, content_type, text_content, content_hash, semantic_hash, note,
+                 is_pinned, is_favorite, favorite_order, updated_at) VALUES
+                (1, 'text', 'first', 'a', 'aa', 'needle', 1, 1, 1, '2001-01-01 00:00:00'),
+                (2, 'text', 'second', 'b', 'bb', NULL, 1, 0, 0, '2001-01-01 00:00:00');
+             INSERT INTO native_formats VALUES (1, 'custom', x'CAFE', NULL, 2);
+             INSERT INTO content_hash_aliases (alias_hash, canonical_hash) VALUES ('alias', 'a');",
+        )?;
+        assert!(!Database::is_legacy_database(&path)?);
+        let history = crate::History::open(path.clone())?;
+        let matches = history.list_filtered_in_group(
+            "needle",
+            10,
+            true,
+            None,
+            crate::ContentCategory::Text,
+        )?;
+        assert_eq!(matches.len(), 1);
+        assert!(matches[0].is_pinned && matches[0].is_favorite_pinned);
+        let other = history.item(2)?;
+        assert!(other.is_pinned && !other.is_favorite_pinned);
+        let preserved: bool = conn.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM clipboard_items i JOIN native_formats n ON n.item_id = i.id
+                JOIN content_hash_aliases a ON a.canonical_hash = i.content_hash
+                WHERE i.updated_at = '2001-01-01 00:00:00' AND n.data = x'CAFE'
+                  AND a.alias_hash = 'alias'
+             )",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(preserved);
+        history.toggle_pin(1, true)?;
+        drop(history);
+        let item = crate::History::open(path)?.item(1)?;
+        assert!(item.is_pinned && !item.is_favorite_pinned);
+        Ok(())
+    }
+
+    #[test]
+    fn other_released_shared_pin_schemas_upgrade_without_losing_tasks() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        for beta in [1, 12, 25] {
+            let path = dir.path().join(format!("beta{beta}.db"));
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(crate::database::V2_BETA_8_SCHEMA)?;
+            if beta == 1 {
+                conn.execute_batch("ALTER TABLE clipboard_items DROP COLUMN note;")?;
+            } else {
+                conn.execute_batch(
+                    "CREATE TABLE captured_formats (
+                         item_id INTEGER NOT NULL REFERENCES clipboard_items(id) ON DELETE CASCADE,
+                         format_name TEXT NOT NULL, PRIMARY KEY (item_id, format_name)
+                     );",
+                )?;
+            }
+            if beta == 25 {
+                conn.execute_batch(
+                    "ALTER TABLE clipboard_items ADD COLUMN categories INTEGER NOT NULL DEFAULT 0;
+                     CREATE TABLE todos (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL,
+                         completed INTEGER NOT NULL DEFAULT 0,
+                         created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                         updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+                     );
+                     INSERT INTO todos (text, completed) VALUES ('done', 1);",
+                )?;
+            }
+            conn.execute_batch(
+                "INSERT INTO clipboard_items
+                    (content_type, text_content, content_hash, semantic_hash, is_pinned, is_favorite)
+                 VALUES ('text', 'saved', 'a', 'aa', 1, 1);",
+            )?;
+            let history = crate::History::open(path)?;
+            assert!(history.item(1)?.is_favorite_pinned);
+            if beta == 25 {
+                let status: i64 =
+                    conn.query_row("SELECT status FROM todos WHERE text = 'done'", [], |row| {
+                        row.get(0)
+                    })?;
+                assert_eq!(status, 2);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn partial_or_unknown_gpui_schemas_are_not_upgraded() -> anyhow::Result<()> {
+        for damage in [
+            "DROP TABLE content_hash_aliases;",
+            "ALTER TABLE native_formats DROP COLUMN data;",
+            "INSERT INTO settings (key, value) VALUES ('_migration_categories', '1');",
+            "DROP TABLE native_formats;
+             CREATE TABLE native_formats (
+                 item_id INTEGER, format_name TEXT, data BLOB, blob_hash TEXT, byte_size INTEGER,
+                 PRIMARY KEY (item_id, format_name)
+             );",
+            "ALTER TABLE clipboard_items ADD COLUMN categories INTEGER NOT NULL DEFAULT 0;",
+            "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);",
+        ] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("incompatible.db");
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(crate::database::V2_BETA_8_SCHEMA)?;
+            conn.execute_batch(damage)?;
+            assert!(Database::new(path.clone()).is_err(), "{damage}");
+            assert!(!columns(&path).iter().any(|c| c == "is_favorite_pinned"));
+            assert!(!has_table(&path, "clipboard_fts"));
+        }
+        Ok(())
     }
 
     #[test]

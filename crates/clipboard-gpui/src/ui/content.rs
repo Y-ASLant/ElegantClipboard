@@ -82,6 +82,8 @@ impl ClipboardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let search = Input::new(&self.search)
+            .accessibility_id("history-search")
+            .aria_label(self.search.read(cx).presentation().placeholder().clone())
             .with_size(gpui_kit::component::Size::Medium)
             .text_size(visual::FILTER_LABEL_SIZE)
             .rounded(cx.theme().radius)

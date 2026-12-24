@@ -104,9 +104,7 @@ pub fn card_spacing(density: CardDensity) -> f32 {
     }
 }
 
-/// Extra height the last row carries so its bottom inset is PAGE_PADDING
-/// instead of the usual card_spacing. Row height, padding, and the virtual
-/// list's trailing offset all derive from this single delta.
+/// Trailing space below the final list row or the tallest masonry column.
 pub fn last_row_extra(density: CardDensity) -> f32 {
     PAGE_PADDING - card_spacing(density)
 }
@@ -122,7 +120,7 @@ pub fn thumbnail_size(density: CardDensity) -> (f32, f32) {
 /// GPUI Kit's medium segmented tabs use `text_sm` (0.875 rem).
 pub(crate) const FILTER_LABEL_SIZE: Rems = rems(0.875);
 
-/// GPUI Kit 1.0 sizes segmented rails, gaps and label padding in rem.
+/// GPUI Kit sizes segmented rails, gaps and label padding in rem.
 pub(crate) const SEGMENTED_RAIL_INSET: Rems = rems(0.25);
 pub(crate) const SEGMENTED_TAB_GAP: Rems = rems(0.125);
 pub(crate) const SEGMENTED_MEDIUM_PADDING: Rems = rems(0.75);

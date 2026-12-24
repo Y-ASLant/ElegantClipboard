@@ -3,6 +3,7 @@ use super::*;
 const BUTTON_SIZE: f32 = visual::CONTROL_HEIGHT_LARGE;
 const INSET_X: f32 = visual::SPACE_4 + visual::SPACE_1;
 const INSET_Y: f32 = visual::SPACE_4;
+pub(super) const BOTTOM_CLEARANCE: f32 = INSET_Y + BUTTON_SIZE;
 const DRAG_THRESHOLD: f32 = 4.;
 
 /// Fractions of the available travel keep the docked control inside resized lists.

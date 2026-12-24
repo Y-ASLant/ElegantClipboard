@@ -148,6 +148,10 @@ mod tests {
             ("Super+Enter", "LOGO+Return"),
             ("Alt+Shift+Numpad1", "ALT+SHIFT+KP_1"),
             ("Ctrl+Alt+T", "CTRL+ALT+t"),
+            ("Alt+Backquote", "ALT+grave"),
+            ("Ctrl++", "CTRL+SHIFT+equal"),
+            ("Alt+?", "ALT+SHIFT+slash"),
+            ("Ctrl+Shift+\\", "CTRL+SHIFT+backslash"),
         ] {
             assert_eq!(preferred_trigger(&parse(input, true)?)?, trigger);
         }

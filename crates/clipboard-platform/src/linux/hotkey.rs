@@ -198,6 +198,7 @@ pub struct PasteHotkeys {
 impl PasteHotkeys {
     /// `sequence_shortcut` 是序列粘贴推进键（决策 0004）；空串表示停用。
     /// 推进键常驻注册（未激活序列时事件由 UI 忽略）；`slots_enabled` 控制槽位是否注册。
+    /// 没有成功注册的按键时返回 `None`，保留各键警告供调用方判断是否接受修改。
     pub fn start(
         events: Sender<PasteHotkeyEvent>,
         sequence_events: Sender<SequenceAdvanceEvent>,
@@ -206,7 +207,7 @@ impl PasteHotkeys {
         slots_enabled: bool,
         _allow_slot_repeat: bool,
         main: &HotkeyPreference,
-    ) -> Result<(Self, Vec<PasteRegistrationWarning>)> {
+    ) -> Result<(Option<Self>, Vec<PasteRegistrationWarning>)> {
         validate_paste_shortcuts(shortcuts, main)?;
         validate_sequence_shortcut(shortcuts, sequence_shortcut, main)?;
         let x = X11::connect_events()?;
@@ -251,11 +252,8 @@ impl PasteHotkeys {
                 }
             }
         }
-        if bindings.is_empty() && !warnings.is_empty() {
-            bail!(
-                "No quick-paste shortcut could be registered: {}",
-                warnings[0]
-            );
+        if bindings.is_empty() {
+            return Ok((None, warnings));
         }
         let worker = Worker::start(
             x,
@@ -274,7 +272,7 @@ impl PasteHotkeys {
                 }
             },
         )?;
-        Ok((Self { worker }, warnings))
+        Ok((Some(Self { worker }), warnings))
     }
 
     pub fn take_error(&self) -> Option<String> {

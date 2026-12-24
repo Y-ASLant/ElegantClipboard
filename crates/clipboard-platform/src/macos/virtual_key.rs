@@ -15,6 +15,21 @@ pub(crate) fn code_for_shortcut_key(token: &str) -> Option<(u16, u16)> {
         if byte.is_ascii_alphabetic() {
             return ansi_letter(byte).map(|code| (code, 0));
         }
+        let code = match byte {
+            b'`' => 0x32,
+            b'-' => 0x1B,
+            b'=' => 0x18,
+            b'[' => 0x21,
+            b']' => 0x1E,
+            b'\\' => 0x2A,
+            b';' => 0x29,
+            b'\'' => 0x27,
+            b',' => 0x2B,
+            b'.' => 0x2F,
+            b'/' => 0x2C,
+            _ => return None,
+        };
+        return Some((code, 0));
     }
     if let Some(number) = token.strip_prefix('F').and_then(|v| v.parse::<u8>().ok()) {
         return function_key(number).map(|code| (code, 0));
@@ -188,6 +203,22 @@ mod tests {
     fn letters_use_ansi_layout_not_alphabet_index() {
         assert_eq!(ansi_letter(b'a'), Some(0x00));
         assert_eq!(ansi_letter(b'b'), Some(0x0B));
+    }
+
+    #[test]
+    fn shifted_punctuation_waits_for_the_registered_ansi_key_not_the_keypad() {
+        for (chord, code) in [
+            ("Cmd+~", 0x32),
+            ("Ctrl++", 0x18),
+            ("Alt+?", 0x2C),
+            ("Cmd+Quote", 0x27),
+        ] {
+            let normalized = crate::hotkey::normalize_main_shortcut(chord).unwrap();
+            assert_eq!(
+                super::super::shortcut_main_key_code(&normalized),
+                Some((code, 0))
+            );
+        }
     }
 
     #[test]

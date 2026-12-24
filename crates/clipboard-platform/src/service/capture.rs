@@ -15,11 +15,23 @@ use std::{
 
 const SEQUENCE_OBSERVATION_LIMIT: usize = 32;
 
+pub(super) fn uses_content_identity(clipboard: &ClipboardContext) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        matches!(clipboard, ClipboardContext::Wayland(_))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = clipboard;
+        false
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CaptureState {
     pub(super) paused: bool,
     pub(super) ignored_sequence: u32,
-    pub(super) last_sequence: u32,
+    last_sequence: u32,
     pub(super) formats: clipboard_core::preferences::CaptureFormatPreference,
     sequence_observations: VecDeque<(u32, Instant)>,
 }
@@ -33,6 +45,23 @@ impl CaptureState {
             paused,
             formats,
             ..Default::default()
+        }
+    }
+
+    #[cfg(any(unix, test))]
+    pub(super) fn record_write(&mut self, sequence: u32, content_identity: bool) {
+        self.ignored_sequence = sequence;
+        // Wayland may never poll the intermediate B in A → self-write B → A.
+        if content_identity && sequence != 0 {
+            self.last_sequence = sequence;
+        }
+    }
+
+    pub(super) fn set_baseline(&mut self, sequence: u32, content_identity: bool) {
+        self.last_sequence = sequence;
+        // An identical payload can be copied again after any intervening change.
+        if content_identity && sequence != self.ignored_sequence {
+            self.ignored_sequence = 0;
         }
     }
 
@@ -137,7 +166,7 @@ impl WatchHandler {
                 silent: startup || snapshot.warning.is_some(),
             })?;
         }
-        state.last_sequence = sequence;
+        state.set_baseline(sequence, uses_content_identity(&self.clipboard));
         drop(state);
         if let Some(warning) = snapshot.warning {
             self.feedback.status(warning.into());
@@ -267,6 +296,40 @@ mod tests {
             read_stable_capture(&CaptureState::default(), || 0, || panic!("must not read"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn wayland_recaptures_both_payloads_after_an_intervening_self_write() -> Result<()> {
+        for poll_own_write in [false, true] {
+            let mut state = CaptureState::default();
+            state.set_baseline(10, true);
+            state.record_write(20, true);
+            if poll_own_write {
+                assert!(read_stable_capture(&state, || 20, || panic!("self write"))?.is_none());
+            }
+            for sequence in [10, 20] {
+                let captured =
+                    read_stable_capture(&state, || sequence, || Ok(rich_snapshot("user")))?;
+                let (observed, _) = captured.expect("user copy must be captured");
+                state.set_baseline(observed, true);
+                assert!(
+                    read_stable_capture(&state, || sequence, || panic!("duplicate"))?.is_none()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn generation_based_capture_keeps_the_last_observation_and_own_write_distinct() -> Result<()> {
+        let mut state = CaptureState::default();
+        state.set_baseline(10, false);
+        state.record_write(20, false);
+        for sequence in [10, 20] {
+            assert!(read_stable_capture(&state, || sequence, || panic!("duplicate"))?.is_none());
+        }
+        assert!(read_stable_capture(&state, || 21, || Ok(rich_snapshot("new")))?.is_some());
+        Ok(())
     }
 
     #[test]

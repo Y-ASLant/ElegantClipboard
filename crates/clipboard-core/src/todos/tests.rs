@@ -44,7 +44,7 @@ fn todo_order_is_global_and_status_edits_do_not_move_tasks() -> Result<()> {
     assert_eq!(todos[0].status, TodoStatus::Done);
     assert!(todos[0].pinned);
     assert_eq!(todos[1].status, TodoStatus::Pending);
-    assert_eq!(todos[1].text, "**bold**\n- item");
+    assert_eq!(todos[1].text, " **bold**\n- item ");
     assert_eq!(todos[2].status, TodoStatus::Done);
     history.delete_todo(a)?;
     assert_eq!(ids(&history)?, [b, c]);
@@ -259,6 +259,22 @@ fn todo_title_markdown_and_reminder_survive_reopen() -> Result<()> {
     assert_eq!(todos[0].reminder_at, reminder_at);
     assert!(todos[0].pinned);
     assert_eq!(todos[0].status, TodoStatus::Done);
+    Ok(())
+}
+
+#[test]
+fn markdown_whitespace_survives_creation_and_reminder_only_edits() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let history = History::open(dir.path().join("history.db"))?;
+    let markdown = "    indented code\r\n\r\nhard break  \r\nnext line  \r\n\r\n";
+    let id = history.add_todo("", markdown, None)?;
+    let todo = history.list_todos()?.remove(0);
+    assert_eq!(todo.text, markdown);
+    let reminder = Some(2_000_000_000);
+    history.update_todo(id, &todo.title, &todo.text, reminder)?;
+    let edited = history.list_todos()?.remove(0);
+    assert_eq!(edited.reminder_at, reminder);
+    assert_eq!(edited.text, markdown);
     Ok(())
 }
 

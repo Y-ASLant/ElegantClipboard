@@ -4,17 +4,31 @@ pub(super) fn paste_registration_summary(
     language: LanguagePreference,
     warnings: &[PasteRegistrationWarning],
 ) -> Option<String> {
-    let first = warnings.first()?;
-    Some(match language {
-        LanguagePreference::Chinese => format!(
-            "{} 个快速粘贴组合键不可用（如 {first}）；可在设置 → 快捷键中更换或关闭快速粘贴",
-            warnings.len()
-        ),
-        LanguagePreference::English => format!(
-            "{} quick paste shortcuts are unavailable (e.g. {first}); change or disable them in Settings → Shortcuts",
-            warnings.len()
-        ),
-    })
+    let sequence = warnings.iter().find(|warning| warning.slot == 0);
+    let mut message = sequence.map(|warning| match language {
+        LanguagePreference::Chinese => format!("序列粘贴推进键不可用：{warning}"),
+        LanguagePreference::English => {
+            format!("The sequence paste advance key is unavailable: {warning}")
+        }
+    });
+    if let Some(first) = warnings.iter().find(|warning| warning.slot != 0) {
+        let count = warnings.len() - usize::from(sequence.is_some());
+        let slots = match language {
+            LanguagePreference::Chinese => format!(
+                "{count} 个快速粘贴组合键不可用（如 {first}）；可在设置 → 快捷键中更换或关闭快速粘贴"
+            ),
+            LanguagePreference::English => format!(
+                "{count} quick paste shortcuts are unavailable (e.g. {first}); change or disable them in Settings → Shortcuts"
+            ),
+        };
+        if let Some(message) = &mut message {
+            message.push_str("; ");
+            message.push_str(&slots);
+        } else {
+            return Some(slots);
+        }
+    }
+    message
 }
 
 pub(super) fn hover_zoom_modifier(modifiers: Modifiers) -> bool {
@@ -92,23 +106,6 @@ pub(super) fn shortcut_from_keystroke(
     if modifiers.function || (!main && modifiers.platform && !cfg!(target_os = "macos")) {
         return Err("不支持此修饰键".into());
     }
-    let key = if shift_down {
-        match keystroke.key.as_str() {
-            "!" => "1",
-            "@" => "2",
-            "#" => "3",
-            "$" => "4",
-            "%" => "5",
-            "^" => "6",
-            "&" => "7",
-            "*" => "8",
-            "(" => "9",
-            ")" => "0",
-            key => key,
-        }
-    } else {
-        keystroke.key.as_str()
-    };
     let mut parts = Vec::new();
     if modifiers.control {
         parts.push("Ctrl");
@@ -126,7 +123,7 @@ pub(super) fn shortcut_from_keystroke(
             "Win"
         });
     }
-    parts.push(key);
+    parts.push(keystroke.key.as_str());
     if main {
         clipboard_platform::hotkey::normalize_main_shortcut(&parts.join("+"))
     } else {
@@ -197,6 +194,38 @@ mod tests {
             ..Default::default()
         };
         assert!(shortcut_from_keystroke(&bare, false, false).is_err());
+    }
+
+    #[test]
+    fn recording_keeps_the_base_key_when_gpui_consumes_shift() {
+        let mut stroke = Keystroke {
+            modifiers: Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (plain, shifted) in "`-=[]\\;',./".chars().zip("~_+{}|:\"<>?".chars()) {
+            stroke.key = plain.to_string();
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, false, true).unwrap(),
+                format!("Alt+{plain}")
+            );
+            let with_shift = format!("Alt+Shift+{plain}");
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, true, false).unwrap(),
+                with_shift
+            );
+            stroke.key = shifted.to_string();
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, false, true).unwrap(),
+                with_shift
+            );
+            assert_eq!(
+                shortcut_from_keystroke(&stroke, true, false).unwrap(),
+                with_shift
+            );
+        }
     }
 
     #[test]

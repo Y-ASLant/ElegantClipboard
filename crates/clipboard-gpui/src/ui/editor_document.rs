@@ -199,19 +199,15 @@ impl EditorDocument {
                 .font_family(cx.theme().font_family.clone())
                 .text_size(cx.theme().font_size)
                 .readonly(!input_editable)
+                .accessibility_id("content-editor")
                 .aria_label(tr(language, "编辑文本", "Edit text"))
                 .into_any_element(),
             Self::Markdown { input, .. } => {
-                let scroll = input
-                    .read(cx)
-                    .scroll_handle()
-                    .expect("block editor owns its scroll handle");
                 let paste_input = input.clone();
                 let surface = div()
                     .id("todo-document")
                     .size_full()
                     .overflow_y_scroll()
-                    .track_scroll(&scroll)
                     .capture_action(move |_: &gpui_kit::component::input::Paste, _, cx| {
                         cx.stop_propagation();
                         task_paste::paste(&paste_input, cx);
@@ -226,7 +222,9 @@ impl EditorDocument {
                             .pr(px(visual::SPACE_4))
                             .py(px(visual::SPACE_3)),
                     )
-                    .vertical_scrollbar(&scroll);
+                    .when_some(input.read(cx).scroll_handle(), |surface, scroll| {
+                        surface.track_scroll(&scroll).vertical_scrollbar(&scroll)
+                    });
                 heading_hint::viewport(input, editable, surface)
             }
         }

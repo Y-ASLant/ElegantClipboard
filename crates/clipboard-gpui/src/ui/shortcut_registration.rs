@@ -17,6 +17,40 @@ impl ShortcutConfig {
             &self.main,
         )
     }
+
+    fn registration_status(
+        &self,
+        language: LanguagePreference,
+        previous: Option<&ShortcutEdit>,
+        registered: bool,
+        warnings: &[PasteRegistrationWarning],
+    ) -> anyhow::Result<Option<String>> {
+        let Some(summary) = paste_registration_summary(language, warnings) else {
+            return Ok(None);
+        };
+        // 启动和回滚保留可用注册。编辑时，未改动的推进键不可用不应阻止关闭槽位。
+        if let Some(previous) = previous {
+            if !registered && warnings.iter().any(|warning| warning.slot != 0) {
+                anyhow::bail!(summary);
+            }
+            let failures: Vec<_> = warnings
+                .iter()
+                .filter(|warning| {
+                    if warning.slot == 0 {
+                        return matches!(previous, ShortcutEdit::Sequence(_));
+                    }
+                    matches!(previous, ShortcutEdit::Slots(slots)
+                        if self.slots.slot(warning.favorite, warning.slot)
+                            != slots.slot(warning.favorite, warning.slot))
+                })
+                .map(|warning| warning.message.as_str())
+                .collect();
+            if !failures.is_empty() {
+                anyhow::bail!(failures.join("; "));
+            }
+        }
+        Ok(Some(summary))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,24 +146,10 @@ impl ClipboardView {
             self.paste_slots_allow_repeat(),
             &config.main,
         )?;
-        // 编辑时拒绝保存失败的推进键或改动的槽位；启动和回滚时保留其余可用注册。
-        if let Some(previous) = previous {
-            let failures: Vec<_> = warnings
-                .iter()
-                .filter(|warning| {
-                    warning.slot == 0
-                        || matches!(previous, ShortcutEdit::Slots(slots)
-                            if config.slots.slot(warning.favorite, warning.slot)
-                                != slots.slot(warning.favorite, warning.slot))
-                })
-                .map(|warning| warning.message.as_str())
-                .collect();
-            if !failures.is_empty() {
-                anyhow::bail!(failures.join("; "));
-            }
-        }
-        self.paste_hotkeys = Some(hotkeys);
-        Ok(paste_registration_summary(self.language, &warnings))
+        let warning =
+            config.registration_status(self.language, previous, hotkeys.is_some(), &warnings)?;
+        self.paste_hotkeys = hotkeys;
+        Ok(warning)
     }
 
     pub(super) fn refresh_paste_hotkey_registration(&mut self) -> Option<String> {
@@ -327,6 +347,78 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn occupied_advance_key_warns_without_reverting_disabled_slots() {
+        let mut current = config();
+        current.quick = true;
+        current.slots.set_slot(false, 1, "Alt+1".into()).unwrap();
+        let mut edit = ShortcutEdit::Quick(false);
+        assert!(edit.swap_with(&mut current));
+        let conflict = [PasteRegistrationWarning {
+            slot: 0,
+            favorite: false,
+            message: "Ctrl+Shift+G: occupied".into(),
+        }];
+        let warning = current
+            .registration_status(LanguagePreference::English, Some(&edit), false, &conflict)
+            .unwrap()
+            .unwrap();
+        assert!(warning.contains("sequence paste"));
+        assert!(warning.contains("Ctrl+Shift+G"));
+        assert!(!warning.contains("quick paste"));
+        assert!(!current.quick);
+        assert_eq!(current.slots.slot(false, 1), Some("Alt+1"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn registration_conflicts_reject_changed_bindings_and_total_slot_failure() {
+        let mut current = config();
+        current.quick = true;
+        current.slots.set_slot(true, 1, "Alt+1".into()).unwrap();
+        let sequence = PasteRegistrationWarning {
+            slot: 0,
+            favorite: false,
+            message: "Ctrl+Shift+G occupied".into(),
+        };
+        let slot = PasteRegistrationWarning {
+            slot: 1,
+            favorite: true,
+            message: "Alt+1 occupied".into(),
+        };
+        let status =
+            |previous: &ShortcutEdit, registered, warnings: &[PasteRegistrationWarning]| {
+                current.registration_status(
+                    LanguagePreference::English,
+                    Some(previous),
+                    registered,
+                    warnings,
+                )
+            };
+        let change_sequence = ShortcutEdit::Sequence("Ctrl+Shift+F".into());
+        let change_slot = ShortcutEdit::Slots(Box::default());
+        let enable = ShortcutEdit::Quick(false);
+        for registered in [false, true] {
+            assert!(
+                status(
+                    &change_sequence,
+                    registered,
+                    std::slice::from_ref(&sequence)
+                )
+                .is_err()
+            );
+            assert!(status(&change_slot, registered, std::slice::from_ref(&slot)).is_err());
+        }
+        assert!(status(&enable, false, std::slice::from_ref(&slot)).is_err());
+        let warning = status(&change_slot, true, std::slice::from_ref(&sequence))
+            .unwrap()
+            .unwrap();
+        assert!(warning.contains("Ctrl+Shift+G"));
+        let warning = status(&enable, true, &[sequence, slot]).unwrap().unwrap();
+        assert!(warning.contains("Ctrl+Shift+G"));
+        assert!(warning.contains("Alt+1"));
+        assert!(warning.contains("1 quick paste"));
     }
 
     #[::core::prelude::v1::test]

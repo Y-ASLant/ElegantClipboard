@@ -162,7 +162,7 @@ fn merge_items(
                       WHERE group_id IS NULL AND content_hash = ?1)
              OR EXISTS(SELECT 1 FROM content_hash_aliases AS a JOIN clipboard_items AS i
                        ON i.content_hash = a.canonical_hash
-                       WHERE i.group_id IS NULL AND a.alias_hash = ?1)",
+                       WHERE i.group_id IS NULL AND a.alias_hash = ?1 AND i.text_content = ?2)",
     )?;
     let mut exists_in_group = tx.prepare(
         "SELECT 1 FROM clipboard_items WHERE group_id = ?1 AND content_hash = ?2 LIMIT 1",
@@ -199,7 +199,10 @@ fn merge_items(
         };
         let exists = match group {
             Some(group) => exists_in_group.exists(params![group, item.content_hash])?,
-            None => exists_default.query_row([&item.content_hash], |row| row.get(0))?,
+            None => exists_default
+                .query_row(params![item.content_hash, item.text_content], |row| {
+                    row.get(0)
+                })?,
         };
         if exists {
             continue;

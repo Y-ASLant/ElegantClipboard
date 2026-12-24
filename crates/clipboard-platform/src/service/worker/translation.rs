@@ -250,7 +250,7 @@ impl Worker {
             super::clipboard::write_verified(
                 &self.clipboard,
                 vec![clipboard_rs::ClipboardContent::Text(text.to_owned())],
-                &mut state.ignored_sequence,
+                &mut state,
             )?;
         }
         if translated && self.translation.config.record_translation {

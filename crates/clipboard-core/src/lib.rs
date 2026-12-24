@@ -314,7 +314,7 @@ impl History {
         let hash = clipboard::hash_with_prefix(hash_prefix, text.as_bytes());
         // always_new 跳过哈希触碰与同文合并（两者都是去重形态），直接各存一条。
         if self.dedup_allows_reuse() {
-            if let Some(id) = self.repo.touch_by_hash(&hash, None)? {
+            if let Some(id) = self.repo.touch_by_hash(&hash, None, Some(text))? {
                 return Ok(Some(id));
             }
             // 同文合并：默认分组内已有相同纯文本的条目时并入而不新建。
@@ -381,6 +381,13 @@ impl History {
             limit,
             0,
         )
+    }
+
+    /// Start of the timeline page containing `id`, or the first page if it left the group.
+    pub fn timeline_page_offset(&self, id: i64, group_id: Option<i64>) -> Result<i64> {
+        let index = self.repo.timeline_index(id, group_id)?.unwrap_or(0);
+        let page = HISTORY_PAGE_ROWS as i64;
+        Ok(index - index % page)
     }
 
     /// Paged variant: `offset` applies only when `limit` is positive.
@@ -458,7 +465,6 @@ impl History {
 
     pub fn optimize_storage(&self) -> Result<()> {
         self.db.optimize().context("更新数据库统计失败")?;
-        // vacuum 内部会关掉只读连接并做 wal_checkpoint + VACUUM。
         self.db.vacuum().context("回收数据库空闲空间失败")?;
         Ok(())
     }

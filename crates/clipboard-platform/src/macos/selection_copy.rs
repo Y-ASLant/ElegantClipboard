@@ -44,8 +44,14 @@ pub(super) fn read(
         }
         desktop::send_copy(pid, shortcut).map_err(|_| SelectionUnavailable)?;
         let copied = wait_for_copy(&board, before)?;
-        let unchanged = focused() && desktop::copy_input_counts() == input;
-        let text = finish_copy(&board, &saved, copied, pid, &mut state, unchanged);
+        let text = finish_copy(
+            &board,
+            &saved,
+            copied,
+            || source_bundle(pid),
+            &mut state,
+            || focused() && desktop::copy_input_counts() == input,
+        );
         drop(state);
         let text = text?;
         if !focused() {
@@ -59,28 +65,24 @@ fn finish_copy(
     board: &AnyObject,
     saved: &NSArray<AnyObject>,
     copied: isize,
-    pid: u32,
+    expected_bundle: impl Fn() -> Option<Retained<NSString>>,
     state: &mut CaptureState,
-    focused: bool,
+    mut unchanged: impl FnMut() -> bool,
 ) -> Result<String, TranslationError> {
-    if change_count(board) != copied {
+    // A source marker cannot distinguish our shortcut from a user's Copy in
+    // the same app. Leave ambiguous writes visible to the watcher.
+    if !unchanged() || change_count(board) != copied {
         return Err(SelectionChanged);
     }
     let contents = items(board);
-    // NSPasteboard has no public owner PID. Reject explicit foreign sources
-    // before touching the payload or replacing the current clipboard.
-    let identified = match &contents {
-        Ok(items) => check_source(items, pid)?,
-        Err(_) => false,
-    };
-    state.ignored_sequence = copied as u32;
-    let text = if focused {
-        contents.and_then(|items| copied_text(&items))
-    } else if identified {
-        Err(SelectionChanged)
-    } else {
+    if let Ok(items) = &contents {
+        check_source(items, expected_bundle)?;
+    }
+    let text = contents.and_then(|items| copied_text(&items));
+    // Materializing a promised representation can take time.
+    if !unchanged() {
         return Err(SelectionChanged);
-    };
+    }
     // Restore even when the new selection is private, unreadable or not text.
     restore(board, saved, copied, state)?;
     text
@@ -119,32 +121,37 @@ fn items(board: &AnyObject) -> Result<Retained<NSArray<AnyObject>>, TranslationE
     items.ok_or(SelectionUnavailable)
 }
 
-fn check_source(items: &NSArray<AnyObject>, pid: u32) -> Result<bool, TranslationError> {
+fn source_bundle(pid: u32) -> Option<Retained<NSString>> {
+    let app: Option<Retained<AnyObject>> = unsafe {
+        msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32]
+    };
+    let app = app?;
+    unsafe { msg_send![&app, bundleIdentifier] }
+}
+
+fn check_source(
+    items: &NSArray<AnyObject>,
+    expected_bundle: impl Fn() -> Option<Retained<NSString>>,
+) -> Result<(), TranslationError> {
     if items.len() > MAX_ITEMS {
         return Err(SelectionChanged);
     }
     let source = ns_string!("org.nspasteboard.source");
-    let mut identified = false;
     for item in items.iter() {
         let types: Retained<NSArray<NSString>> = unsafe { msg_send![&item, types] };
         if types.containsObject(ns_string!("com.apple.is-remote-clipboard")) {
             return Err(SelectionChanged);
         }
         if types.containsObject(source) {
-            let app: Option<Retained<AnyObject>> = unsafe {
-                msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32]
-            };
-            let app = app.ok_or(SelectionChanged)?;
-            let bundle: Option<Retained<NSString>> = unsafe { msg_send![&app, bundleIdentifier] };
+            let bundle = expected_bundle().ok_or(SelectionChanged)?;
             let writer: Option<Retained<NSString>> =
                 unsafe { msg_send![&item, stringForType: source] };
-            if bundle.is_none() || bundle != writer {
+            if writer.as_ref() != Some(&bundle) {
                 return Err(SelectionChanged);
             }
-            identified = true;
         }
     }
-    Ok(identified)
+    Ok(())
 }
 
 fn checked_types(item: &AnyObject) -> Result<Retained<NSArray<NSString>>, TranslationError> {
@@ -288,8 +295,14 @@ mod tests {
             let ok: bool = unsafe { msg_send![&entry, setData: &*data, forType: plain] };
             assert!(ok);
             if let Some(kind) = marker {
-                let data = NSData::with_bytes(&[0, 255, 0]);
-                let ok: bool = unsafe { msg_send![&entry, setData: &*data, forType: kind] };
+                let ok: bool = if kind == ns_string!("org.nspasteboard.source") {
+                    unsafe {
+                        msg_send![&entry, setString: ns_string!("org.example.Editor"), forType: kind]
+                    }
+                } else {
+                    let data = NSData::with_bytes(&[0, 255, 0]);
+                    unsafe { msg_send![&entry, setData: &*data, forType: kind] }
+                };
                 assert!(ok);
             }
             entries.addObject(&entry);
@@ -310,7 +323,7 @@ mod tests {
             publish(board, &[b"private"], Some(private));
             let copied = wait_for_copy(board, original).unwrap();
             let mut state = CaptureState::default();
-            let result = finish_copy(board, &saved, copied, 1, &mut state, true);
+            let result = finish_copy(board, &saved, copied, || None, &mut state, || true);
             assert_eq!(result, Err(SelectionUnavailable));
             assert_eq!(state.ignored_sequence, change_count(board) as u32);
             let restored = items(board).unwrap();
@@ -329,7 +342,7 @@ mod tests {
             let saved = snapshot(board).unwrap();
             let copied = publish(board, &[b"selected"], None);
             let mut state = CaptureState::default();
-            let result = finish_copy(board, &saved, copied, 1, &mut state, true);
+            let result = finish_copy(board, &saved, copied, || None, &mut state, || true);
             assert_eq!(result.as_deref(), Ok("selected"));
             assert!(items(board).unwrap().is_empty());
         });
@@ -342,9 +355,50 @@ mod tests {
             let remote = ns_string!("com.apple.is-remote-clipboard");
             let copied = publish(board, &[b"handoff"], Some(remote));
             let mut state = CaptureState::default();
-            let result = finish_copy(board, &saved, copied, 1, &mut state, true);
+            let result = finish_copy(board, &saved, copied, || None, &mut state, || true);
             assert_eq!(result, Err(SelectionChanged));
             assert_eq!(change_count(board), copied);
+        });
+    }
+
+    #[test]
+    fn interrupted_same_app_copy_is_neither_restored_nor_hidden_from_capture() {
+        with_board(|board| {
+            publish(board, &[b"original"], None);
+            let saved = snapshot(board).unwrap();
+            let source = ns_string!("org.nspasteboard.source");
+            for interrupted_at in [1, 2] {
+                let copied = publish(board, &[b"user copy"], Some(source));
+                let mut state = CaptureState::default();
+                let mut check = 0;
+                let result = finish_copy(
+                    board,
+                    &saved,
+                    copied,
+                    || Some(NSString::from_str("org.example.Editor")),
+                    &mut state,
+                    || {
+                        check += 1;
+                        check != interrupted_at
+                    },
+                );
+                assert_eq!(result, Err(SelectionChanged));
+                assert_eq!(change_count(board), copied);
+                assert_eq!(copied_text(&items(board).unwrap()).unwrap(), "user copy");
+                assert_eq!(state.ignored_sequence, 0);
+            }
+            let copied = publish(board, &[b"selected"], Some(source));
+            let mut state = CaptureState::default();
+            let result = finish_copy(
+                board,
+                &saved,
+                copied,
+                || Some(NSString::from_str("org.example.Editor")),
+                &mut state,
+                || true,
+            );
+            assert_eq!(result.as_deref(), Ok("selected"));
+            assert_eq!(copied_text(&items(board).unwrap()).unwrap(), "original");
         });
     }
 

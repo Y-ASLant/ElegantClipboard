@@ -372,19 +372,18 @@ impl ClipboardView {
             Event::DataSize(result) => self.apply_data_size(result),
             Event::DailyCounts(result) => self.apply_daily_counts(result),
             Event::WebDavConfigured(result) => self.apply_webdav_configured(result, cx),
-            Event::WebDavStarted { action, automatic } => {
-                self.apply_webdav_started(action, automatic)
-            }
+            Event::WebDavRejected {
+                action,
+                automatic,
+                message,
+            } => self.webdav.failed(action, automatic, message),
+            Event::WebDavStarted { action, automatic } => self.webdav.started(action, automatic),
             Event::WebDavFinished {
                 action,
                 automatic,
                 last_sync,
                 result,
             } => self.apply_webdav_finished(action, automatic, last_sync, result, cx),
-            Event::HistoryRefreshRequested => {
-                self.reload_current_history(cx);
-                true
-            }
             Event::Translation(event) => self.apply_translation_event(event, window, cx),
             Event::DatabaseOptimized(size, legacy) => {
                 self.database_maintenance_pending = false;

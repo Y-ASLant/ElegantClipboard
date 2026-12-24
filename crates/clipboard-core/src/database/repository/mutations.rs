@@ -66,11 +66,12 @@ impl ClipboardRepository {
         Ok(id)
     }
 
-    /// 更新已有条目的访问时间并置顶
+    /// Touch an exact hash or a same-text alias in the default group.
     pub fn touch_by_hash(
         &self,
         hash: &str,
         group_id: Option<i64>,
+        alias_text: Option<&str>,
     ) -> Result<Option<i64>, rusqlite::Error> {
         // 注意：write_conn 是单连接 + Mutex，SELECT MAX 和 UPDATE 在同一锁作用域内，
         // 已经是串行安全的，无需额外事务保护。
@@ -93,10 +94,11 @@ impl ClipboardRepository {
         let target_id = match target_id {
             Ok(id) => id,
             Err(rusqlite::Error::QueryReturnedNoRows) => {
-                // 同文合并别名：默认分组作用域下把别名哈希解析为规范哈希重查一次。
-                if group_id.is_some() {
+                // Older versions retargeted aliases to edited rows. An alias
+                // alone is therefore not evidence that the text still matches.
+                let Some(text) = alias_text.filter(|_| group_id.is_none()) else {
                     return Ok(None);
-                }
+                };
                 let canonical: Option<String> = conn
                     .query_row(
                         "SELECT canonical_hash FROM content_hash_aliases WHERE alias_hash = ?1",
@@ -109,9 +111,9 @@ impl ClipboardRepository {
                 };
                 match conn.query_row(
                     "SELECT id FROM clipboard_items \
-                     WHERE content_hash = ?1 AND group_id IS NULL \
+                     WHERE content_hash = ?1 AND group_id IS NULL AND text_content = ?2 \
                      ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1",
-                    params![canonical],
+                    params![canonical, text],
                     |row| row.get(0),
                 ) {
                     Ok(id) => id,

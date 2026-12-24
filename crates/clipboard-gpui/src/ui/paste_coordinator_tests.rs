@@ -228,13 +228,67 @@ fn restore_grace_period_blocks_the_next_sequence_request() {
     let request_id = request(&first);
     state.replace(&first);
     assert_eq!(recv(&mut state, request_id), Some((1, 2)));
+    state.begin_restore(request_id, 31);
     assert_eq!(state.complete_delivery(request_id), None);
-
-    state.begin_restore();
     assert!(state.pending());
     assert!(state.advance_sequence(wait()).is_none());
 
-    state.finish_restore();
+    assert!(state.finish_restore(request_id).is_some());
     assert!(!state.pending());
     assert!(state.advance_sequence(wait()).is_some());
+}
+
+#[test]
+fn reopening_after_delivery_preserves_one_restore_and_the_new_target() {
+    let mut state = PasteCoordinator::default();
+    let id = state.begin_copy((1, 2), wait());
+    state.receive(id);
+    state.begin_restore(id, 31);
+    state.complete_delivery(id);
+
+    let (interrupted, _) = state.deactivate(Some((3, 4))).unwrap();
+    assert_eq!(interrupted.request_id, None);
+    state.set_target(Some((3, 4)));
+    assert_eq!(state.show().request_id, None);
+    assert!(state.pending());
+    assert!(matches!(
+        state.finish_restore(id),
+        Some(Command::RestoreStashedClipboard {
+            request_id,
+            clipboard_sequence: 31,
+        }) if request_id == id
+    ));
+    assert!(state.finish_restore(id).is_none());
+    assert!(!state.pending());
+    assert_eq!(state.target(), Some((3, 4)));
+}
+
+#[test]
+fn clipboard_replacement_revokes_restore_and_late_timer_cannot_finish_the_next_one() {
+    let mut state = PasteCoordinator::default();
+    let old = state.begin_copy((1, 2), wait());
+    state.receive(old);
+    state.begin_restore(old, 31);
+    state.complete_delivery(old);
+    let replacement = Command::Copy {
+        id: 30,
+        mode: CopyMode::Original,
+        purpose: CopyPurpose::Copy,
+    };
+    assert_eq!(state.replace(&replacement).unwrap().request_id, Some(old));
+    assert!(!state.pending());
+
+    let current = state.begin_copy((3, 4), wait());
+    state.receive(current);
+    state.begin_restore(current, 32);
+    state.complete_delivery(current);
+    assert!(state.finish_restore(old).is_none());
+    assert!(state.pending());
+    assert!(matches!(
+        state.finish_restore(current),
+        Some(Command::RestoreStashedClipboard {
+            request_id,
+            clipboard_sequence: 32,
+        }) if request_id == current
+    ));
 }

@@ -34,7 +34,8 @@ pub(super) struct PasteCoordinator {
     sequence: Option<Sequence>,
     merging: bool,
     handoff: bool,
-    restore_pending: bool,
+    /// A delivered paste owns its restore independently of panel focus.
+    restore_pending: Option<(u64, u32)>,
     delivery_task: Option<Task<()>>,
 }
 
@@ -60,7 +61,7 @@ impl PasteCoordinator {
     }
 
     pub fn pending(&self) -> bool {
-        self.pending.is_some() || self.restore_pending
+        self.pending.is_some() || self.restore_pending.is_some()
     }
 
     pub fn set_delivery_task(&mut self, task: Task<()>) {
@@ -71,12 +72,16 @@ impl PasteCoordinator {
         self.delivery_task = None;
     }
 
-    pub fn begin_restore(&mut self) {
-        self.restore_pending = true;
+    pub fn begin_restore(&mut self, request_id: u64, clipboard_sequence: u32) {
+        self.restore_pending = Some((request_id, clipboard_sequence));
     }
 
-    pub fn finish_restore(&mut self) {
-        self.restore_pending = false;
+    pub fn finish_restore(&mut self, request_id: u64) -> Option<Command> {
+        let (_, clipboard_sequence) = self.restore_pending.take_if(|(id, _)| *id == request_id)?;
+        Some(Command::RestoreStashedClipboard {
+            request_id,
+            clipboard_sequence,
+        })
     }
 
     pub fn quick_pending(&self) -> bool {
@@ -264,19 +269,21 @@ impl PasteCoordinator {
         let sequence_owned = matches!(command,
             Command::Copy { id, mode: CopyMode::Original, purpose: CopyPurpose::Paste { request_id } }
                 if self.sequence.as_ref().is_some_and(|queue| queue.request == Some((*request_id, *id))));
-        let interrupted = if sequence_owned {
+        let mut interrupted = if sequence_owned {
             Interrupted::default()
         } else {
             self.interrupt(keep_request)
         };
         if !matches!(command, Command::ResolveQuickPaste { .. }) {
             self.cancel_quick();
+            if let Some((request_id, _)) = self.restore_pending.take() {
+                interrupted.request_id = Some(request_id);
+            }
         }
         Some(interrupted)
     }
 
     pub fn interrupt(&mut self, keep_request: Option<u64>) -> Interrupted {
-        self.restore_pending = false;
         let request_id = self
             .pending
             .request_id()

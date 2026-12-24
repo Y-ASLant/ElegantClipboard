@@ -37,7 +37,7 @@ impl History {
         }
         let hash = crate::clipboard::hash_with_prefix(b"image:", png);
         if self.dedup_allows_reuse()
-            && let Some(id) = self.repo.touch_by_hash(&hash, None)?
+            && let Some(id) = self.repo.touch_by_hash(&hash, None, None)?
         {
             let item = self.repo.get_by_id(id)?.context("图片记录已不存在")?;
             if item

@@ -303,11 +303,10 @@ impl HistoryState {
     }
 
     pub(crate) fn begin_timeline(&mut self) -> HistoryReload {
-        if self.source_app.take().is_some() {
-            self.invalidate_all_view();
-        }
-        self.set_category(ContentCategory::All)
-            .unwrap_or_else(|| self.begin_search())
+        // A parked All page is not necessarily the page containing the target.
+        self.source_app = None;
+        self.filter = HistoryFilter::All;
+        self.begin_search()
     }
 
     pub(crate) fn parked_all_items(&self) -> Option<&HistoryItems> {
@@ -521,23 +520,20 @@ impl HistoryState {
     }
 
     pub fn select_relative(&mut self, direction: isize) -> Option<usize> {
-        let len = self.items.len();
-        if len == 0 {
-            self.selected = None;
-            return None;
-        }
         let current = self
             .selected
             .and_then(|id| self.items.known_index(id))
             .or(self.navigation_index)
             .unwrap_or(0);
-        let index = current.saturating_add_signed(direction).min(len - 1);
-        self.navigation_index = Some(index);
-        self.selected = self.items.id_at(index);
-        Some(index)
+        self.select_index(current.saturating_add_signed(direction))
     }
 
     pub fn select_index(&mut self, index: usize) -> Option<usize> {
+        // A previous scope can still be drawn while the replacement is pending
+        // or failed. Only an explicitly restored All view is already interactive.
+        if !self.can_page() && !self.restored_all {
+            return None;
+        }
         let index = index.min(self.items.len().checked_sub(1)?);
         self.navigation_index = Some(index);
         self.selected = self.items.id_at(index);

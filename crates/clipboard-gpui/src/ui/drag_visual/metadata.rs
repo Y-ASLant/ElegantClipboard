@@ -18,22 +18,35 @@ fn summary_end(summary: &str, fits: impl Fn(usize) -> bool) -> usize {
     end
 }
 
-fn source_limit(available: Pixels, primary: Pixels, actions: Pixels) -> Pixels {
-    let gap = px(visual::SPACE_2);
-    let action_space = if actions > px(0.) {
-        actions + gap
+fn summary_space(width: Pixels, actions: Pixels) -> Pixels {
+    if actions > px(0.) {
+        width - actions - px(visual::SPACE_2)
     } else {
-        px(0.)
-    };
-    // Leave at least a short clickable name when no application icon exists.
-    (available - primary - gap - action_space)
+        width
+    }
+}
+
+fn source_limit(available: Pixels, primary: Pixels, actions: Pixels) -> Pixels {
+    let room = summary_space(available, actions) - px(visual::SPACE_2);
+    // A long first field may ellipsize, but never surrender the entire label.
+    (room - primary)
         .max(px(visual::CONTROL_HEIGHT))
+        .min(room - px(visual::CONTROL_HEIGHT))
         .min(available * 0.3)
-        .min(px(200.))
+        .clamp(px(0.), px(200.))
+}
+
+fn number_fits(available: Pixels, width: Pixels) -> bool {
+    available >= width + px(visual::SPACE_2 + visual::CONTROL_HEIGHT)
 }
 
 impl HistoryCardSnapshot {
-    pub(super) fn metadata_row(&self, surface: CardSurface<'_>, cx: &App) -> Div {
+    pub(super) fn metadata_row(
+        &self,
+        width: Option<Pixels>,
+        surface: CardSurface<'_>,
+        cx: &App,
+    ) -> Div {
         let (window, action_width, actions, source_filter, drop_hint) = match surface {
             CardSurface::History {
                 window,
@@ -47,17 +60,20 @@ impl HistoryCardSnapshot {
         };
         let gap = px(visual::SPACE_2);
         let font = px(visual::TEXT_SMALL);
-        let mut available = window.map_or(px(0.), |w| {
-            visual::history_body_width(w.viewport_size().width, self.display.card_density)
-        });
-        let number = self
-            .display
-            .show_card_number
-            .then(|| SharedString::from((self.card_index + 1).to_string()));
-        if let (Some(number), Some(window)) = (&number, window) {
-            let text = visual::toolbar_text_width(number.clone(), font, window, cx).ceil();
-            available -= gap + (text + px(2. * visual::SPACE_1)).max(px(visual::SPACE_6));
-        }
+        let mut available = width.unwrap_or_default();
+        let compact_preview = window.is_none() && width.is_some_and(|width| width < px(200.));
+        let number = (self.display.show_card_number && !compact_preview)
+            .then(|| SharedString::from((self.card_index + 1).to_string()))
+            .filter(|number| {
+                let Some(window) = window else { return true };
+                let text = visual::toolbar_text_width(number.clone(), font, window, cx).ceil();
+                let chip = (text + px(2. * visual::SPACE_1)).max(px(visual::SPACE_6));
+                if !number_fits(summary_space(available, action_width), chip) {
+                    return false;
+                }
+                available -= gap + chip;
+                true
+            });
         let summary = drop_hint.map_or_else(|| self.summary.clone(), SharedString::from);
         let line = window.map(|window| {
             let mut style = window.text_style();
@@ -72,20 +88,19 @@ impl HistoryCardSnapshot {
             let end = summary.find(" · ").unwrap_or(summary.len());
             line.x_for_index(end).ceil()
         });
+        let limit = if width.is_some() {
+            source_limit(available, primary, action_width)
+        } else {
+            px(200.)
+        };
         let source = self
-            .source_badge(
-                source_filter,
-                window,
-                source_limit(available, primary, action_width),
-                cx,
-            )
+            .source_badge(source_filter, window, limit, cx)
             .map(|(width, badge)| {
                 available -= width + gap;
                 badge
             });
-        if action_width > px(0.) {
-            available -= action_width + gap;
-        }
+        available = summary_space(available, action_width);
+        let reserve_actions = actions.is_none() && action_width > px(0.);
         let (visible, hidden) = if let Some(line) = line {
             let end = summary_end(&summary, |end| line.x_for_index(end).ceil() <= available);
             let visible = if end == summary.len() {
@@ -126,6 +141,9 @@ impl HistoryCardSnapshot {
                     .child(visible),
             )
             .children(actions)
+            .when(reserve_actions, |footer| {
+                footer.child(div().flex_none().w(action_width))
+            })
             .children(source)
             .when_some(number, |footer, number| {
                 footer.child(
@@ -152,7 +170,7 @@ impl HistoryCardSnapshot {
         limit: Pixels,
         cx: &App,
     ) -> Option<(Pixels, AnyElement)> {
-        if !self.display.show_source_app {
+        if !self.display.show_source_app || limit < px(visual::ICON_SIZE) {
             return None;
         }
         let font = px(visual::TEXT_SMALL);
@@ -165,9 +183,11 @@ impl HistoryCardSnapshot {
             source_app_parts(self.display.source_app_display, icon.is_some());
         let show_name = show_name
             && !name.is_empty()
-            && (!show_icon
-                || window.is_none()
-                || limit >= px(visual::ICON_SIZE + visual::SPACE_1) + font * 2.);
+            && if show_icon {
+                limit >= px(visual::ICON_SIZE + visual::SPACE_1) + font * 2.
+            } else {
+                limit >= font * 2.
+            };
         if !show_name && !show_icon {
             return None;
         }
@@ -190,7 +210,7 @@ impl HistoryCardSnapshot {
             .font_normal()
             .text_color(cx.theme().muted_foreground.opacity(0.85))
             .gap(px(visual::SPACE_1))
-            .max_w(px(200.))
+            .max_w(limit)
             .when_some(width, |badge, width| badge.w(width))
             .overflow_hidden()
             .when_some(icon.filter(|_| show_icon), |badge, path| {
@@ -242,7 +262,7 @@ impl HistoryCardSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use super::{px, source_limit, summary_end, visual};
+    use super::{number_fits, px, source_limit, summary_end, summary_space, visual};
 
     #[test]
     fn narrow_source_badge_leaves_timestamp_visible_when_actions_appear() {
@@ -252,6 +272,16 @@ mod tests {
         let source = source_limit(available, time, buttons);
         assert!(source >= px(visual::ICON_SIZE));
         assert!(source + buttons + time + px(2. * visual::SPACE_2) <= available);
+    }
+
+    #[test]
+    fn narrow_footer_drops_oversized_number_and_only_fits_an_icon() {
+        let available = summary_space(px(106.), px(40.));
+        assert!(!number_fits(available, px(24.)));
+        let limit = source_limit(px(106.), px(90.), px(40.));
+        assert!(limit >= px(visual::ICON_SIZE));
+        assert!(limit + px(visual::SPACE_2 + visual::CONTROL_HEIGHT) <= available);
+        assert!(source_limit(px(48.), px(72.), px(0.)) < px(visual::ICON_SIZE));
     }
 
     #[test]

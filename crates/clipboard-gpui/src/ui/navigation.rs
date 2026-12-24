@@ -119,7 +119,14 @@ impl ClipboardView {
 
     pub(super) fn query(&mut self, cx: &mut Context<Self>) -> bool {
         let generation = self.history.generation;
-        if !self.send(
+        let group_id = self.history.group_id();
+        let command = if let Some(id) = self.locate_id.filter(|id| Some(*id) == self.located) {
+            Command::LocateInTimeline {
+                id,
+                group_id,
+                generation,
+            }
+        } else {
             Command::Query {
                 search: self.history_search.to_string(),
                 source_app: self.history.source_app().map(str::to_owned),
@@ -127,11 +134,11 @@ impl ClipboardView {
                 offset: 0,
                 favorite_only: self.history.favorite_only(),
                 category: self.history.category(),
-                group_id: self.history.group_id(),
+                group_id,
                 generation,
-            },
-            cx,
-        ) {
+            }
+        };
+        if !self.send(command, cx) {
             self.history.fail_query(generation);
             self.history_reply_missed = true;
             return false;
@@ -317,20 +324,30 @@ impl ClipboardView {
     }
 
     /// Select the row a pending `locate_in_timeline` asked for and centre it.
-    pub(super) fn finish_locate(&mut self) {
-        let Some(id) = self.locate_id else {
+    pub(super) fn finish_locate(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.locate_id.take().filter(|id| Some(*id) == self.located) else {
             return;
         };
-        if self.located != Some(id) {
-            self.locate_id = None;
-            return;
+        if let Some(index) = self.history.item_index(id) {
+            self.history.select_index(index);
+            self.center_row(index);
+        } else {
+            // The item was removed or moved before the worker processed the request.
+            self.located = None;
+            self.located_matches.clear();
+            if !self.search.read(cx).value().is_empty() {
+                let reload = self.history.begin_search();
+                self.arm_history_query(reload, false, cx);
+            }
+            Notice::Error.show_desktop_notice(
+                tr(
+                    self.language,
+                    "记录已不在当前分组",
+                    "Item no longer in this group",
+                ),
+                cx,
+            );
         }
-        let Some(index) = self.history.item_index(id) else {
-            return;
-        };
-        self.locate_id = None;
-        self.history.selected = Some(id);
-        self.center_row(index);
     }
 
     fn center_row(&mut self, index: usize) {
@@ -462,20 +479,21 @@ impl ClipboardView {
         };
         let viewport = self.scroll.bounds().size.height;
         let current = -self.scroll.offset().y;
-        let max = (self.history_masonry.total_height() - viewport).max(px(0.));
+        let height = self.history_masonry.scroll_height(viewport);
+        let max = (height - viewport).max(px(0.));
         let target = match strategy {
             ScrollStrategy::Top => placement.top,
             // The final record can be in a shorter column than its neighbors.
             ScrollStrategy::Bottom if index + 1 == self.history.items.len() => max,
             ScrollStrategy::Bottom => placement.top + placement.height - viewport,
             ScrollStrategy::Nearest => {
-                if placement.top < current {
-                    placement.top
-                } else if placement.top + placement.height > current + viewport {
-                    placement.top + placement.height - viewport
+                let bottom = placement.top + placement.height - viewport;
+                let clearance = if current.max(bottom) > viewport {
+                    height - self.history_masonry.total_height()
                 } else {
-                    current
-                }
+                    px(0.)
+                };
+                current.max(bottom + clearance).min(placement.top)
             }
             ScrollStrategy::Center => {
                 placement.top - (viewport - placement.height).max(px(0.)) / 2.

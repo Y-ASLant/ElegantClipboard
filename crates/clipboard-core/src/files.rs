@@ -88,7 +88,7 @@ impl History {
     pub fn capture_files(&self, paths: &[String], images_dir: &Path) -> Result<i64> {
         let item = file_capture_item(paths)?;
         if self.dedup_allows_reuse()
-            && let Some(id) = self.repo.touch_by_hash(&item.content_hash, None)?
+            && let Some(id) = self.repo.touch_by_hash(&item.content_hash, None, None)?
         {
             return Ok(id);
         }

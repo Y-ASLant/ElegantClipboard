@@ -9,7 +9,7 @@ use clipboard_core::preferences::CardDensity;
 pub(super) struct DragMotion {
     from: HashMap<i64, Point<f32>>,
     to: HashMap<i64, Point<f32>>,
-    preview: Option<DragPlacement>,
+    preview: Option<(DragPlacement, bool)>,
     started: Option<Instant>,
     progress: Rc<visual::DragProgress>,
 }
@@ -34,14 +34,16 @@ impl DragMotion {
     pub(super) fn preview(
         &mut self,
         placement: Option<DragPlacement>,
+        target_pinned: bool,
         offsets: impl FnOnce(DragPlacement) -> HashMap<i64, Point<f32>>,
     ) {
         let Some(placement) = placement else {
             self.clear();
             return;
         };
-        if self.preview != Some(placement) {
-            self.preview = Some(placement);
+        // Either side of a pin boundary can map to the same insertion index.
+        if self.preview != Some((placement, target_pinned)) {
+            self.preview = Some((placement, target_pinned));
             self.retarget(offsets(placement));
         }
     }
@@ -123,6 +125,7 @@ pub(super) struct Columns {
     count: usize,
     pub(super) card_width: Pixels,
     gap: Pixels,
+    bottom_inset: Pixels,
 }
 
 impl Columns {
@@ -137,6 +140,7 @@ impl Columns {
             count,
             card_width,
             gap,
+            bottom_inset: px(visual::last_row_extra(density)),
         }
     }
 
@@ -177,11 +181,26 @@ impl Layout {
             });
             self.column_placements[column].push(index);
         }
-        self.total_height = ends.into_iter().max().unwrap_or_default();
+        // Trailing space belongs below the tallest column, never to a movable card.
+        self.total_height = if sizes.is_empty() {
+            px(0.)
+        } else {
+            ends.into_iter().max().unwrap_or_default() + columns.bottom_inset
+        };
     }
 
     pub(super) fn total_height(&self) -> Pixels {
         self.total_height
+    }
+
+    pub(super) fn scroll_height(&self, viewport: Pixels) -> Pixels {
+        // At End the default floating button must not cover the last card's
+        // actions. Don't create extra scrolling for short lists without the button.
+        if viewport > px(0.) && self.total_height > viewport * 2. {
+            self.total_height + px(super::history_scroll_top::BOTTOM_CLEARANCE)
+        } else {
+            self.total_height
+        }
     }
 
     pub(super) fn column_left(&self, placement: Placement) -> Pixels {
@@ -196,6 +215,8 @@ impl Layout {
     pub(super) fn preview_offsets(
         &self,
         movement: DragPlacement,
+        source_height: Pixels,
+        loaded_end: usize,
     ) -> impl Iterator<Item = (usize, Point<f32>)> + '_ {
         let DragPlacement { source, insertion } = movement;
         let start = source.min(insertion);
@@ -208,23 +229,42 @@ impl Layout {
                 *end = card.top + card.height;
             }
         }
-        (start..self.placements.len()).filter_map(move |position| {
-            let index = if position == insertion {
-                source
-            } else if (source..insertion).contains(&position) {
-                position + 1
-            } else if (insertion..=source).contains(&position) {
-                position - 1
-            } else {
-                position
-            };
-            let old = self.placements[index];
-            let (column, top) = place(&mut ends[..self.columns.count], old.height);
-            let offset = Point::new(
-                f32::from(self.columns.left(column) - self.column_left(old)),
-                f32::from(top - old.top),
-            );
-            (offset != Point::default()).then_some((index, offset))
+        // Once the column ends agree beyond the move, the remaining packing
+        // is identical. Never visit trailing placeholders with nothing to paint.
+        let mut original = ends;
+        let mut positions = start..loaded_end;
+        std::iter::from_fn(move || {
+            for position in positions.by_ref() {
+                let previous = self.placements[position];
+                original[previous.column] = previous.top + previous.height;
+                let index = if position == insertion {
+                    source
+                } else if (source..insertion).contains(&position) {
+                    position + 1
+                } else if (insertion..=source).contains(&position) {
+                    position - 1
+                } else {
+                    position
+                };
+                let old = self.placements[index];
+                let height = if index == source {
+                    source_height
+                } else {
+                    old.height
+                };
+                let (column, top) = place(&mut ends[..self.columns.count], height);
+                let offset = Point::new(
+                    f32::from(self.columns.left(column) - self.column_left(old)),
+                    f32::from(top - old.top),
+                );
+                if offset != Point::default() {
+                    return Some((index, offset));
+                }
+                if position >= source.max(insertion) && ends == original {
+                    return None;
+                }
+            }
+            None
         })
     }
 
@@ -416,7 +456,20 @@ mod tests {
 
     #[test]
     fn masonry_total_height_uses_the_tallest_column() {
-        assert_eq!(layout(&[100., 200.], 2).total_height(), px(200.));
+        let extra = px(visual::last_row_extra(CardDensity::Standard));
+        assert_eq!(layout(&[200., 100.], 2).total_height(), px(200.) + extra);
+        assert_eq!(layout(&[], 2).total_height(), px(0.));
+    }
+
+    #[test]
+    fn end_scroll_clears_the_floating_control_only_on_long_timelines() {
+        let layout = layout(&[100.; 12], 3);
+        let viewport = px(150.);
+        let last = layout.placement(11).unwrap();
+        let end = layout.scroll_height(viewport) - viewport;
+        let button_top = viewport - px(super::super::history_scroll_top::BOTTOM_CLEARANCE);
+        assert!(last.top + last.height - end <= button_top);
+        assert_eq!(layout.scroll_height(px(420.)), layout.total_height());
     }
 
     #[test]
@@ -442,7 +495,13 @@ mod tests {
             let movement = DragPlacement::new(source, target, after).unwrap();
             let heights = reordered.map(|index| f32::from(original.placements[index].height));
             let rebuilt = layout(&heights, 3);
-            let shifts: HashMap<_, _> = original.preview_offsets(movement).collect();
+            let shifts: HashMap<_, _> = original
+                .preview_offsets(
+                    movement,
+                    original.placements[source].height,
+                    reordered.len(),
+                )
+                .collect();
             let preview = reordered.map(|index| {
                 let before = original.origin(index).unwrap();
                 let shift = shifts.get(&index).copied().unwrap_or_default();
@@ -456,13 +515,36 @@ mod tests {
     }
 
     #[test]
+    fn crossing_pin_boundary_reflows_following_cards_even_without_an_index_change() {
+        let original = layout(&[80., 80., 80., 80., 80., 80.], 2);
+        let rebuilt = layout(&[120., 80., 80., 80., 80., 80.], 2);
+        let movement = DragPlacement {
+            source: 0,
+            insertion: 0,
+        };
+        let shifts: HashMap<_, _> = original.preview_offsets(movement, px(120.), 4).collect();
+        for index in 0..4 {
+            let delta = shifts.get(&index).copied().unwrap_or_default();
+            assert_eq!(
+                original.origin(index).unwrap() + Point::new(px(delta.x), px(delta.y)),
+                rebuilt.origin(index).unwrap()
+            );
+        }
+        assert!(shifts.keys().all(|index| *index < 4));
+    }
+
+    #[test]
     fn resizing_retargets_the_same_hovered_card_from_its_painted_offset() {
         let mut motion = DragMotion::default();
         let movement = DragPlacement::new(0, 1, true);
-        motion.preview(movement, |_| HashMap::from([(1, Point::new(50., 0.))]));
+        motion.preview(movement, false, |_| {
+            HashMap::from([(1, Point::new(50., 0.))])
+        });
         motion.progress.set(0.5);
         motion.invalidate_preview();
-        motion.preview(movement, |_| HashMap::from([(1, Point::new(80., 0.))]));
+        motion.preview(movement, false, |_| {
+            HashMap::from([(1, Point::new(80., 0.))])
+        });
 
         let (from, to, _, _) = motion.offset(1).unwrap();
         assert_eq!((from.x, to.x), (25., 80.));
@@ -471,11 +553,11 @@ mod tests {
     #[test]
     fn drag_motion_retargets_from_the_visible_offset() {
         let mut motion = DragMotion::default();
-        motion.preview(DragPlacement::new(0, 1, true), |_| {
+        motion.preview(DragPlacement::new(0, 1, true), false, |_| {
             HashMap::from([(1, Point::new(10., 0.))])
         });
         motion.progress.set(0.5);
-        motion.preview(DragPlacement::new(0, 2, true), |_| {
+        motion.preview(DragPlacement::new(0, 2, true), false, |_| {
             HashMap::from([(1, Point::new(20., 0.))])
         });
 
@@ -486,7 +568,7 @@ mod tests {
     #[test]
     fn landing_replaces_the_drag_preview_and_expires() {
         let mut motion = DragMotion::default();
-        motion.preview(DragPlacement::new(0, 1, true), |_| {
+        motion.preview(DragPlacement::new(0, 1, true), false, |_| {
             HashMap::from([(1, Point::new(10., 0.))])
         });
         motion.land(HashMap::from([(1, Point::new(-65., 20.))]));

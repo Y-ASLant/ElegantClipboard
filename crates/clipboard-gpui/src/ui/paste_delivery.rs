@@ -19,8 +19,8 @@ impl ClipboardView {
     }
 
     pub(super) fn apply_paste_interruption(&mut self, interrupted: paste_coordinator::Interrupted) {
-        self.paste_state.clear_delivery_task();
         if let Some(request_id) = interrupted.request_id {
+            self.paste_state.clear_delivery_task();
             let _ = self.service.send(Command::CancelPaste { request_id });
         }
         if interrupted.merge {
@@ -114,7 +114,8 @@ impl ClipboardView {
                             }
                             let restore = this.restore_clipboard.value;
                             if restore {
-                                this.paste_state.begin_restore();
+                                this.paste_state
+                                    .begin_restore(request_id, clipboard_sequence);
                             }
                             this.paste_delivered(request_id, cx);
                             if let Some(id) = pasted_id.filter(|_| this.paste_move_to_top.value) {
@@ -148,16 +149,12 @@ impl ClipboardView {
                             .timer(RESTORE_CLIPBOARD_GRACE)
                             .await;
                         let _ = update_clipboard_window(&view, main_window, cx, |this, _, cx| {
-                            if this.restore_clipboard.value {
-                                this.send(
-                                    Command::RestoreStashedClipboard {
-                                        request_id,
-                                        clipboard_sequence,
-                                    },
-                                    cx,
-                                );
+                            let Some(restore) = this.paste_state.finish_restore(request_id) else {
+                                return;
+                            };
+                            if !this.restore_clipboard.value || !this.send(restore, cx) {
+                                let _ = this.service.send(Command::CancelPaste { request_id });
                             }
-                            this.paste_state.finish_restore();
                             cx.notify();
                         });
                         break;

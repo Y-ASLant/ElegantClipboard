@@ -38,7 +38,7 @@ fn touch_by_hash_updates_sort_order() {
     let original = repo.get_by_id(id).unwrap().unwrap();
 
     repo.insert(make_text_item("spacer")).unwrap();
-    let touched_id = repo.touch_by_hash(&hash, None).unwrap();
+    let touched_id = repo.touch_by_hash(&hash, None, Some("touchable")).unwrap();
     assert_eq!(touched_id, Some(id));
 
     let updated = repo.get_by_id(id).unwrap().unwrap();
@@ -50,7 +50,11 @@ fn touch_by_hash_updates_sort_order() {
 fn touch_nonexistent_returns_none() {
     let (_dir, db) = temp_db();
     let repo = ClipboardRepository::new(&db);
-    assert!(repo.touch_by_hash("no_such_hash", None).unwrap().is_none());
+    assert!(
+        repo.touch_by_hash("no_such_hash", None, None)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

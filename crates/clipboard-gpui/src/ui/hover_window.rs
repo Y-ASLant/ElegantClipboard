@@ -1,5 +1,9 @@
 use super::*;
 use gpui_kit::Size;
+use htmd::{
+    HtmlToMarkdown,
+    options::{NestingDepthLimit, Options},
+};
 
 pub(super) struct HoverPreviewSetup {
     pub geometry: crate::popup_geometry::PopupZoomGeometry,
@@ -25,6 +29,54 @@ pub(super) struct HoverPreviewWindowView {
     pub surface_bounds: Option<Bounds<Pixels>>,
     pub content_size: Option<Size<Pixels>>,
     pub natural_content_width: Option<Pixels>,
+}
+
+fn preview_text(
+    content: &mut Result<PreviewContent, String>,
+    language: LanguagePreference,
+) -> SharedString {
+    match content {
+        Ok(PreviewContent::Text(text) | PreviewContent::RichText(text)) => text.clone().into(),
+        Ok(PreviewContent::Html(html)) => {
+            // TextView needs distinct Markdown source spans. Bound the conversion of
+            // clipboard HTML without cutting off text inside deeply nested elements.
+            let converter = HtmlToMarkdown::builder()
+                .options(Options {
+                    nesting_depth_limit: NestingDepthLimit::Error(64),
+                    ..Default::default()
+                })
+                .build();
+            match converter.convert(html.as_str()) {
+                Ok(markdown) => markdown.into(),
+                Err(error) => {
+                    if let Ok(text) = clipboard_core::html_text::html_to_text(html)
+                        && !text.trim().is_empty()
+                    {
+                        *content = Ok(PreviewContent::RichText(text.clone()));
+                        return text.into();
+                    }
+                    let message = format!(
+                        "{}: {error}",
+                        tr(
+                            language,
+                            "富文本预览转换失败",
+                            "Rich text preview conversion failed"
+                        )
+                    );
+                    *content = Err(message.clone());
+                    message.into()
+                }
+            }
+        }
+        Ok(PreviewContent::Files(entries)) => entries
+            .iter()
+            .map(|entry| entry.original_path.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into(),
+        Err(error) => error.clone().into(),
+        Ok(PreviewContent::Image(_)) => SharedString::default(),
+    }
 }
 
 impl HoverPreviewWindowView {
@@ -79,34 +131,7 @@ impl HoverPreviewWindowView {
         setup: HoverPreviewSetup,
     ) -> Self {
         let mut content = content;
-        let text = match &content {
-            Ok(PreviewContent::Text(text) | PreviewContent::RichText(text)) => text.clone().into(),
-            // Keep the captured HTML intact; only the display source is converted.
-            // Markdown paragraphs have unique source spans in TextView, unlike HTML.
-            Ok(PreviewContent::Html(html)) => match htmd::convert(html) {
-                Ok(markdown) => markdown.into(),
-                Err(error) => {
-                    let message = format!(
-                        "{}: {error}",
-                        tr(
-                            language,
-                            "富文本预览转换失败",
-                            "Rich text preview conversion failed"
-                        )
-                    );
-                    content = Err(message.clone());
-                    message.into()
-                }
-            },
-            Ok(PreviewContent::Files(entries)) => entries
-                .iter()
-                .map(|entry| entry.original_path.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into(),
-            Err(error) => error.clone().into(),
-            Ok(PreviewContent::Image(_)) => SharedString::default(),
-        };
+        let text = preview_text(&mut content, language);
         Self {
             id: request.0,
             generation: request.1,
@@ -137,5 +162,24 @@ impl HoverPreviewWindowView {
 impl Render for HoverPreviewWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         hover_surface::render_preview(self, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LanguagePreference, PreviewContent, preview_text};
+
+    #[test]
+    fn deeply_nested_preview_keeps_the_inner_text_literal() {
+        let html = format!(
+            "<p>before</p>{}**literal** &amp; 中文{}<p>after</p>",
+            "<div>".repeat(100),
+            "</div>".repeat(100)
+        );
+        let mut content = Ok(PreviewContent::Html(html));
+        let text = preview_text(&mut content, LanguagePreference::default());
+
+        assert!(matches!(content, Ok(PreviewContent::RichText(_))));
+        assert_eq!(text.as_ref(), "before\n**literal** & 中文\nafter");
     }
 }

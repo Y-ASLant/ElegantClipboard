@@ -6,6 +6,8 @@ A native clipboard manager for Windows, macOS, and Linux. Search local history, 
 
 This guide describes the 2.0 stable release. Download the 2.0.0 packages from the release page; WinGet and Scoop manifests are updated separately on their stable channels.
 
+**Source builds (unreleased):** You can record punctuation shortcuts such as `` Alt+` `` or enter `Alt+Backquote`. Choose a single column or a two- or three-column masonry layout in **Settings → List**. Right-click a narrow card for actions that don't fit. Google and Microsoft web translation support manual source language selection without an API key. See [unreleased changes](docs/CHANGELOG.md#未发布).
+
 ## Quick start
 
 Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and press `Enter` to paste. Opening history from the tray only copies. Change bindings in **Settings → Shortcuts**.

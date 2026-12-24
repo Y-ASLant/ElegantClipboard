@@ -1,6 +1,6 @@
 use super::super::{
     CapturedClipboard,
-    capture::lock_capture_state,
+    capture::{CaptureState, lock_capture_state, uses_content_identity},
     file_actions::{item_paths_for_action, plain_text_for_copy},
     read_content::RTF_FORMAT,
 };
@@ -33,8 +33,7 @@ impl Worker {
         }
         contents.push(ClipboardContent::Text(merged.text));
         let mut state = lock_capture_state(&self.state)?;
-        let clipboard_sequence =
-            write_verified(&self.clipboard, contents, &mut state.ignored_sequence)?;
+        let clipboard_sequence = write_verified(&self.clipboard, contents, &mut state)?;
         drop(state);
         self.send_event(Event::Merged {
             purpose,
@@ -149,8 +148,7 @@ impl Worker {
             bail!("记录没有可写回的剪贴板内容");
         }
         let mut state = lock_capture_state(&self.state)?;
-        let clipboard_sequence =
-            write_verified(&self.clipboard, contents, &mut state.ignored_sequence)?;
+        let clipboard_sequence = write_verified(&self.clipboard, contents, &mut state)?;
         drop(state);
         let warning = (mode == CopyMode::Original
             && matches!(item.content_type.as_str(), "html" | "rtf")
@@ -179,7 +177,11 @@ impl Worker {
             let mut state = lock_capture_state(&self.state)?;
             // Unix backends expose no compare-and-set primitive. Recheck after
             // preparation, immediately before transferring clipboard ownership.
-            if !stash.is_current(current_sequence(&self.clipboard)?) {
+            let content_identity = uses_content_identity(&self.clipboard);
+            if !stash.can_restore(
+                current_sequence(&self.clipboard)?,
+                content_identity.then_some(state.ignored_sequence),
+            ) {
                 return Ok(false);
             }
             #[cfg(target_os = "linux")]
@@ -188,7 +190,10 @@ impl Worker {
                 .clipboard
                 .set(contents)
                 .map_err(|error| anyhow!("恢复原剪贴板失败：{error}"));
-            state.ignored_sequence = current_sequence(&self.clipboard).unwrap_or(0);
+            state.record_write(
+                current_sequence(&self.clipboard).unwrap_or(0),
+                content_identity,
+            );
             written.map(|_| true)
         })();
         self.send_event(Event::ClipboardRestored(
@@ -273,7 +278,7 @@ fn add_x11_text_aliases(
 pub(super) fn write_verified(
     clipboard: &ClipboardContext,
     contents: Vec<ClipboardContent>,
-    ignored: &mut u32,
+    state: &mut CaptureState,
 ) -> Result<u32> {
     #[cfg(target_os = "linux")]
     let contents = add_x11_text_aliases(
@@ -296,7 +301,8 @@ pub(super) fn write_verified(
         .set(contents)
         .map_err(|error| anyhow!("写回剪贴板失败：{error}"));
     // Suppress partial writes as well as successful writes.
-    *ignored = current_sequence(clipboard).unwrap_or(0);
+    let content_identity = uses_content_identity(clipboard);
+    state.record_write(current_sequence(clipboard).unwrap_or(0), content_identity);
     written?;
     for _ in 0..4 {
         let before = current_sequence(clipboard)?;
@@ -312,7 +318,7 @@ pub(super) fn write_verified(
             }
         }
         if before != 0 && current_sequence(clipboard)? == before {
-            *ignored = before;
+            state.record_write(before, content_identity);
             return Ok(before);
         }
         std::thread::yield_now();

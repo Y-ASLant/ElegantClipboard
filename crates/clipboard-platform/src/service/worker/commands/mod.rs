@@ -16,6 +16,7 @@ mod settings;
 pub(in crate::service) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
     match &command {
         Command::Query { .. }
+        | Command::LocateInTimeline { .. }
         | Command::HistorySources { .. }
         | Command::Capture(_)
         | Command::CaptureRich { .. }

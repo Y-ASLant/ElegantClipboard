@@ -6,9 +6,8 @@ use ureq::http;
 use url::{Url, form_urlencoded};
 
 use super::{MAX_RESPONSE_BYTES, Request, Result, agent, json_request, receive, request};
-use crate::{
-    http_proxy::ProxyMode,
-    translation::{TranslationError, TranslationLanguage, TranslationProvider},
+use crate::translation::{
+    TranslationConfig, TranslationError, TranslationLanguage, TranslationProvider,
 };
 
 const GOOGLE_TRANSLATE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/t";
@@ -34,17 +33,16 @@ pub(super) fn endpoint(provider: TranslationProvider) -> Result<Url> {
 }
 
 pub(super) fn translate(
-    provider: TranslationProvider,
+    config: &TranslationConfig,
     text: &str,
+    from: TranslationLanguage,
     to: TranslationLanguage,
-    proxy_mode: ProxyMode,
-    proxy_url: &str,
 ) -> Result<String> {
-    let endpoint = endpoint(provider)?;
-    let request = build_request(provider, &endpoint, text, to)?;
-    let client = agent(proxy_mode, proxy_url, &endpoint)?;
+    let endpoint = endpoint(config.provider)?;
+    let client = agent(config.proxy, &config.proxy_url, &endpoint)?;
+    let request = build_request(config.provider, endpoint, text, from, to)?;
     let bytes = receive(&client, request, MAX_RESPONSE_BYTES)?;
-    match provider {
+    match config.provider {
         TranslationProvider::Google => parse_google(&bytes),
         TranslationProvider::Microsoft => parse_microsoft(&bytes),
         TranslationProvider::Llm(_) => Err(TranslationError::InvalidResponse),
@@ -53,18 +51,18 @@ pub(super) fn translate(
 
 fn build_request(
     provider: TranslationProvider,
-    endpoint: &Url,
+    mut endpoint: Url,
     text: &str,
+    from: TranslationLanguage,
     to: TranslationLanguage,
 ) -> Result<Request> {
-    let mut endpoint = endpoint.clone();
     match provider {
         TranslationProvider::Google => {
             endpoint
                 .query_pairs_mut()
                 .append_pair("client", "gtx")
                 .append_pair("dt", "t")
-                .append_pair("sl", "auto")
+                .append_pair("sl", google_language(from))
                 .append_pair("tl", google_language(to));
             let mut form = form_urlencoded::Serializer::new(String::new());
             form.append_pair("q", text);
@@ -77,6 +75,11 @@ fn build_request(
                 .map_err(|_| TranslationError::InvalidEndpoint)
         }
         TranslationProvider::Microsoft => {
+            if from != TranslationLanguage::Auto {
+                endpoint
+                    .query_pairs_mut()
+                    .append_pair("from", microsoft_language(from));
+            }
             endpoint
                 .query_pairs_mut()
                 .append_pair("to", microsoft_language(to))
@@ -137,6 +140,27 @@ fn parse_microsoft(bytes: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_requests_distinguish_manual_source_from_auto_detection() -> Result<()> {
+        use TranslationLanguage::{Auto, Chinese, English, German};
+        use TranslationProvider::{Google, Microsoft};
+
+        for (provider, source, key, expected) in [
+            (Google, German, "sl", Some("de")),
+            (Google, Auto, "sl", Some("auto")),
+            (Google, Chinese, "sl", Some("zh-CN")),
+            (Microsoft, German, "from", Some("de")),
+            (Microsoft, Auto, "from", None),
+            (Microsoft, Chinese, "from", Some("zh-Hans")),
+        ] {
+            let request = build_request(provider, endpoint(provider)?, "Gift", source, English)?;
+            let value = form_urlencoded::parse(request.uri().query().unwrap().as_bytes())
+                .find_map(|(name, value)| (name == key).then_some(value));
+            assert_eq!(value.as_deref(), expected, "{provider:?} source {source:?}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn google_parser_accepts_flat_response() {

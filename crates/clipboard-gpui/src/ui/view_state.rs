@@ -46,7 +46,7 @@ pub(super) struct ClipboardView {
     pub(super) todo_layout: Rc<RefCell<todo_layout::TodoListLayout>>,
     pub(super) list_surface: Entity<list_surface::ListSurface>,
     pub(super) list_chrome: Entity<list_surface::ListChrome>,
-    pub(super) todo_move_offsets: HashMap<i64, f32>,
+    pub(super) todo_move_offsets: HashMap<i64, todo_motion::TodoMove>,
     pub(super) todo_motion_revision: u64,
     pub(super) todo_motion_task: Option<Task<()>>,
     pub(super) todo_scroll: VirtualListScrollHandle,

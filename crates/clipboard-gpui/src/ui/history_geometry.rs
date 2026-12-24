@@ -1,4 +1,5 @@
 use super::presentation::content_type_label;
+use super::row_actions::ActionPosition;
 use super::*;
 use clipboard_core::preferences::HistoryLayoutMode;
 use std::borrow::Cow;
@@ -43,12 +44,52 @@ fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, s
     (title, count)
 }
 
+/// Cards and drag previews must allocate the same space as the text shaper.
+#[derive(Clone, Copy)]
+pub(super) struct MediaLayout {
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) stacked: bool,
+}
+
+impl MediaLayout {
+    pub(super) fn new(available: Pixels, density: CardDensity, image: bool) -> Self {
+        let (width, height) = if image {
+            visual::thumbnail_size(density)
+        } else {
+            (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT)
+        };
+        // Leave a readable title beside the thumbnail, or put it below.
+        let beside = f32::from(available) - visual::SPACE_3 - visual::FILE_THUMBNAIL_WIDTH;
+        let stacked = beside < visual::CONTROL_HEIGHT;
+        let fitted = width.min(if stacked {
+            f32::from(available)
+        } else {
+            beside
+        });
+        Self {
+            width: fitted,
+            height: (height * fitted / width).max(visual::SPACE_6),
+            stacked,
+        }
+    }
+
+    fn title_inset(self) -> Pixels {
+        if self.stacked {
+            px(0.)
+        } else {
+            px(self.width + visual::SPACE_3)
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct Metrics {
     scale_factor: f32,
     width: Pixels,
     masonry: Option<history_masonry::Columns>,
     pin_inset: Pixels,
+    extra_bottom_padding: f32,
     density: CardDensity,
     max_lines: u8,
     family: SharedString,
@@ -77,6 +118,7 @@ impl Metrics {
             scale_factor: window.scale_factor(),
             width,
             masonry,
+            extra_bottom_padding: ActionPosition::new(display, width).extra_bottom_padding(),
             pin_inset: (drag_visual::pin_marker_clearance(display.pin_marker_style, cx)
                 - px(visual::card_padding(density)))
             .max(px(0.)),
@@ -88,15 +130,25 @@ impl Metrics {
         }
     }
 
-    fn title_width(&self, pinned: bool, thumbnail_width: f32) -> Pixels {
-        let mut width = self.width;
-        if pinned {
-            width -= self.pin_inset;
-        }
-        if thumbnail_width > 0. {
-            width -= px(thumbnail_width + visual::SPACE_3);
-        }
-        width.max(px(1.))
+    fn content(&self, pinned: bool, kind: &str) -> (Pixels, Option<MediaLayout>) {
+        let width = if pinned {
+            (self.width - self.pin_inset).max(px(1.))
+        } else {
+            self.width
+        };
+        let media = matches!(kind, "image" | "files")
+            .then(|| MediaLayout::new(width, self.density, kind == "image"));
+        (
+            width - media.map_or(px(0.), MediaLayout::title_inset),
+            media,
+        )
+    }
+
+    fn row_height(&self, body: f32) -> Pixels {
+        px(visual::row_height_for_body(
+            self.density,
+            body + self.extra_bottom_padding,
+        ))
     }
 }
 
@@ -136,6 +188,39 @@ impl HistoryLayout {
 
     pub(super) fn row(&self, id: i64) -> &MeasuredRow {
         &self.rows[&id]
+    }
+
+    pub(super) fn body_width(&self) -> Pixels {
+        self.metrics.width
+    }
+
+    /// Crossing the pin boundary can rewrap the title or stack its thumbnail.
+    pub(super) fn height_after_pin(&self, item: &DbClipboardItem, pinned: bool) -> Pixels {
+        let metrics = &self.metrics;
+        let row = self.row(item.id);
+        let (width, media) = metrics.content(pinned, &item.content_type);
+        let lines = if row.width == width {
+            row.lines
+        } else {
+            wrapped_lines(
+                &self.text,
+                metrics,
+                &row.title,
+                width,
+                metrics.max_lines,
+                &self.search,
+            )
+        };
+        let body = body_height(
+            lines,
+            metrics.font_size,
+            media,
+            card_note::matching_source(item, &self.search).is_some(),
+        );
+        snapped_height(
+            metrics.row_height(body) + row.inline_height,
+            metrics.scale_factor,
+        )
     }
 }
 
@@ -195,31 +280,44 @@ fn wrapped_lines(
         .unwrap_or(1)
 }
 
-fn body_height(lines: u8, font_size: Pixels, thumbnail: f32, has_match: bool) -> f32 {
-    let title = f32::from(lines) * f32::from(font_size) * visual::COPY_LINE_HEIGHT;
-    thumbnail.max(
-        title
-            + if has_match {
-                visual::PREVIEW_LINE_HEIGHT
-            } else {
-                0.
-            },
-    )
+fn body_height(lines: u8, font_size: Pixels, media: Option<MediaLayout>, has_match: bool) -> f32 {
+    let text = f32::from(lines) * f32::from(font_size) * visual::COPY_LINE_HEIGHT
+        + if has_match {
+            visual::PREVIEW_LINE_HEIGHT
+        } else {
+            0.
+        };
+    match media {
+        Some(media) if media.stacked => media.height + visual::SPACE_1 + text,
+        Some(media) => media.height.max(text),
+        None => text,
+    }
 }
 
 /// VirtualList snaps each complete row before summing. Snapshot replies can run
 /// without a Window, so match Window::pixel_snap (half pixels toward zero).
+fn snapped_height(height: Pixels, scale_factor: f32) -> Pixels {
+    px((f32::from(height) * scale_factor - 0.5).ceil() / scale_factor)
+}
+
 fn align_history_rows(
     sizes: &mut [gpui_kit::Size<Pixels>],
     offsets: &mut Vec<Pixels>,
     scale_factor: f32,
+    layout: HistoryLayoutMode,
+    density: CardDensity,
 ) {
+    if layout == HistoryLayoutMode::List
+        && let Some(last) = sizes.last_mut()
+    {
+        last.height += px(visual::last_row_extra(density));
+    }
     offsets.clear();
     offsets.reserve(sizes.len() + 1);
     let mut top = px(0.);
     offsets.push(top);
     for row in sizes {
-        row.height = px((f32::from(row.height) * scale_factor - 0.5).ceil() / scale_factor);
+        row.height = snapped_height(row.height, scale_factor);
         top += row.height;
         offsets.push(top);
     }
@@ -270,16 +368,22 @@ impl ClipboardView {
         }
     }
 
+    pub(super) fn history_row_bottom(&self, index: usize) -> Pixels {
+        if self.display.value.layout_mode == HistoryLayoutMode::List
+            && index + 1 == self.history.items.len()
+        {
+            px(PAGE_PADDING)
+        } else {
+            px(visual::card_spacing(self.display.value.card_density))
+        }
+    }
+
     /// The hover source rectangle in logical window coordinates.
     pub(super) fn history_hover_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
         let item = self.history.items.get(index)?.as_ref()?;
         let density = self.display.value.card_density;
         let spacing = px(visual::card_spacing(density));
-        let bottom = if index + 1 == self.history.items.len() {
-            px(PAGE_PADDING)
-        } else {
-            spacing
-        };
+        let bottom = self.history_row_bottom(index);
         let inline = self.history_layout.rows.get(&item.id)?.inline_height;
         visible_history_card(
             (self.display.value.layout_mode == HistoryLayoutMode::Masonry)
@@ -304,16 +408,11 @@ impl ClipboardView {
         let metrics = &layout.metrics;
         let density = metrics.density;
         let line = metrics.font_size * visual::COPY_LINE_HEIGHT;
-        let gap = px(visual::row_height_for_body(density, f32::from(line)));
+        let gap = metrics.row_height(f32::from(line));
         let mut sizes = vec![size(px(0.), gap); items.len()];
         let favorite_only = self.history.favorite_only();
         for (index, item) in items.loaded() {
-            let (thumbnail_width, thumbnail_height) = match item.content_type.as_str() {
-                "image" => visual::thumbnail_size(density),
-                "files" => (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT),
-                _ => (0., 0.),
-            };
-            let width = metrics.title_width(item.pinned_in(favorite_only), thumbnail_width);
+            let (width, media) = metrics.content(item.pinned_in(favorite_only), &item.content_type);
             let row = layout.rows.entry(item.id).or_default();
             row.index = index;
             let (title, count) = row_title(item, metrics.language);
@@ -333,7 +432,7 @@ impl ClipboardView {
             let body = body_height(
                 row.lines,
                 metrics.font_size,
-                thumbnail_height,
+                media,
                 card_note::matching_source(item, &layout.search).is_some(),
             );
             row.inline_height = match self.translation.inline_for(item) {
@@ -345,8 +444,7 @@ impl ClipboardView {
                 Some(_) => px(44.),
                 None => px(0.),
             };
-            sizes[index].height =
-                px(visual::row_height_for_body(density, body)) + row.inline_height;
+            sizes[index].height = metrics.row_height(body) + row.inline_height;
         }
         layout.rows.retain(|id, row| {
             items
@@ -354,10 +452,13 @@ impl ClipboardView {
                 .and_then(Option::as_ref)
                 .is_some_and(|item| item.id == *id)
         });
-        if let Some(last) = sizes.last_mut() {
-            last.height += px(visual::last_row_extra(density));
-        }
-        align_history_rows(&mut sizes, &mut self.row_offsets, metrics.scale_factor);
+        align_history_rows(
+            &mut sizes,
+            &mut self.row_offsets,
+            metrics.scale_factor,
+            self.display.value.layout_mode,
+            density,
+        );
         if let Some(columns) = metrics.masonry {
             self.history_masonry.rebuild(&sizes, columns);
             self.masonry_drag_motion.invalidate_preview();
@@ -372,7 +473,8 @@ impl ClipboardView {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bounds, CardDensity, LanguagePreference, Metrics, body_height,
+        Bounds, CardDensity, HistoryLayoutMode, LanguagePreference, MediaLayout, Metrics,
+        body_height,
         history_masonry::{Columns, Layout},
         point, px, row_title, size, visible_history_card, visual,
     };
@@ -393,8 +495,11 @@ mod tests {
         let (title, count) = row_title(&item, LanguagePreference::Chinese);
         assert_eq!((title.as_ref(), count), ("title\nsecond\nthird", 4));
         let line = visual::PREVIEW_LINE_HEIGHT;
-        let thumbnail = visual::thumbnail_size(CardDensity::Compact).1;
-        assert_eq!(body_height(1, px(14.), thumbnail, true), thumbnail);
+        let thumbnail = Some(MediaLayout::new(px(240.), CardDensity::Compact, true));
+        assert_eq!(
+            body_height(1, px(14.), thumbnail, true),
+            visual::thumbnail_size(CardDensity::Compact).1
+        );
         assert!((body_height(3, px(14.), thumbnail, true) - 4. * line).abs() < 0.001);
         assert!((body_height(3, px(14.), thumbnail, false) - 3. * line).abs() < 0.001);
     }
@@ -404,12 +509,67 @@ mod tests {
         let index = 2354;
         let mut offsets = Vec::new();
         for (scale, height) in [(1., 76.), (1.25, 76.), (2., 76.5)] {
-            let mut rows = vec![gpui_kit::size(px(0.), px(76.4)); index + 1];
-            super::align_history_rows(&mut rows, &mut offsets, scale);
+            let mut rows = vec![gpui_kit::size(px(0.), px(76.4)); index + 2];
+            super::align_history_rows(
+                &mut rows,
+                &mut offsets,
+                scale,
+                HistoryLayoutMode::List,
+                CardDensity::Standard,
+            );
             // The scrollbar leaves the first 20 logical pixels of this row clipped.
             let scroll = -(px(height) * index + px(20.));
             assert_eq!(offsets[index] + scroll, px(-20.));
             assert_eq!(offsets[index + 1] + scroll, px(height - 20.));
+        }
+    }
+
+    #[test]
+    fn moving_last_card_to_front_keeps_trailing_space_out_of_column_packing() {
+        let density = CardDensity::Standard;
+        let mut rows = [size(px(0.), px(76.4)); 4];
+        super::align_history_rows(
+            &mut rows,
+            &mut Vec::new(),
+            1.25,
+            HistoryLayoutMode::Masonry,
+            density,
+        );
+        let columns = Columns::new(px(320.), density, 2);
+        let mut layout = Layout::default();
+        layout.rebuild(&rows, columns);
+        let movement = super::DragPlacement::new(3, 0, false).unwrap();
+        let offsets: std::collections::HashMap<_, _> = layout
+            .preview_offsets(movement, rows[3].height, 4)
+            .collect();
+        for (position, index) in [3, 0, 1, 2].into_iter().enumerate() {
+            let delta = offsets[&index];
+            assert_eq!(
+                layout.origin(index).unwrap() + point(px(delta.x), px(delta.y)),
+                layout.origin(position).unwrap()
+            );
+        }
+        assert_eq!(
+            layout.total_height(),
+            rows[0].height * 2. + px(visual::last_row_extra(density))
+        );
+    }
+
+    #[test]
+    fn narrow_pinned_media_keeps_a_title_and_accounts_for_both_rows() {
+        let density = CardDensity::Spacious;
+        for viewport in [320., 420.] {
+            let card = Columns::new(px(viewport), density, 3).card_width;
+            let available = visual::history_card_body_width(card, density) - px(23.);
+            for image in [true, false] {
+                let media = MediaLayout::new(available, density, image);
+                assert!(px(media.width) <= available);
+                assert!(media.stacked);
+                assert!(
+                    body_height(1, px(18.), Some(media), false)
+                        >= media.height + visual::SPACE_1 + 18. * visual::COPY_LINE_HEIGHT
+                );
+            }
         }
     }
 
@@ -489,6 +649,7 @@ mod tests {
             width: visual::history_body_width(px(320.), density),
             masonry: None,
             pin_inset: px(15.),
+            extra_bottom_padding: 0.,
             density,
             max_lines: 2,
             family: "".into(),
@@ -496,12 +657,12 @@ mod tests {
             language: LanguagePreference::English,
         };
         let thumbnail = visual::thumbnail_size(density).0;
-        let narrow = metrics.title_width(true, thumbnail);
+        let narrow = metrics.content(true, "image").0;
         assert_eq!(
             narrow + px(15. + thumbnail + visual::SPACE_3),
-            metrics.title_width(false, 0.)
+            metrics.content(false, "text").0
         );
         metrics.width = visual::history_body_width(px(720.), density);
-        assert_eq!(metrics.title_width(true, thumbnail) - narrow, px(400.));
+        assert_eq!(metrics.content(true, "image").0 - narrow, px(400.));
     }
 }

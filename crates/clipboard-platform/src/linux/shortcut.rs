@@ -10,12 +10,10 @@ pub(super) struct Shortcut {
 }
 
 pub(super) fn parse(value: &str, main: bool) -> Result<Shortcut> {
-    let parts: Vec<_> = value.split('+').map(str::trim).collect();
-    if parts.len() < 2 || parts.iter().any(|part| part.is_empty()) {
-        bail!("A shortcut requires modifiers and a key");
-    }
+    let parts = crate::shortcut_key::ShortcutParts::parse(value)
+        .context("A shortcut requires modifiers and a key")?;
     let mut modifiers = 0;
-    for part in &parts[..parts.len() - 1] {
+    for part in parts.modifiers.split('+').map(str::trim) {
         let bit = match part.to_ascii_uppercase().as_str() {
             "CTRL" | "CONTROL" => 4,
             "ALT" => 8,
@@ -31,8 +29,10 @@ pub(super) fn parse(value: &str, main: bool) -> Result<Shortcut> {
     if modifiers & (4 | 8 | 64) == 0 {
         bail!("A shortcut requires Ctrl, Alt, or Super");
     }
-    let name = parts[parts.len() - 1].to_ascii_uppercase();
-    let (key, numpad, label) = if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {
+    modifiers |= u16::from(parts.implied_shift);
+    let name = parts.key.to_ascii_uppercase();
+    // X11 and the portal use the unshifted ASCII keysym plus a separate Shift mask.
+    let (key, numpad, label) = if name.len() == 1 && name.as_bytes()[0].is_ascii_graphic() {
         let key = name.as_bytes()[0];
         (
             u32::from(key.to_ascii_lowercase()),
