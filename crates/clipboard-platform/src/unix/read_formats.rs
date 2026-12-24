@@ -138,6 +138,7 @@ pub(super) fn read_clipboard(
         for name in &formats {
             if !allowed.includes(name)
                 || PRIMARY_FORMATS.contains(&name.as_str())
+                || CaptureFormatPreference::is_utf8_plain_text(name)
                 || PRIVATE_FORMATS.contains(&name.as_str())
                 || !is_restorable(name)
             {
@@ -242,6 +243,14 @@ fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
         read_clipboard(&clipboard, &allowed)?.content,
         Some(CapturedClipboard::Text(value)) if value == text
     ));
+    let spaced_only = CaptureFormatPreference {
+        all: false,
+        names: vec!["text/plain; charset=UTF-8".into()],
+    };
+    let snapshot = read_clipboard(&clipboard, &spaced_only)?;
+    assert!(matches!(snapshot.content, Some(CapturedClipboard::Text(value)) if value == text));
+    assert!(snapshot.extra.is_empty());
+
     let mut aliases = Options::new();
     aliases.omit_additional_text_mime_types(true);
     aliases.copy_multi(vec![

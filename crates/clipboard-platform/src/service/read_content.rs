@@ -265,14 +265,7 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
                 "text/plain;charset=UTF-8" => 2,
                 "text/plain" => 4,
                 "STRING" => 5,
-                other
-                    if other.split_once(';').is_some_and(|(mime, parameter)| {
-                        mime.trim().eq_ignore_ascii_case("text/plain")
-                            && parameter.trim().eq_ignore_ascii_case("charset=utf-8")
-                    }) =>
-                {
-                    3
-                }
+                other if CaptureFormatPreference::is_utf8_plain_text(other) => 3,
                 _ => return None,
             };
             Some((priority, name))
