@@ -43,6 +43,7 @@ const PRIMARY_FORMATS: &[&str] = &[
     "text/plain;charset=UTF-8",
     "text/html",
     "text/rtf",
+    "text/richtext",
     "text/uri-list",
     "image/png",
     "image/tiff",
