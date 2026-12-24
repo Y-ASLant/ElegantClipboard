@@ -146,8 +146,8 @@ impl SettingsWindowView {
                 "{reason}\n{}",
                 tr(
                     language,
-                    "悬停浮窗不可定位；仍可使用卡片预览按钮。",
-                    "Use the card preview button instead of a positioned hover window.",
+                    "悬停浮窗不可定位；可点击历史列表右上角的“查看详情”。",
+                    "Use “View details” at the top right of the history list instead.",
                 )
             ));
             return vec![

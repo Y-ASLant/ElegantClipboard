@@ -82,6 +82,11 @@ impl ClipboardView {
                 generation,
                 result,
             } => self.apply_editor_content(id, generation, result, window, cx),
+            Event::Detail {
+                id,
+                generation,
+                result,
+            } => self.apply_detail(id, generation, result, cx),
             Event::HoverPreview {
                 id,
                 generation,

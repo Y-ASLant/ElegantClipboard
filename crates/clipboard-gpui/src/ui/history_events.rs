@@ -264,6 +264,7 @@ impl ClipboardView {
         outcome: clipboard_core::DeletionOutcome,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.detail.deleted(id);
         if self.external_drag.is_some() {
             // Preserve frozen rows until the drag session releases its source.
             self.drag_deleted_ids.insert(id);
@@ -319,6 +320,7 @@ impl ClipboardView {
         self.clear_all_pending = false;
         match result {
             Ok(outcome) => {
+                self.detail.close(cx);
                 self.reset_selection();
                 self.group_move_id = None;
                 self.report_deletion(outcome, cx);
@@ -412,6 +414,7 @@ impl ClipboardView {
             return true;
         }
         if snapshot.structural {
+            self.detail.invalidate();
             self.request_history_sources(cx);
             self.pending_pages.clear();
         } else {

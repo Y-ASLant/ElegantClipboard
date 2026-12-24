@@ -209,6 +209,31 @@ impl HoverInformation {
         }
     }
 
+    /// Reuse capture facts without the hover-only scroll hint or zoom percentage.
+    pub(super) fn detail_fields(
+        &self,
+        language: LanguagePreference,
+    ) -> Vec<(&'static str, SharedString)> {
+        let mut fields = Vec::with_capacity(self.fields.len() + 2);
+        fields.push((
+            tr(language, "类型", "Type"),
+            content_type_label(language, &self.content_type).into(),
+        ));
+        if let Some((width, height)) = self.image_dimensions {
+            fields.push((
+                tr(language, "分辨率", "Resolution"),
+                format!("{width} × {height} px").into(),
+            ));
+        }
+        fields.extend(self.fields.iter().map(|field| {
+            (
+                tr(language, field.chinese, field.english),
+                field.value.clone(),
+            )
+        }));
+        fields
+    }
+
     fn tags(
         &self,
         language: LanguagePreference,

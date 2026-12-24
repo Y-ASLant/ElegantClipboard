@@ -81,6 +81,14 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Keep the toggle outside both HistorySearch's mouse capture and the
+        // native click-to-activate bounds. A detail click must not focus search.
+        let gap = px(visual::SPACE_1);
+        let size = px(visual::CONTROL_HEIGHT_COMPACT);
+        let mut search_viewport = window.viewport_size().width;
+        if !self.todos_open {
+            search_viewport -= size + gap;
+        }
         let search = Input::new(&self.search)
             .accessibility_id("history-search")
             .aria_label(self.search.read(cx).presentation().placeholder().clone())
@@ -89,20 +97,22 @@ impl ClipboardView {
             .rounded(cx.theme().radius)
             .cleanable(true)
             .prefix(Icon::new(IconName::Search).size(px(visual::ICON_SIZE)))
-            .suffix(self.render_search_status(window, cx));
+            .suffix(self.render_search_status(search_viewport, window, cx));
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(
-                div()
+                h_flex()
                     .w_full()
+                    .gap(gap)
                     .px(px(PAGE_PADDING))
                     .pb(px(visual::SPACE_2))
                     .flex_none()
                     .child(
                         div()
-                            .w_full()
+                            .flex_1()
+                            .min_w_0()
                             .relative()
                             .key_context("HistorySearch")
                             .on_action(cx.listener(
@@ -158,7 +168,10 @@ impl ClipboardView {
                                 .absolute()
                                 .inset_0(),
                             ),
-                    ),
+                    )
+                    .when(!self.todos_open, |row| {
+                        row.child(self.detail_button(cx).w(size).h(size))
+                    }),
             )
             .child(
                 div()
@@ -173,6 +186,46 @@ impl ClipboardView {
                     .child(self.render_toolbar_slot(window, cx)),
             )
             .into_any_element()
+    }
+
+    fn detail_button(&self, cx: &Context<Self>) -> Button {
+        let open = self.detail.is_open();
+        let disabled = !open && !self.can_open_detail();
+        let hint = if open {
+            tr(self.language, "关闭详情", "Close details")
+        } else if self.batch_mode {
+            tr(
+                self.language,
+                "退出多选后可查看详情",
+                "Exit multi-select to view details",
+            )
+        } else if self.history.loading {
+            tr(self.language, "正在加载历史记录", "Loading history")
+        } else if disabled {
+            tr(
+                self.language,
+                "请先选择一条可预览的记录",
+                "Select an available item to view details",
+            )
+        } else {
+            tr(
+                self.language,
+                "查看详情（列表中按空格键）",
+                "View details (Space in the list)",
+            )
+        };
+        Button::new("history-detail-toggle")
+            .small()
+            .ghost()
+            .p_0()
+            .icon(Icon::new(IconName::PanelRight).size(px(visual::ICON_SIZE)))
+            .accessibility_label(tr(self.language, "查看详情", "View details"))
+            .tooltip(hint)
+            .tooltip_placement(gpui_kit::component::Placement::Bottom)
+            .selected(open)
+            .toggled(open)
+            .disabled(disabled)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_detail(window, cx)))
     }
 
     /// Filter row or a transient mode strip. Modes replace tabs; they do not stack under them.

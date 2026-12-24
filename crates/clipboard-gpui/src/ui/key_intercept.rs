@@ -151,17 +151,15 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let from_list = self.panel_keyboard_capture.value && self.list_focus.is_focused(window);
-        if unmodified_space && self.batch_mode && from_list {
-            if !is_held {
-                self.toggle_focused_batch_mark(window, cx);
-            }
-            return;
-        }
         if self.onboarding_visible() || self.legacy_migration_visible() {
             return;
         }
-        if from_list {
+        if self.panel_keyboard_capture.value && self.list_focus.is_focused(window) {
+            // TodoList shares the history focus handle, not its shortcuts.
+            if unmodified_space && !self.todos_open {
+                self.handle_history_space(is_held, window, cx);
+                return;
+            }
             self.focus_search(window, cx);
         }
         if self.search.read(cx).focus_handle(cx).is_focused(window) {

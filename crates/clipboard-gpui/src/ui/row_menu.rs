@@ -60,6 +60,7 @@ impl RowMenu<'_> {
             | HistoryMenuAction::EditNote => IconName::FileText,
             HistoryMenuAction::Copy | HistoryMenuAction::CopyPath => IconName::Copy,
             HistoryMenuAction::CopyAsFile | HistoryMenuAction::SaveAs(_) => IconName::File,
+            HistoryMenuAction::Detail => IconName::PanelRight,
             HistoryMenuAction::Reveal => IconName::ExternalLink,
             HistoryMenuAction::Translate => IconName::Languages,
             HistoryMenuAction::ToggleFavorite => IconName::Heart,
@@ -157,12 +158,7 @@ impl ClipboardView {
     ) {
         if self.history.loading
             || self.batch_pending
-            || !self
-                .history
-                .items
-                .iter()
-                .flatten()
-                .any(|item| item.id == id)
+            || (self.detail.item(id).is_none() && self.history.item_index(id).is_none())
         {
             return;
         }
@@ -174,7 +170,9 @@ impl ClipboardView {
         if self.batch_mode {
             return;
         }
-        self.history.selected = Some(id);
+        if !self.detail.locked() || self.detail.item(id).is_none() {
+            self.history.selected = Some(id);
+        }
         match action {
             HistoryMenuAction::Paste => self.paste_selected(id, window, cx),
             HistoryMenuAction::PastePlainText => self.copy_or_paste_plain_text(id, window, cx),
@@ -196,6 +194,7 @@ impl ClipboardView {
             }
             HistoryMenuAction::CopyPath => self.copy_or_paste_path(id, window, cx),
             HistoryMenuAction::CopyAsFile => self.copy_or_paste_image_file(id, window, cx),
+            HistoryMenuAction::Detail => self.show_detail(id, window, cx),
             HistoryMenuAction::Edit => self.open_editor(id, true, window, cx),
             HistoryMenuAction::Translate => {
                 self.start_translation(clipboard_platform::TranslationSource::History(id), cx)
@@ -465,6 +464,12 @@ impl ClipboardView {
                             })
                         });
                     let menu = separated(menu)
+                        .item(actions.item(
+                            tr(language, "查看详情", "View details"),
+                            false,
+                            HistoryMenuAction::Detail,
+                            shortcut_kbd("Space"),
+                        ))
                         .when(text_like, |menu| {
                             menu.item(actions.item(
                                 tr(language, "编辑", "Edit"),

@@ -6,6 +6,7 @@ mod copy_flash;
 mod data_import;
 mod desktop_notice;
 mod desktop_popup;
+mod detail;
 mod diagnostics_events;
 mod drag;
 mod drag_visual;
@@ -291,6 +292,7 @@ enum HistoryMenuAction {
     Copy,
     CopyPath,
     CopyAsFile,
+    Detail,
     Edit,
     Translate,
     EditNote,

@@ -15,6 +15,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 | Task | How |
 | --- | --- |
 | Filter by source | Click an app icon or name on a card, or use the filter button inside the search bar. Click `×` to clear. Reopening history resets the source filter. |
+| View details (source builds) | Use the button on the right of the search bar, right-click an entry, or press `Space` in the history list. Browse with `↑` / `↓` or lock a preview to keep it open when history hides. `Ctrl+C` (`⌘C` on macOS) copies selected text; the title bar copies the entire item. `Esc` closes details. |
 | Paste multiple entries | Merge the selection or start sequence paste. Press `Ctrl+Shift+G` to send the next entry in selection order. |
 | Drag out | Plain-text selections merge in list order. Mixed selections export separately. Hold `Ctrl` when starting the drag to export files only, with a separate `.txt` for each plain-text entry. |
 | Process text | Right-click to change case, convert to camelCase, or slugify without editing the original. Enable translation to see results under the card. |

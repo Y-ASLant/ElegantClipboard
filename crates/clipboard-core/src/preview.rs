@@ -1,4 +1,7 @@
-use crate::{History, database::ContentType};
+use crate::{
+    History,
+    database::{ClipboardItem, ContentType},
+};
 use anyhow::{Result, anyhow};
 use std::path::PathBuf;
 
@@ -27,6 +30,15 @@ pub enum PreviewContent {
     Html(String),
 }
 
+/// Manual preview of one stored record. Bodies move into `content`; HTML also
+/// keeps its plain representation in `item.text_content`. Copy by ID, not from
+/// these display fields, to preserve the original clipboard formats.
+#[derive(Debug)]
+pub struct HistoryDetail {
+    pub item: ClipboardItem,
+    pub content: PreviewContent,
+}
+
 /// ASCII 大小写不敏感的子串查找（无分配；按字节扫描，命中点必在 needle 边界，
 /// 对 UTF-8 haystack 需额外验证命中处是字符边界才可信）。
 fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
@@ -41,56 +53,81 @@ fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
 }
 
 /// Windows 剪贴板 HTML Format 的片段标记（大小写不敏感处理）。
-pub fn html_preview_fragment(html: &str) -> String {
+fn html_preview_fragment(mut html: String) -> String {
     const START: &str = "<!--startfragment-->";
     const END: &str = "<!--endfragment-->";
-    let Some(start) = find_ignore_ascii_case(html, START) else {
-        return html.to_owned();
+    let Some(start) = find_ignore_ascii_case(&html, START) else {
+        return html;
     };
     let content_start = start + START.len();
     let Some(end) = find_ignore_ascii_case(&html[content_start..], END) else {
-        return html.to_owned();
+        return html;
     };
-    let fragment = &html[content_start..content_start + end];
-    if fragment.trim().is_empty() {
-        html.to_owned()
-    } else {
-        fragment.to_owned()
+    if !html[content_start..content_start + end].trim().is_empty() {
+        html.truncate(content_start + end);
+        html.replace_range(..content_start, "");
+    }
+    html
+}
+
+fn take_preview_content(item: &mut ClipboardItem) -> Result<PreviewContent> {
+    match item.kind() {
+        Some(ContentType::Files) => Ok(PreviewContent::Files(History::file_preview_entries(item)?)),
+        Some(ContentType::Html | ContentType::Rtf) => {
+            if item.content_type == "html"
+                && let Some(html) = item.html_content.take().filter(|value| !value.is_empty())
+            {
+                return Ok(PreviewContent::Html(html_preview_fragment(html)));
+            }
+            Ok(PreviewContent::RichText(
+                item.text_content
+                    .take()
+                    .or_else(|| item.preview.take())
+                    .unwrap_or_else(|| "[富文本内容，无纯文本预览]".into()),
+            ))
+        }
+        Some(ContentType::Image) => {
+            let path = item
+                .image_path
+                .take()
+                .ok_or_else(|| anyhow!("图片路径缺失"))?;
+            let path = PathBuf::from(path);
+            if !path.is_file() {
+                anyhow::bail!("图片文件已丢失，无法预览");
+            }
+            Ok(PreviewContent::Image(path))
+        }
+        _ => Ok(PreviewContent::Text(
+            item.text_content
+                .take()
+                .ok_or_else(|| anyhow!("记录没有可预览的文本"))?,
+        )),
     }
 }
 
 impl History {
     pub fn preview_content(&self, id: i64) -> Result<PreviewContent> {
-        let item = self.item(id)?;
-        if item.content_type == "files" {
-            return Ok(PreviewContent::Files(History::file_preview_entries(&item)?));
+        take_preview_content(&mut self.item(id)?)
+    }
+
+    /// A missing row is distinct from a row whose body cannot be loaded.
+    pub fn detail(&self, id: i64) -> Result<Option<HistoryDetail>> {
+        let Some(mut item) = self.repo.get_by_id(id)? else {
+            return Ok(None);
+        };
+        // Legacy imports may not have stored the plain representation at capture.
+        if item.html_content.is_some()
+            && item.text_content.as_deref().is_none_or(str::is_empty)
+            && item.kind().is_some_and(ContentType::is_text_like)
+        {
+            item.text_content =
+                crate::html_text::item_plain_text(&item)?.map(std::borrow::Cow::into_owned);
         }
-        if ContentType::parse(&item.content_type).is_some_and(ContentType::is_rich) {
-            if item.content_type == "html"
-                && let Some(html) = item
-                    .html_content
-                    .as_deref()
-                    .filter(|value| !value.is_empty())
-            {
-                return Ok(PreviewContent::Html(html_preview_fragment(html)));
-            }
-            return Ok(PreviewContent::RichText(
-                item.text_content
-                    .or(item.preview)
-                    .unwrap_or_else(|| "[富文本内容，无纯文本预览]".into()),
-            ));
-        }
-        if item.content_type == "image" {
-            let path = PathBuf::from(item.image_path.ok_or_else(|| anyhow!("图片路径缺失"))?);
-            if !path.is_file() {
-                anyhow::bail!("图片文件已丢失，无法预览");
-            }
-            Ok(PreviewContent::Image(path))
-        } else {
-            Ok(PreviewContent::Text(
-                item.text_content
-                    .ok_or_else(|| anyhow!("记录没有可预览的文本"))?,
-            ))
-        }
+        let content = take_preview_content(&mut item)?;
+        item.html_content = None;
+        item.rtf_content = None;
+        item.file_payload = None;
+        item.file_paths = None;
+        Ok(Some(HistoryDetail { item, content }))
     }
 }

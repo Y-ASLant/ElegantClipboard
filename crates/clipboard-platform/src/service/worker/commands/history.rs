@@ -1,5 +1,24 @@
 use super::*;
 
+fn load_detail(
+    history: &clipboard_core::History,
+    id: i64,
+) -> Result<Option<Box<clipboard_core::HistoryDetail>>> {
+    let Some(mut detail) = history.detail(id)? else {
+        return Ok(None);
+    };
+    // Older imports can lack dimensions. Read only the header, never decode
+    // a full bitmap on the worker or rewrite the stored record.
+    if let clipboard_core::PreviewContent::Image(path) = &detail.content
+        && (detail.item.image_width.unwrap_or(0) <= 0 || detail.item.image_height.unwrap_or(0) <= 0)
+    {
+        let (width, height) = image::image_dimensions(path)?;
+        detail.item.image_width = Some(i64::from(width));
+        detail.item.image_height = Some(i64::from(height));
+    }
+    Ok(Some(Box::new(detail)))
+}
+
 pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
     // Resolve the destination and read it in one worker turn so no capture
     // or reorder can shift the page in between.
@@ -150,6 +169,14 @@ pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
         }
         Command::HoverPreview { id, generation } => {
             return worker.handle_preview(id, generation, true);
+        }
+        Command::Detail { id, generation } => {
+            let result = load_detail(&worker.history, id).map_err(|error| error.to_string());
+            return worker.send_event(Event::Detail {
+                id,
+                generation,
+                result,
+            });
         }
         Command::EditContent { id, generation } => {
             let result = worker

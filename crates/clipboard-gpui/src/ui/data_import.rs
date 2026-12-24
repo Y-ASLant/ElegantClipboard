@@ -380,6 +380,7 @@ impl ClipboardView {
         bind_current: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        self.detail.close(cx);
         let data_dir = self.service.data_dir.clone();
         let bind = bind_current.unwrap_or(true);
         // 子进程需等本进程放锁；标记写在当前目录，迁址时再写一份到控制根（路径切换后仍能读到）。

@@ -43,7 +43,12 @@ impl ClipboardView {
         notice.show_desktop_notice(self.message.as_str(), cx);
     }
 
-    pub(super) fn render_search_status(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn render_search_status(
+        &self,
+        search_viewport: Pixels,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let input = self.search.read(cx);
         let rem = window.rem_size();
         let prompt = (input.text().len() == 0).then(|| {
@@ -62,8 +67,8 @@ impl ClipboardView {
         let full: SharedString = format!("{mode}{detail}").into();
         let mut detail_width = measure(&detail);
         let compact_width = measure(&compact);
-        let gap = px(visual::SPACE_2);
-        let mut available = search_suffix_width(window.viewport_size().width, rem, prompt);
+        let gap = px(visual::SPACE_1);
+        let mut available = search_suffix_width(search_viewport, rem, prompt);
         let mut suffix = h_flex()
             .flex_none()
             .gap(gap)
@@ -88,11 +93,13 @@ impl ClipboardView {
             detail_width = measure(&detail);
         }
         let show_detail = compact_width + detail_width <= available;
-        let show_spinner = !show_detail && count.is_none();
+        let spinner_width = rem * 0.75 + px(visual::SPACE_1);
+        let show_spinner =
+            !show_detail && count.is_none() && compact_width + spinner_width <= available;
         let mode_width = if show_detail {
             available - detail_width
         } else if show_spinner {
-            available - rem * 0.75 - px(visual::SPACE_1)
+            available - spinner_width
         } else {
             available
         }
@@ -169,7 +176,7 @@ impl ClipboardView {
         } else {
             (
                 tr(self.language, "仅复制", "Copy only").into(),
-                tr(self.language, "仅复制", "Copy").into(),
+                tr(self.language, "复制", "Copy").into(),
             )
         }
     }
@@ -248,7 +255,7 @@ fn pointer_press_layer(cx: &mut Context<ClipboardView>) -> impl IntoElement {
 
 #[cfg(test)]
 mod search_width_tests {
-    use super::{px, search_suffix_width};
+    use super::{px, search_suffix_width, visual};
 
     #[test]
     fn narrow_search_reserves_the_measured_prompt_and_the_clear_button() {
@@ -262,5 +269,12 @@ mod search_width_tests {
         assert!(px(226.5) - typing >= px(99.));
         // Active app icon + source clear + gap still leave room for "Paste · 99".
         assert!(empty.min(typing) >= px(48. + 8. + 60.));
+
+        // With the detail toggle, drop the count before clipping the search
+        // prompt, clear target, active source or compact paste mode.
+        let width = viewport - px(visual::CONTROL_HEIGHT_COMPACT + visual::SPACE_1);
+        let empty = search_suffix_width(width, rem, Some(px(122.)));
+        let typing = search_suffix_width(width, rem, None);
+        assert!(empty.min(typing) >= px(48. + visual::SPACE_1 + 36.));
     }
 }

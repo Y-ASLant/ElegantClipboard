@@ -1,6 +1,25 @@
 use super::*;
 
 impl ClipboardView {
+    pub(super) fn handle_history_space(
+        &mut self,
+        is_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if is_held || self.search.read(cx).is_composing() || self.editor.id.is_some() {
+            return;
+        }
+        if self.batch_mode {
+            self.toggle_focused_batch_mark(window, cx);
+        } else if self.active_overlay().is_none()
+            && !self.card_drag_active(cx)
+            && (self.detail.is_open() || self.can_open_detail())
+        {
+            self.toggle_detail(window, cx);
+        }
+    }
+
     pub(super) fn render_history_list(
         &mut self,
         empty: (gpui_kit::assets::IconName, &'static str),
@@ -92,13 +111,18 @@ impl ClipboardView {
                 this.select(this.page_step(), ScrollStrategy::Top, cx);
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.batch_mode
-                    && event.keystroke.key == "space"
+                // Only bare Space belongs to the list. Modified chords still
+                // use the user's batch shortcut, including Ctrl+Space.
+                if event.keystroke.key == "space"
                     && event.keystroke.modifiers == gpui_kit::Modifiers::default()
                 {
-                    cx.stop_propagation();
-                    if !event.is_held {
-                        this.toggle_focused_batch_mark(window, cx);
+                    if this.list_focus.is_focused(window)
+                        && !window.default_prevented()
+                        && !event.prefer_character_input
+                        && !event.keystroke.is_ime_in_progress()
+                    {
+                        cx.stop_propagation();
+                        this.handle_history_space(event.is_held, window, cx);
                     }
                     return;
                 }

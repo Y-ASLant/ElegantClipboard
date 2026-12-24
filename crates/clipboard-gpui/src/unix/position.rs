@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clipboard_core::preferences::WindowPositionPreference;
-use gpui_kit::Window;
+use gpui_kit::{Bounds, DisplayId, Pixels, Window};
 
 pub fn position_window(window: &Window, mode: WindowPositionPreference) -> Result<bool> {
     if mode == WindowPositionPreference::FixedPosition
@@ -52,7 +52,7 @@ pub(crate) fn popup_monitor(
     display: &dyn gpui_kit::PlatformDisplay,
 ) -> Result<(gpui_kit::Bounds<gpui_kit::Pixels>, f32)> {
     use anyhow::Context;
-    use gpui_kit::{Bounds, point, px, size};
+    use gpui_kit::{point, px, size};
     use x11rb::connection::Connection;
 
     let (connection, _) = x11rb::connect(None)?;
@@ -73,25 +73,43 @@ pub(crate) fn popup_monitor(
 
 #[cfg(target_os = "linux")]
 fn pointer_area(connection: &impl x11rb::connection::Connection, root: u32) -> Result<PointerArea> {
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    let pointer = connection.query_pointer(root)?.reply()?;
+    let (x, y) = (i32::from(pointer.root_x), i32::from(pointer.root_y));
+    Ok(PointerArea {
+        cursor: (x, y),
+        work: monitor_work_area(connection, root, (x, y, x + 1, y + 1))?,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn monitor_work_area(
+    connection: &impl x11rb::connection::Connection,
+    root: u32,
+    (x, y, right, bottom): (i32, i32, i32, i32),
+) -> Result<(i32, i32, i32, i32)> {
     use anyhow::Context;
     use x11rb::protocol::{
         randr::ConnectionExt as _,
         xproto::{AtomEnum, ConnectionExt},
     };
 
-    let pointer = connection.query_pointer(root)?.reply()?;
     let monitors = connection.randr_get_monitors(root, true)?.reply()?;
-    let cursor = (i32::from(pointer.root_x), i32::from(pointer.root_y));
     let monitor = monitors
         .monitors
         .iter()
-        .find(|monitor| {
-            cursor.0 >= i32::from(monitor.x)
-                && cursor.1 >= i32::from(monitor.y)
-                && cursor.0 < i32::from(monitor.x) + i32::from(monitor.width)
-                && cursor.1 < i32::from(monitor.y) + i32::from(monitor.height)
+        .rev()
+        .filter_map(|monitor| {
+            let left = i32::from(monitor.x);
+            let top = i32::from(monitor.y);
+            let w = right.min(left + i32::from(monitor.width)) - x.max(left);
+            let h = bottom.min(top + i32::from(monitor.height)) - y.max(top);
+            (w > 0 && h > 0).then_some((i64::from(w) * i64::from(h), monitor))
         })
-        .context("无法确定光标所在显示器")?;
+        .max_by_key(|(area, _)| *area)
+        .map(|(_, monitor)| monitor)
+        .context("无法确定所在显示器")?;
     let mut left = i32::from(monitor.x);
     let mut top = i32::from(monitor.y);
     let mut right = left + i32::from(monitor.width);
@@ -122,10 +140,139 @@ fn pointer_area(connection: &impl x11rb::connection::Connection, root: u32) -> R
         right = right.min((x as i32).saturating_add(width as i32));
         bottom = bottom.min((y as i32).saturating_add(height as i32));
     }
-    Ok(PointerArea {
-        cursor,
-        work: (left, top, right, bottom),
+    Ok((left, top, right, bottom))
+}
+
+pub(crate) struct DetailGeometry {
+    pub owner: Bounds<Pixels>,
+    pub work_area: Bounds<Pixels>,
+    pub display_id: DisplayId,
+    #[cfg(target_os = "linux")]
+    connection: x11rb::rust_connection::RustConnection,
+    #[cfg(target_os = "linux")]
+    scale: f32,
+    #[cfg(target_os = "macos")]
+    frame: objc2_foundation::NSRect,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn detail_geometry(window: &Window, display_id: DisplayId) -> Result<DetailGeometry> {
+    use anyhow::Context;
+    use gpui_kit::{point, px, size};
+    use x11rb::protocol::xproto::{ConnectionExt, MapState};
+
+    let id = super::window::window_id(window).context("Not an X11 window")? as u32;
+    let (connection, _) = x11rb::connect(None)?;
+    // A reparenting WM can report frame-relative origins during a resize.
+    let attrs = connection.get_window_attributes(id)?;
+    let rect = connection.get_geometry(id)?.reply()?;
+    anyhow::ensure!(
+        attrs.reply()?.map_state == MapState::VIEWABLE,
+        "Hidden panel"
+    );
+    let origin = connection
+        .translate_coordinates(id, rect.root, 0, 0)?
+        .reply()?;
+    let x = i32::from(origin.dst_x);
+    let y = i32::from(origin.dst_y);
+    let w = i32::from(rect.width);
+    let h = i32::from(rect.height);
+    let (left, top, right, bottom) =
+        monitor_work_area(&connection, rect.root, (x, y, x + w, y + h))?;
+    anyhow::ensure!(right > left && bottom > top, "Empty X11 work area");
+    let scale = window.scale_factor();
+    let logical = |v: i32| px(v as f32 / scale);
+    Ok(DetailGeometry {
+        owner: Bounds::new(point(logical(x), logical(y)), size(logical(w), logical(h))),
+        work_area: Bounds::new(
+            point(logical(left), logical(top)),
+            size(logical(right - left), logical(bottom - top)),
+        ),
+        display_id,
+        connection,
+        scale,
     })
+}
+
+#[cfg(target_os = "linux")]
+impl DetailGeometry {
+    pub(crate) fn set_detail_bounds(&self, handle: isize, bounds: Bounds<Pixels>) -> Result<()> {
+        use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, MapState};
+
+        let id = handle as u32;
+        let attrs = self.connection.get_window_attributes(id)?;
+        let rect = self.connection.get_geometry(id)?.reply()?;
+        if attrs.reply()?.map_state != MapState::VIEWABLE {
+            return Ok(());
+        }
+        let origin = self
+            .connection
+            .translate_coordinates(id, rect.root, 0, 0)?
+            .reply()?;
+        let physical = |v: Pixels| (f32::from(v) * self.scale).round() as i32;
+        let (x, y) = (physical(bounds.left()), physical(bounds.top()));
+        let (w, h) = (physical(bounds.size.width), physical(bounds.size.height));
+        let moved = (x, y) != (i32::from(origin.dst_x), i32::from(origin.dst_y));
+        let resized = (w, h) != (i32::from(rect.width), i32::from(rect.height));
+        if moved || resized {
+            let mut config = ConfigureWindowAux::new().x(x).y(y);
+            if resized {
+                config = config.width(w as u32).height(h as u32);
+            }
+            self.connection.configure_window(id, &config)?.check()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn detail_geometry(
+    window: &Window,
+    display: &dyn gpui_kit::PlatformDisplay,
+) -> Result<DetailGeometry> {
+    use anyhow::Context;
+    use objc2::{msg_send, runtime::AnyObject};
+
+    let native = super::window::window_id(window).context("无法取得 AppKit 窗口")?;
+    let screen: *mut AnyObject = unsafe { msg_send![native as *mut AnyObject, screen] };
+    anyhow::ensure!(!screen.is_null(), "Missing AppKit screen");
+    Ok(DetailGeometry {
+        owner: window.bounds(),
+        work_area: display.visible_bounds(),
+        display_id: display.id(),
+        frame: unsafe { msg_send![screen, frame] },
+    })
+}
+
+#[cfg(target_os = "macos")]
+impl DetailGeometry {
+    pub(crate) fn prepare_detail(
+        &self,
+        handle: isize,
+        bounds: Bounds<Pixels>,
+    ) -> Option<impl FnOnce() -> Result<()> + use<>> {
+        use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+        // GPUI uses display-local top-left points even on Retina. AppKit needs
+        // global bottom-left points, using the owner's screen, not the reader's.
+        let window = unsafe { Retained::retain(handle as *mut AnyObject) }?;
+        let points = |value: Pixels| f64::from(f32::from(value));
+        let frame = NSRect::new(
+            NSPoint::new(
+                self.frame.origin.x + points(bounds.left()),
+                self.frame.origin.y + self.frame.size.height - points(bounds.bottom()),
+            ),
+            NSSize::new(points(bounds.size.width), points(bounds.size.height)),
+        );
+        Some(move || {
+            let current: NSRect = unsafe { msg_send![&window, frame] };
+            if current != frame {
+                let _: () = unsafe { msg_send![&window, setFrame: frame, display: true] };
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(target_os = "macos")]

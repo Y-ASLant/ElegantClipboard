@@ -103,6 +103,7 @@ pub(super) struct ClipboardView {
     pub(super) pending_pages: std::collections::HashSet<usize>,
     pub(super) paging_generation: u64,
     pub(super) _thumbnail_maintenance: Task<()>,
+    pub(super) detail: detail::Session,
     pub(super) hover_preview: PreviewState,
     pub(super) hover_popup: Option<AnyWindowHandle>,
     pub(super) hover_popup_opening: Option<(i64, u64)>,

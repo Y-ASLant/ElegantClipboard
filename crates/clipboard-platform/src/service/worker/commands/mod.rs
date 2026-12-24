@@ -32,6 +32,7 @@ pub(in crate::service) fn handle(worker: &mut Worker, command: Command) -> Resul
         | Command::CancelPaste { .. }
         | Command::Preview { .. }
         | Command::HoverPreview { .. }
+        | Command::Detail { .. }
         | Command::EditContent { .. }
         | Command::EditText { .. }
         | Command::Delete(_)

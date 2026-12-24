@@ -37,7 +37,7 @@ pub use merge::MergedContent;
 pub use native_format::{
     MAX_NATIVE_FORMAT_BYTES, MAX_NATIVE_FORMAT_TOTAL_BYTES, NativeFormatCapture,
 };
-pub use preview::{FilePreviewEntry, PreviewContent};
+pub use preview::{FilePreviewEntry, HistoryDetail, PreviewContent};
 pub use text_transform::TextTransform;
 pub use todos::{Todo, TodoDeskNote, TodoReminder, TodoStatus};
 

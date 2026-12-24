@@ -250,11 +250,16 @@ impl ClipboardView {
             .id(("history-card-surface", id as usize))
             .on_hover(cx.listener(move |this, is_hovered: &bool, window, cx| {
                 hovered.update(cx, |hovered, _| hovered.content = *is_hovered);
-                this.set_hover_source(id, *is_hovered, window, cx);
+                if !this.detail.is_open() {
+                    this.set_hover_source(id, *is_hovered, window, cx);
+                }
                 cx.notify();
             }))
             .on_mouse_move(
                 cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    if this.detail.is_open() {
+                        return;
+                    }
                     // Native menus can close without changing this card's cached hover state.
                     if !this.hover_source_active {
                         this.set_hover_source(id, true, window, cx);

@@ -227,6 +227,7 @@ pub fn run(
                 KeyBinding::new("ctrl-enter", PasteSelected, Some("HistoryList")),
                 KeyBinding::new("delete", DeleteSelected, Some("HistoryList")),
                 KeyBinding::new("escape", DismissOrHide, Some("ClipboardApp")),
+                KeyBinding::new("escape", DismissOrHide, Some("HistoryDetail")),
                 KeyBinding::new("ctrl-f", FocusSearch, Some("ClipboardApp")),
                 // The source picker embeds a searchable Kit List in the search suffix.
                 // `>` also matches its nested Input; leave navigation to that list.

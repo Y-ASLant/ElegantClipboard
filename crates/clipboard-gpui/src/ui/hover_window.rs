@@ -31,43 +31,54 @@ pub(super) struct HoverPreviewWindowView {
     pub natural_content_width: Option<Pixels>,
 }
 
+pub(super) enum HtmlPreview {
+    Markdown(String),
+    Literal(String),
+}
+
+pub(super) fn html_preview(html: &str) -> std::io::Result<HtmlPreview> {
+    // TextView needs distinct Markdown source spans. Bound the conversion of
+    // clipboard HTML without cutting off text inside deeply nested elements.
+    let converter = HtmlToMarkdown::builder()
+        .options(Options {
+            nesting_depth_limit: NestingDepthLimit::Error(64),
+            ..Default::default()
+        })
+        .build();
+    match converter.convert(html) {
+        Ok(markdown) => Ok(HtmlPreview::Markdown(markdown)),
+        Err(error) => match clipboard_core::html_text::html_to_text(html) {
+            Ok(text) if !text.trim().is_empty() => Ok(HtmlPreview::Literal(text)),
+            _ => Err(error),
+        },
+    }
+}
+
 fn preview_text(
     content: &mut Result<PreviewContent, String>,
     language: LanguagePreference,
 ) -> SharedString {
     match content {
         Ok(PreviewContent::Text(text) | PreviewContent::RichText(text)) => text.clone().into(),
-        Ok(PreviewContent::Html(html)) => {
-            // TextView needs distinct Markdown source spans. Bound the conversion of
-            // clipboard HTML without cutting off text inside deeply nested elements.
-            let converter = HtmlToMarkdown::builder()
-                .options(Options {
-                    nesting_depth_limit: NestingDepthLimit::Error(64),
-                    ..Default::default()
-                })
-                .build();
-            match converter.convert(html.as_str()) {
-                Ok(markdown) => markdown.into(),
-                Err(error) => {
-                    if let Ok(text) = clipboard_core::html_text::html_to_text(html)
-                        && !text.trim().is_empty()
-                    {
-                        *content = Ok(PreviewContent::RichText(text.clone()));
-                        return text.into();
-                    }
-                    let message = format!(
-                        "{}: {error}",
-                        tr(
-                            language,
-                            "富文本预览转换失败",
-                            "Rich text preview conversion failed"
-                        )
-                    );
-                    *content = Err(message.clone());
-                    message.into()
-                }
+        Ok(PreviewContent::Html(html)) => match html_preview(html) {
+            Ok(HtmlPreview::Markdown(markdown)) => markdown.into(),
+            Ok(HtmlPreview::Literal(text)) => {
+                *content = Ok(PreviewContent::RichText(text.clone()));
+                text.into()
             }
-        }
+            Err(error) => {
+                let message = format!(
+                    "{}: {error}",
+                    tr(
+                        language,
+                        "富文本预览转换失败",
+                        "Rich text preview conversion failed"
+                    )
+                );
+                *content = Err(message.clone());
+                message.into()
+            }
+        },
         Ok(PreviewContent::Files(entries)) => entries
             .iter()
             .map(|entry| entry.original_path.as_str())

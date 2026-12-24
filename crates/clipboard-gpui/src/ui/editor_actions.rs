@@ -406,6 +406,7 @@ impl ClipboardView {
             .iter()
             .flatten()
             .find(|item| item.id == id)
+            .or_else(|| self.detail.item(id))
         else {
             return;
         };
@@ -415,7 +416,6 @@ impl ClipboardView {
         let hash = text.then(|| item.content_hash.clone());
         let note = item.note.clone().unwrap_or_default();
         self.close_hover_preview("editor_opening", cx);
-        self.history.selected = Some(id);
         self.group_move_id = None;
         self.editor_source_hash = hash;
         self.editor_error = None;

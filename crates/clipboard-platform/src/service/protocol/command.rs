@@ -101,6 +101,11 @@ pub enum Command {
         id: i64,
         generation: u64,
     },
+    /// Manual detail has its own generation, independent of hover and editing.
+    Detail {
+        id: i64,
+        generation: u64,
+    },
     /// Load the stored plain text for the editing dialog without rendering HTML.
     EditContent {
         id: i64,

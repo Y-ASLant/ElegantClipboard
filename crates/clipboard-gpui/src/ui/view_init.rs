@@ -273,6 +273,7 @@ impl ClipboardView {
             this.window_bounds_changed(window, cx);
         });
         let feedback = cx.observe_self(move |this, cx| {
+            this.sync_detail(cx);
             if this.feedback_pending {
                 Self::schedule_feedback(cx);
             }
@@ -420,6 +421,7 @@ impl ClipboardView {
             paging_generation: u64::MAX,
             thumbnail_scale: window.scale_factor(),
             _thumbnail_maintenance: Self::maintain_thumbnails(cx),
+            detail: detail::Session::default(),
             hover_preview: PreviewState::default(),
             hover_popup: None,
             hover_popup_opening: None,

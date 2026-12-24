@@ -63,6 +63,7 @@ impl ClipboardView {
         let mut changed = clear_handle_if_id(&mut self.history_menu_window, window_id);
         changed |= clear_handle_if_id(&mut self.settings_window, window_id);
         changed |= clear_handle_if_id(&mut self.hover_popup, window_id);
+        changed |= self.detail.released(window_id);
         if clear_handle_if_id(&mut self.translation.window, window_id) {
             self.translation.document = None;
             changed = true;
@@ -177,6 +178,7 @@ impl ClipboardView {
         log_window_geometry(window, cx, "main_bounds_changed");
         self.close_history_menu(cx);
         self.close_hover_preview("owner_bounds_changed", cx);
+        self.detail.follow_bounds(window, cx);
         if self.suppress_window_size_persist
             || !self.persist_window_size
             || self.persist_window_size_pending
@@ -354,6 +356,9 @@ impl ClipboardView {
             return;
         }
         self.close_hover_preview("main_hiding", cx);
+        if !self.detail.locked() {
+            self.detail.close(cx);
+        }
         self.close_memo_preview(cx);
         if let Some(interrupted) = self.paste_state.hide() {
             self.apply_paste_interruption(interrupted);
@@ -437,6 +442,12 @@ impl ClipboardView {
             None => {
                 if self.close_memo_preview(cx) {
                     window.focus(&self.list_focus, cx);
+                    return;
+                }
+                if self.detail.is_open() {
+                    self.detail.close(cx);
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 if self.paste_state.pending() || self.paste_state.merging() {

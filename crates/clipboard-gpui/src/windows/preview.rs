@@ -268,10 +268,31 @@ pub(crate) fn hide_from_taskbar(handle: isize) -> Result<()> {
     Ok(())
 }
 
-/// Set the physical CLIENT rectangle, correcting once after a synchronous DPI change.
 pub(crate) fn set_bounds(handle: isize, bounds: Bounds<Pixels>, scale: f32) -> Result<()> {
+    set_client_bounds(handle, bounds, scale, Some(HWND_TOPMOST))
+}
+
+impl PreviewGeometry {
+    /// Unlike a passive popup, a reader keeps its own level and activation state.
+    pub(crate) fn set_detail_bounds(&self, handle: isize, bounds: Bounds<Pixels>) -> Result<()> {
+        set_client_bounds(handle, bounds, self.scale_factor, None)
+    }
+}
+
+/// Set the physical CLIENT rectangle, correcting once after a synchronous DPI change.
+fn set_client_bounds(
+    handle: isize,
+    bounds: Bounds<Pixels>,
+    scale: f32,
+    after: Option<HWND>,
+) -> Result<()> {
     ensure!(scale.is_finite() && scale > 0., "预览缩放比例无效");
     let hwnd = checked_window(handle)?;
+    let flags = if after.is_some() {
+        SWP_NOACTIVATE
+    } else {
+        SWP_NOACTIVATE | SWP_NOZORDER
+    };
     let x = (f32::from(bounds.origin.x) * scale).round() as i32;
     let y = (f32::from(bounds.origin.y) * scale).round() as i32;
     let width = (f32::from(bounds.size.width) * scale).round().max(1.) as i32;
@@ -290,12 +311,12 @@ pub(crate) fn set_bounds(handle: isize, bounds: Bounds<Pixels>, scale: f32) -> R
         unsafe {
             SetWindowPos(
                 hwnd,
-                Some(HWND_TOPMOST),
+                after,
                 x - (client.left - outer.left),
                 y - (client.top - outer.top),
                 width + (outer.right - outer.left) - (client.right - client.left),
                 height + (outer.bottom - outer.top) - (client.bottom - client.top),
-                SWP_NOACTIVATE,
+                flags,
             )
         }?;
     }

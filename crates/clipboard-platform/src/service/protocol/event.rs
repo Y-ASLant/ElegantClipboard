@@ -78,6 +78,11 @@ pub enum Event {
         generation: u64,
         result: Result<PreviewContent, String>,
     },
+    Detail {
+        id: i64,
+        generation: u64,
+        result: Result<Option<Box<clipboard_core::HistoryDetail>>, String>,
+    },
     TextEdited {
         id: i64,
         generation: u64,

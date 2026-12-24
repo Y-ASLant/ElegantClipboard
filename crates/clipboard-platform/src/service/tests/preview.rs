@@ -15,6 +15,27 @@ fn preview_returns_full_text_and_reports_deleted_records() -> Result<()> {
         if generation == 2 {
             service.send(Command::Delete(id))?;
             assert!(next_snapshot(&events, 0).is_empty());
+            service.send(Command::Detail { id, generation })?;
+            wait_for(
+                &events,
+                Duration::from_secs(5),
+                "deleted detail timed out",
+                |event| match event {
+                    Event::Detail {
+                        id: actual,
+                        generation: request,
+                        result,
+                    } => {
+                        assert_eq!((actual, request), (id, generation));
+                        assert!(result.unwrap().is_none());
+                        Some(())
+                    }
+                    Event::Error(message) | Event::CommandFailed { message, .. } => {
+                        panic!("{message}")
+                    }
+                    _ => None,
+                },
+            );
         }
         service.send(Command::Preview { id, generation })?;
         wait_for(
@@ -59,6 +80,8 @@ fn edit_content_reads_stored_text_without_changing_html_or_hover_preview() -> Re
     let history = History::open(directory.path().join("clipboard.db"))?;
     let before = history.item(id)?;
     service.send(Command::EditContent { id, generation: 11 })?;
+    service.send(Command::Detail { id, generation: 11 })?;
+    service.send(Command::HoverPreview { id, generation: 12 })?;
     wait_for(
         &events,
         Duration::from_secs(5),
@@ -77,7 +100,17 @@ fn edit_content_reads_stored_text_without_changing_html_or_hover_preview() -> Re
             _ => None,
         },
     );
-    service.send(Command::HoverPreview { id, generation: 12 })?;
+    let Event::Detail {
+        id: actual,
+        generation,
+        result: Ok(Some(detail)),
+    } = next_event(&events)
+    else {
+        bail!("manual detail did not arrive independently of the editor and hover");
+    };
+    assert_eq!((actual, generation), (id, 11));
+    assert_eq!(detail.content, PreviewContent::Html(html.into()));
+    assert_eq!(detail.item.text_content.as_deref(), Some(text));
     wait_for(
         &events,
         Duration::from_secs(5),
