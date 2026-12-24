@@ -68,7 +68,17 @@ pub(crate) fn is_restorable(name: &str) -> bool {
     !cfg!(target_os = "macos") || (name.contains('.') && !name.contains(char::is_whitespace))
 }
 
-fn formats(clipboard: &ClipboardContext) -> Result<Vec<String>> {
+pub(crate) fn formats(clipboard: &ClipboardContext) -> Result<Vec<String>> {
+    #[cfg(target_os = "linux")]
+    if matches!(clipboard, ClipboardContext::Wayland(_)) {
+        use wl_clipboard_rs::paste::{self, ClipboardType, Seat};
+        // clipboard-rs erases the distinction between a cleared selection and a failed connection.
+        return match paste::get_mime_types(ClipboardType::Regular, Seat::Unspecified) {
+            Ok(names) => Ok(names.into_iter().collect()),
+            Err(paste::Error::ClipboardEmpty) => Ok(Vec::new()),
+            Err(error) => Err(anyhow!("读取剪贴板格式失败：{error}")),
+        };
+    }
     super::read_content::retry_clipboard_read(|| clipboard.available_formats())
         .map_err(|error| anyhow!("读取剪贴板格式失败：{error}"))
 }
@@ -107,7 +117,7 @@ pub(super) fn read_clipboard(
     allowed: &CaptureFormatPreference,
 ) -> Result<ClipboardSnapshot> {
     let mut formats = formats(clipboard)?;
-    if is_private(&formats, clipboard) {
+    if formats.is_empty() || is_private(&formats, clipboard) {
         return Ok(ClipboardSnapshot {
             content: None,
             source: None,
@@ -164,7 +174,7 @@ pub(super) fn read_current_capture(
     allowed: &CaptureFormatPreference,
 ) -> Result<(Option<CapturedClipboard>, Vec<String>, bool)> {
     let mut formats = formats(clipboard)?;
-    if is_private(&formats, clipboard) {
+    if formats.is_empty() || is_private(&formats, clipboard) {
         return Ok((None, Vec::new(), false));
     }
     let content = read_content(
@@ -197,4 +207,49 @@ mod tests {
         assert!(is_restorable("public.plain-text"));
         assert!(is_restorable("com.microsoft.ole.source"));
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires a private headless Sway session"]
+fn wayland_empty_selection_and_utf8_round_trip() -> Result<()> {
+    use crate::sequence::{current_sequence, new_clipboard};
+    use wl_clipboard_rs::copy::{self, ClipboardType, MimeType, Options, Seat, Source};
+
+    // This test replaces the private compositor's clipboard.
+    assert_eq!(
+        std::env::var("ELEGANT_WAYLAND_TEST_SERVER").as_deref(),
+        Ok("private-sway")
+    );
+    assert!(std::env::var_os("DISPLAY").is_none());
+    let clipboard = new_clipboard()?;
+    assert!(matches!(clipboard, ClipboardContext::Wayland(_)));
+    let allowed = CaptureFormatPreference::default();
+    copy::clear(ClipboardType::Regular, Seat::All)?;
+    let empty = current_sequence(&clipboard)?;
+    assert_ne!(empty, 0);
+    assert!(read_clipboard(&clipboard, &allowed)?.content.is_none());
+
+    let text = "Wayland 剪贴板";
+    let mut options = Options::new();
+    options.omit_additional_text_mime_types(true);
+    options.copy(
+        Source::Bytes(text.as_bytes().into()),
+        MimeType::Specific("text/plain; charset=UTF-8".into()),
+    )?;
+    assert_ne!(current_sequence(&clipboard)?, empty);
+    assert!(matches!(
+        read_clipboard(&clipboard, &allowed)?.content,
+        Some(CapturedClipboard::Text(value)) if value == text
+    ));
+    clipboard
+        .set_text("写回 Wayland".into())
+        .map_err(|error| anyhow!(error))?;
+    assert_eq!(
+        clipboard.get_text().map_err(|error| anyhow!(error))?,
+        "写回 Wayland"
+    );
+    copy::clear(ClipboardType::Regular, Seat::All)?;
+    assert_eq!(current_sequence(&clipboard)?, empty);
+    Ok(())
 }

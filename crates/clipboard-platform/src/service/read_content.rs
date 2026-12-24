@@ -255,16 +255,23 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
             &fetched
         }
     };
-    for format in [
+    // Keep the offered spelling for the data-control request, including MIME whitespace.
+    for preferred in [
         "UTF8_STRING",
         "text/plain;charset=utf-8",
-        "text/plain;charset=UTF-8",
         "text/plain",
         "STRING",
     ] {
-        if !formats.iter().any(|available| available == format) {
+        let Some(format) = formats.iter().find(|name| {
+            *name == preferred
+                || (preferred == "text/plain;charset=utf-8"
+                    && name.split_once(';').is_some_and(|(mime, parameter)| {
+                        mime.trim().eq_ignore_ascii_case("text/plain")
+                            && parameter.trim().eq_ignore_ascii_case("charset=utf-8")
+                    }))
+        }) else {
             continue;
-        }
+        };
         let bytes = clipboard
             .get_buffer(format)
             .map_err(|error| anyhow::anyhow!("读取剪贴板文本失败：{error}"))?;
