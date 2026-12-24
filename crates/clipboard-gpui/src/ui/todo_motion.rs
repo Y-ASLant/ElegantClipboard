@@ -2,7 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 impl ClipboardView {
-    /// Snapshot card positions—not virtual-row tops, since headings stay put.
+    /// Snapshot the complete item slot, including a section header when present.
     pub(super) fn capture_todo_positions(&self, cx: &App) -> Option<HashMap<i64, Pixels>> {
         let layout = self.todo_layout.borrow();
         if cx.reduce_motion() || layout.ids.is_empty() || !layout.has_current_filter() {

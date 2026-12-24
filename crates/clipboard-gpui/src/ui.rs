@@ -24,6 +24,7 @@ mod history_card;
 mod history_events;
 mod history_geometry;
 mod history_list;
+mod history_masonry;
 mod history_scroll_top;
 mod history_translation;
 mod hover_content;

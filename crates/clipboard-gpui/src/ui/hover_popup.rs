@@ -40,6 +40,9 @@ impl ClipboardView {
         let Some(index) = self.history.item_index(id) else {
             return;
         };
+        let Some(source) = self.history_hover_bounds(index) else {
+            return;
+        };
         let Some(item) = self.history.items[index].as_ref() else {
             return;
         };
@@ -53,27 +56,7 @@ impl ClipboardView {
                 .zip(item.image_height)
                 .or_else(|| image_file_dimensions(path))
         });
-        let (Some(viewport), Some(row)) = (self.drag_viewport.get(), self.history_hover_row(index))
-        else {
-            return;
-        };
-        let spacing = px(visual::card_spacing(self.display.value.card_density));
-        let origin = viewport.top() + self.scroll.offset().y;
-        let visible_top = (origin + row.start + spacing).max(viewport.top());
-        let visible_bottom = (origin + row.end - spacing).min(viewport.bottom());
-        if visible_bottom <= visible_top {
-            return;
-        }
-        let source_bounds = Bounds::new(
-            point(
-                owner_bounds.left() + px(PAGE_PADDING),
-                owner_bounds.top() + visible_top,
-            ),
-            size(
-                owner_bounds.size.width - px(PAGE_PADDING * 2.),
-                visible_bottom - visible_top,
-            ),
-        );
+        let source_bounds = Bounds::new(owner_bounds.origin + source.origin, source.size);
         let information = hover_information::HoverInformation::new(
             item,
             image_dimensions,

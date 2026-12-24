@@ -1,9 +1,9 @@
 use super::{NotificationPosition, Popup, bottom};
-use crate::design_system::MOTION_STANDARD;
 #[cfg(windows)]
 use crate::native::preview::NotificationMotion;
 #[cfg(not(windows))]
 use crate::native::window::NotificationMotion;
+use crate::{design_system::MOTION_STANDARD, motion::SHORT};
 use anyhow::Result;
 use gpui_kit::{Context, Task, Window, base::ToastTransitionStatus};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SLIDE: Duration = MOTION_STANDARD;
+const SLIDE: Duration = SHORT;
 const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 pub(super) struct Surface {

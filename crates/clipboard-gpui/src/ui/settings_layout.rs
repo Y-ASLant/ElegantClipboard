@@ -409,6 +409,22 @@ impl Render for SettingsWindowView {
                 )
             },
         );
+        let settings = div().size_full().child(settings);
+        let settings = if cx.reduce_motion() {
+            settings.into_any_element()
+        } else {
+            settings
+                .with_animation(
+                    "settings-window-content",
+                    Animation::new(crate::motion::PANEL_IN).with_easing(ease_out_quint()),
+                    |element, progress| {
+                        element
+                            .top(px(visual::SPACE_3 * (1. - progress)))
+                            .opacity(progress)
+                    },
+                )
+                .into_any_element()
+        };
         shell.child(
             div()
                 .flex_1()

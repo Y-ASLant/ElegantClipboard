@@ -2,8 +2,9 @@ use super::*;
 
 impl ClipboardView {
     pub(super) fn render_history_list(
-        &self,
+        &mut self,
         empty: (gpui_kit::assets::IconName, &'static str),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
@@ -24,22 +25,30 @@ impl ClipboardView {
                     let over_favorites =
                         this.history_favorite_drop_at(event.drag(cx), event.event.position);
                     this.set_favorite_drop_hovered(over_favorites, cx);
-                    let inside = event.bounds.contains(&event.event.position);
+                    let bounds = this.scroll.bounds();
+                    let inside = bounds.contains(&event.event.position);
                     let direction = if !inside {
                         0
-                    } else if y < event.bounds.top() + px(visual::DRAG_EDGE_ZONE) {
+                    } else if y < bounds.top() + px(visual::DRAG_EDGE_ZONE) {
                         -1
-                    } else if y > event.bounds.bottom() - px(visual::DRAG_EDGE_ZONE) {
+                    } else if y > bounds.bottom() - px(visual::DRAG_EDGE_ZONE) {
                         1
                     } else {
                         0
                     };
                     let target = if inside && this.valid_drag(event.drag(cx)) {
-                        this.history_drag_target(event.drag(cx), event.bounds.top(), y)
+                        this.history_drag_target(
+                            event.drag(cx),
+                            bounds.top(),
+                            Point::new(event.event.position.x - bounds.left(), y),
+                        )
                     } else {
                         this.drag_motion.hovered = None;
                         None
                     };
+                    if target.is_none() {
+                        this.clear_masonry_drag_preview();
+                    }
                     if this.card_drag_direction != direction || this.drop_target != target {
                         this.card_drag_direction = direction;
                         this.drop_target = target;
@@ -153,25 +162,31 @@ impl ClipboardView {
                 )
             })
             .when(!self.history.items.is_empty(), |container| {
+                let list = if self.display.value.layout_mode
+                    == clipboard_core::preferences::HistoryLayoutMode::Masonry
+                {
+                    self.render_masonry_view(window, cx)
+                } else {
+                    v_virtual_list(
+                        cx.entity().clone(),
+                        "history-virtual-list",
+                        self.row_sizes.clone(),
+                        |this, visible, window, cx| {
+                            this.update_history_visible_range(visible.clone(), window, cx);
+                            visible
+                                .map(|index| this.render_row(index, window, cx))
+                                .collect()
+                        },
+                    )
+                    .track_scroll(&self.scroll)
+                    .size_full()
+                    .into_any_element()
+                };
                 container.child(
                     div()
                         .relative()
                         .size_full()
-                        .child(
-                            v_virtual_list(
-                                cx.entity().clone(),
-                                "history-virtual-list",
-                                self.row_sizes.clone(),
-                                |this, visible, window, cx| {
-                                    this.update_history_visible_range(visible.clone(), window, cx);
-                                    visible
-                                        .map(|index| this.render_row(index, window, cx))
-                                        .collect()
-                                },
-                            )
-                            .track_scroll(&self.scroll)
-                            .size_full(),
-                        )
+                        .child(list)
                         .child(self.list_scrollbar(cx))
                         .on_scroll(cx.listener(|this, _, _, cx| {
                             this.scroll_to_top_task = None;
@@ -192,5 +207,47 @@ impl ClipboardView {
                         ),
                 )
             })
+    }
+
+    fn render_masonry_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let scroll_y = -self.scroll.offset().y;
+        let viewport_height = self.scroll.bounds().size.height;
+        let placements = self
+            .history_masonry
+            .placements_in_view(scroll_y, viewport_height);
+        if let Some((first, last)) = placements.first().zip(placements.last()) {
+            self.update_history_visible_range(first.index..last.index + 1, window, cx);
+        }
+        let total_height = self.history_masonry.total_height();
+        let cards = placements.into_iter().map(|placement| {
+            let id = self
+                .history
+                .items
+                .get(placement.index)
+                .and_then(Option::as_ref)
+                .map(|item| item.id);
+            let card = self.render_row_with_height(placement.index, placement.height, window, cx);
+            let card = if let Some((from, to, started, progress)) =
+                id.and_then(|id| self.masonry_drag_motion.offset(id))
+            {
+                visual::drag_yield_2d(card, from, to, started, progress, cx)
+            } else {
+                card
+            };
+            div()
+                .absolute()
+                .left(self.history_masonry.column_left(placement))
+                .top(placement.top)
+                .w(placement.width)
+                .h(placement.height)
+                .child(card)
+        });
+        div()
+            .id("history-masonry-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(div().relative().w_full().h(total_height).children(cards))
+            .into_any_element()
     }
 }
