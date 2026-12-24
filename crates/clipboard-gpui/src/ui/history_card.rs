@@ -188,7 +188,6 @@ impl ClipboardView {
                 }))
                 .opacity(action_opacity)
         });
-        let mut corner_title = None;
         let (action_width, actions, overlay) = match card.display.action_bar_position {
             CardActionBarPosition::Bottom => {
                 (width, actions.map(IntoElement::into_any_element), None)
@@ -196,11 +195,6 @@ impl ClipboardView {
             CardActionBarPosition::TopRight => {
                 let overlay = actions.map(|bar| {
                     let bar_width = width + px(visual::SPACE_1 + visual::BORDER_WIDTH * 2.);
-                    corner_title = Some(measured.fit_corner_bar(
-                        bar_width,
-                        crate::design_system::active_fonts(cx).card.size,
-                        card.is_image,
-                    ));
                     let inset =
                         px(visual::card_padding(card.display.card_density) - visual::SPACE_1);
                     let right = if card.is_pinned {
@@ -234,7 +228,6 @@ impl ClipboardView {
                     window,
                     action_width,
                     actions,
-                    corner_title,
                     source_filter: (!self.batch_mode && self.display.value.show_source_app)
                         .then(|| cx.weak_entity()),
                 },

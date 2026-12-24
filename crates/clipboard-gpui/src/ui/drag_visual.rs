@@ -249,7 +249,6 @@ pub(super) enum CardSurface<'a> {
         window: &'a Window,
         action_width: Pixels,
         actions: Option<AnyElement>,
-        corner_title: Option<history_geometry::TitleLayout>,
         source_filter: Option<WeakEntity<ClipboardView>>,
     },
     Drag(Option<&'static str>),
@@ -397,17 +396,7 @@ impl HistoryCardSnapshot {
         let pin = self
             .is_pinned
             .then(|| PinMarker::new(self.display.pin_marker_style, cx));
-        let title = match &surface {
-            CardSurface::History {
-                corner_title: Some(layout),
-                ..
-            } => div()
-                .min_w_0()
-                .pt(layout.top)
-                .pr(layout.right)
-                .child(self.content_text(layout.lines, cx)),
-            _ => self.content_text(self.display.card_max_lines, cx),
-        };
+        let title = self.content_text(self.display.card_max_lines, cx);
         let body = div()
             .min_w_0()
             .min_h_0()
