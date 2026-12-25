@@ -337,6 +337,7 @@ impl ClipboardView {
     }
 
     pub(super) fn prepare_to_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_press = None;
         #[cfg(windows)]
         if let Some(interceptor) = &self.key_interceptor {
             interceptor.end_session();

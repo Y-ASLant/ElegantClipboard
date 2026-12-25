@@ -223,6 +223,8 @@ pub(super) struct ClipboardView {
     pub(super) drag_deleted_ids: HashSet<i64>,
     pub(super) drag_viewport: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) favorite_drop: Rc<FavoriteDropZone>,
+    /// Row ID and scope generation until GPUI starts the drag or the button is released.
+    pub(super) history_press: Option<(i64, u64)>,
     pub(super) history_drag_uses_gpui: bool,
     pub(super) drag_release_pending: bool,
     pub(super) drag_token: u64,

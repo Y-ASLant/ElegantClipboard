@@ -115,10 +115,38 @@ impl ClipboardView {
         drag: &HistoryDrag,
         pointer: Point<Pixels>,
     ) -> bool {
+        self.favorite_target_at(pointer) && self.valid_drag(drag)
+    }
+
+    fn favorite_target_at(&self, pointer: Point<Pixels>) -> bool {
         self.favorite_drop.contains(pointer)
             && !self.batch_mode
             && self.group_move_id.is_none()
-            && self.valid_drag(drag)
+            && self.locate_progress().is_none_or(|(_, total)| total <= 1)
+    }
+
+    pub(super) fn release_history_press(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = &mut self.external_drag {
+            session.release_in_panel(position);
+            return;
+        }
+        // Windows can coalesce all moves between pressing a row and releasing
+        // over the toolbar. A real drag already consumed this press in on_drag.
+        if let Some((id, generation)) = self.history_press.take()
+            && self.favorite_target_at(position)
+            && !self.todos_open
+            && !self.history.loading
+            && !self.batch_pending
+            && !self.reorder_pending
+            && self.history.generation == generation
+            && self.history.item_index(id).is_some()
+        {
+            self.commit_favorite_drop(id, cx);
+        }
     }
 
     pub(super) fn set_favorite_drop_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
@@ -138,23 +166,25 @@ impl ClipboardView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.history_favorite_drop_at(drag, pointer)
-            || self.locate_progress().is_some_and(|(_, total)| total > 1)
-        {
+        if !self.history_favorite_drop_at(drag, pointer) {
             return false;
         }
+        self.commit_favorite_drop(drag.id, cx);
+        true
+    }
+
+    fn commit_favorite_drop(&mut self, id: i64, cx: &mut Context<Self>) {
         self.favorite_drop.hovered.set(false);
         if self.send(
             Command::SetFavorite {
-                id: drag.id,
-                favorite: !drag.favorite_only,
+                id,
+                favorite: !self.history.favorite_only(),
             },
             cx,
         ) {
-            self.start_favorite_flash(drag.id, cx);
+            self.start_favorite_flash(id, cx);
         }
         cx.notify();
-        true
     }
 
     pub(super) fn clear_masonry_drag_preview(&mut self) {

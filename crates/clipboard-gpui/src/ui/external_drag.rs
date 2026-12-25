@@ -88,6 +88,34 @@ pub(super) struct CardDragSession {
     drag: CardDrag,
     native_active: bool,
     preparation: DragPreparation,
+    release: Option<Point<Pixels>>,
+    wake: async_channel::Sender<()>,
+}
+
+impl CardDragSession {
+    pub(super) fn release_in_panel(&mut self, position: Point<Pixels>) {
+        if !self.native_active && self.drag.history().is_some() && self.release.is_none() {
+            // A frame may already be queued. Keep the release point on the session,
+            // not in the wakeup: the cursor can leave the toolbar before that frame.
+            self.release = Some(position);
+            let _ = self.wake.try_send(());
+        }
+    }
+
+    fn client_pointer(
+        &self,
+        source: isize,
+        pointer: native::DragPointerState,
+        window: &Window,
+    ) -> anyhow::Result<Option<Point<Pixels>>> {
+        if self.release.is_some() {
+            return Ok(self.release);
+        }
+        if native::pointer_outside_source(source, pointer)? {
+            return Ok(None);
+        }
+        drag_client_point(source, pointer, window).map(Some)
+    }
 }
 
 impl ClipboardView {
@@ -236,11 +264,14 @@ impl ClipboardView {
             && !self.group_delete_pending;
         self.drag_token = self.drag_token.wrapping_add(1);
         let token = self.drag_token;
+        let (sender, receiver) = async_channel::bounded(1);
         self.external_drag = Some(CardDragSession {
             token,
             drag: drag.clone(),
             native_active: false,
             preparation: DragPreparation::Internal,
+            release: None,
+            wake: sender.clone(),
         });
         self.drag_release_pending = false;
         let main = window.window_handle();
@@ -281,8 +312,28 @@ impl ClipboardView {
                 return;
             }
             let mut last_position = None;
-            let (sender, receiver) = async_channel::bounded(1);
             let frame_pending = Rc::new(Cell::new(false));
+            let wait_for_input = async |cx: &mut AsyncApp| {
+                if !frame_pending.replace(true) {
+                    let signal = sender.clone();
+                    let pending = frame_pending.clone();
+                    if main.update(cx, |_, window, _| {
+                        window.on_next_frame(move |_, _| {
+                            pending.set(false);
+                            let _ = signal.try_send(());
+                        });
+                    }).is_err() { return false; }
+                }
+                let mut frame = std::pin::pin!(receiver.recv());
+                let mut watchdog = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(100)));
+                std::future::poll_fn(|context| {
+                    use std::{future::Future, task::Poll};
+                    if frame.as_mut().poll(context).is_ready() || watchdog.as_mut().poll(context).is_ready() {
+                        Poll::Ready(())
+                    } else { Poll::Pending }
+                }).await;
+                true
+            };
             loop {
                 let pointer = match native::poll_drag_pointer() {
                     Ok(pointer) => pointer,
@@ -291,10 +342,22 @@ impl ClipboardView {
                         break;
                     }
                 };
+                // On a quick drag (especially with a reused preview), the physical
+                // button can be up before GPUI dispatches the queued MouseUp. Give
+                // that event one frame to arrive, retaining the first sample as fallback.
+                if !pointer.left_button_down && drag.history().is_some()
+                    && view.read_with(cx, |this, _| this.external_drag.as_ref()
+                        .is_some_and(|session| session.token == token && session.release.is_none()))
+                        .unwrap_or(false)
+                    && !wait_for_input(cx).await
+                {
+                    break;
+                }
                 let state = update_clipboard_window(&view, main, cx, |this, window, cx| {
-                    this.external_drag.as_ref().filter(|session| session.token == token)?;
+                    let session = this.external_drag.as_ref().filter(|session| session.token == token)?;
+                    let held = session.release.is_none() && pointer.left_button_down;
                     #[cfg(windows)]
-                    if input.interrupted(pointer.left_button_down) {
+                    if input.interrupted(held) {
                         this.cancel_card_drag(window, cx);
                         return None;
                     }
@@ -309,14 +372,16 @@ impl ClipboardView {
                             "列表已变化，拖动已取消", "The list changed; drag cancelled.").into(), cx);
                         return None;
                     }
-                    let outside = match native::pointer_outside_source(source, pointer) {
-                        Ok(outside) => outside,
+                    let client_pointer = match session.client_pointer(source, pointer, window) {
+                        Ok(position) => position,
                         Err(error) => {
                             this.fail_card_drag(format!("{error:#}"), cx);
                             return None;
                         }
                     };
-                    let client_pointer = if outside {
+                    if let Some(position) = client_pointer {
+                        this.update_card_drag_target(&drag, position, cx);
+                    } else {
                         this.card_drag_direction = 0;
                         this.set_favorite_drop_hovered(false, cx);
                         if this.display.value.layout_mode == clipboard_core::preferences::HistoryLayoutMode::Masonry
@@ -325,21 +390,9 @@ impl ClipboardView {
                             this.clear_masonry_drag_preview();
                             this.list_surface.update(cx, |_, cx| cx.notify());
                         }
-                        None
-                    } else {
-                        match drag_client_point(source, pointer, window) {
-                            Ok(pointer) => {
-                                this.update_card_drag_target(&drag, pointer, cx);
-                                Some(pointer)
-                            }
-                            Err(error) => {
-                                this.fail_card_drag(format!("{error:#}"), cx);
-                                return None;
-                            }
-                        }
-                    };
-                    if !pointer.left_button_down {
-                        // Commit here even if GPUI never received MouseUp.
+                    }
+                    if !held {
+                        // Polling remains the fallback when the panel never received MouseUp.
                         if let Some(pointer) = client_pointer {
                             drag.drop_card(this, pointer, cx);
                             this.finish_external_drag(cx);
@@ -358,7 +411,7 @@ impl ClipboardView {
                         }
                         return None;
                     }
-                    let payload = if outside && let Some(history) = drag.history() {
+                    let payload = if client_pointer.is_none() && let Some(history) = drag.history() {
                         match this.external_payload(history) {
                             Ok(payload) => payload,
                             Err(error) => { this.fail_card_drag(error, cx); return None; }
@@ -435,24 +488,7 @@ impl ClipboardView {
                     if !keep { break; }
                     last_position = None;
                 }
-                if !frame_pending.replace(true) {
-                    let signal = sender.clone();
-                    let pending = frame_pending.clone();
-                    if main.update(cx, |_, window, _| {
-                        window.on_next_frame(move |_, _| {
-                            pending.set(false);
-                            let _ = signal.try_send(());
-                        });
-                    }).is_err() { break; }
-                }
-                let mut frame = std::pin::pin!(receiver.recv());
-                let mut watchdog = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(100)));
-                std::future::poll_fn(|context| {
-                    use std::{future::Future, task::Poll};
-                    if frame.as_mut().poll(context).is_ready() || watchdog.as_mut().poll(context).is_ready() {
-                        Poll::Ready(())
-                    } else { Poll::Pending }
-                }).await;
+                if !wait_for_input(cx).await { break; }
             }
             let cleanup = view.update(cx, |this, cx| {
                 if this.external_drag.as_ref().is_some_and(|session| session.token != token) { return None; }

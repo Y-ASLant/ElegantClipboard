@@ -328,6 +328,14 @@ impl ClipboardView {
                 };
                 let row = row
                     .cursor_grab()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            if !this.batch_mode {
+                                this.history_press = Some((id, this.history.generation));
+                            }
+                        }),
+                    )
                     .on_drag(drag, move |drag, offset, window, cx| {
                         // A nonactivating panel does not own Windows' keyboard queue.
                         #[cfg(windows)]
@@ -338,6 +346,7 @@ impl ClipboardView {
                         let mut preview = drag.clone();
                         preview.set_export_hint(files_only);
                         entity.update(cx, |this, cx| {
+                            this.history_press = None;
                             this.close_hover_preview("card_drag_started", cx);
                             this.history.selected = Some(drag.id);
                             this.drop_target = None;

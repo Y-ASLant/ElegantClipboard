@@ -35,6 +35,11 @@ impl ClipboardView {
             .flex()
             .flex_col()
             .size_full()
+            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.release_history_press(event.position, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &DismissOrHide, window, cx| {
                 this.dismiss_or_hide(window, cx);
             }))
@@ -223,7 +228,11 @@ impl ClipboardView {
 
         let (group_width, group) = self.render_group_select(window, cx);
         let category_width = available - group_width - px(visual::SPACE_2);
-        row.child(self.render_category_filter(category_width, window, cx))
+        // Quick drops can finish before the replacement strip's first prepaint.
+        let zone = self.favorite_drop.clone();
+        row.relative()
+            .on_prepaint(move |bounds, window, _| zone.measure(bounds, window))
+            .child(self.render_category_filter(category_width, window, cx))
             .child(div().w(group_width).flex_none().child(group))
     }
 

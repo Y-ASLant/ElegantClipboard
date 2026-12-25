@@ -7,6 +7,11 @@ pub(super) struct FavoriteDropZone {
 }
 
 impl FavoriteDropZone {
+    pub(super) fn measure(&self, bounds: Bounds<Pixels>, window: &Window) {
+        self.bounds
+            .set(Some(bounds.intersect(&window.content_mask().bounds)));
+    }
+
     pub(super) fn contains(&self, pointer: Point<Pixels>) -> bool {
         self.bounds
             .get()
@@ -56,17 +61,7 @@ impl FavoriteDropZone {
             .when(hovered, |target| target.bg(theme.accent))
             .child(Icon::new(icon).size(px(visual::ICON_SIZE)))
             .child(label)
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        zone.bounds
-                            .set(Some(bounds.intersect(&window.content_mask().bounds)));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .on_prepaint(move |bounds, window, _| zone.measure(bounds, window))
     }
 }
 
