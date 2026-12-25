@@ -161,6 +161,7 @@ fn source_lookup_preserves_filtered_favorites_paging_and_mutation_scope() -> Res
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, second);
     service.send(Command::ToggleFavorite(second))?;
+    assert!(matches!(next_event(&events), Event::FavoriteChanged(false)));
     let Event::Snapshot {
         items,
         total: 1,

@@ -166,7 +166,14 @@ impl History {
         }
     }
 
-    pub fn reorder(&self, from: i64, to: i64, after: bool, favorite_only: bool) -> Result<()> {
+    /// 跨置顶分区时返回新的置顶状态，单纯排序返回 `None`。
+    pub fn reorder(
+        &self,
+        from: i64,
+        to: i64,
+        after: bool,
+        favorite_only: bool,
+    ) -> Result<Option<bool>> {
         self.reorder_in_group(from, to, after, favorite_only, None)
     }
 
@@ -177,7 +184,7 @@ impl History {
         after: bool,
         favorite_only: bool,
         group_id: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<Option<bool>> {
         reorder::move_item(&self.db, from, to, after, favorite_only, group_id)
     }
 

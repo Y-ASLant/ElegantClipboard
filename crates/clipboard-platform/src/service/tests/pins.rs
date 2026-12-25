@@ -16,6 +16,7 @@ fn favorite_pin_refresh_preserves_the_order_and_badges_of_the_all_return_page() 
         id: newer,
         favorite_only: false,
     })?;
+    assert!(matches!(next_event(&events), Event::PinChanged(true)));
     assert!(next_snapshot(&events, 0)[0].pinned_in(false));
     service.send(Command::Query {
         search: String::new(),
@@ -37,6 +38,7 @@ fn favorite_pin_refresh_preserves_the_order_and_badges_of_the_all_return_page() 
             id: older,
             favorite_only: true,
         })?;
+        assert!(matches!(next_event(&events), Event::PinChanged(value) if value == pinning));
         let Event::Snapshot {
             items,
             all_page: Some((all, _)),

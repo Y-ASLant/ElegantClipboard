@@ -212,21 +212,18 @@ pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
         } => return worker.handle_clear_history(group_id, generation),
         Command::ClearAllHistory => return worker.handle_clear_all(),
         Command::ToggleFavorite(id) => {
-            worker.history.toggle_favorite(id)?;
+            let favorite = worker.history.toggle_favorite(id)?;
+            worker.send_event(Event::FavoriteChanged(favorite))?;
         }
         Command::SetFavorite { id, favorite } => {
             if !worker.history.set_favorite(id, favorite)? {
                 return Ok(());
             }
-            let message = if favorite {
-                "已添加到收藏"
-            } else {
-                "已取消收藏"
-            };
-            worker.send_event(Event::Status(message.into()))?;
+            worker.send_event(Event::FavoriteChanged(favorite))?;
         }
         Command::TogglePin { id, favorite_only } => {
-            worker.history.toggle_pin(id, favorite_only)?;
+            let pinned = worker.history.toggle_pin(id, favorite_only)?;
+            worker.send_event(Event::PinChanged(pinned))?;
         }
         Command::BumpToTop(id) => {
             worker.history.bump_to_top(id)?;

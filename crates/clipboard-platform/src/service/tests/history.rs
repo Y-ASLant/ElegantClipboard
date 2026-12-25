@@ -137,6 +137,7 @@ fn reorder_acknowledges_success_and_rejects_stale_view() -> Result<()> {
         group_id: None,
         generation: 0,
     })?;
+    assert!(matches!(next_event(&events), Event::PinChanged(true)));
     let rows = next_snapshot(&events, 0);
     assert_eq!(
         rows.iter()
@@ -228,6 +229,7 @@ fn worker_keeps_favorite_filter_during_capture_and_toggle() -> Result<()> {
     service.send(Command::Capture("favorite %_".into()))?;
     let id = next_snapshot(&events, 0)[0].id;
     service.send(Command::ToggleFavorite(id))?;
+    assert!(matches!(next_event(&events), Event::FavoriteChanged(true)));
     assert!(next_snapshot(&events, 0)[0].is_favorite);
     service.send(Command::Query {
         search: "%_".into(),
@@ -254,6 +256,7 @@ fn worker_keeps_favorite_filter_during_capture_and_toggle() -> Result<()> {
     assert_eq!(total, 2);
     assert_eq!(all[0].preview.as_deref(), Some("ordinary %_"));
     service.send(Command::ToggleFavorite(id))?;
+    assert!(matches!(next_event(&events), Event::FavoriteChanged(false)));
     assert!(next_snapshot(&events, 1).is_empty());
     service.send(Command::Query {
         search: "%_".into(),
@@ -298,6 +301,7 @@ fn worker_set_favorite_add_is_idempotent_and_preserves_history_order() -> Result
     assert!(next_snapshot(&events, 1).is_empty());
 
     service.send(Command::SetFavorite { id, favorite: true })?;
+    assert!(matches!(next_event(&events), Event::FavoriteChanged(true)));
     let added = next_snapshot(&events, 1);
     let [added] = added.as_slice() else {
         bail!("添加收藏后未返回唯一的匹配记录");
@@ -369,6 +373,7 @@ fn worker_set_favorite_remove_preserves_the_pinned_record() -> Result<()> {
         id,
         favorite: false,
     })?;
+    assert!(matches!(next_event(&events), Event::FavoriteChanged(false)));
     assert!(next_snapshot(&events, 1).is_empty());
     service.send(Command::SetFavorite {
         id,
