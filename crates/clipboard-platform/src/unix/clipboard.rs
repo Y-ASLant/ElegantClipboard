@@ -372,11 +372,11 @@ mod tests {
 
         // Text write-back should provide UTF8_STRING plus standard MIME aliases on X11.
         let text = "X11 剪贴板";
-        let mut ignored = 0;
+        let mut state = CaptureState::default();
         let sequence = write_verified(
             &clipboard,
             vec![ClipboardContent::Text(text.into())],
-            &mut ignored,
+            &mut state,
         )?;
         assert_ne!(sequence, 0);
         for target in ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain"] {
