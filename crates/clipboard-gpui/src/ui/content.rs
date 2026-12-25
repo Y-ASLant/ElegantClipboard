@@ -86,14 +86,49 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let size = gpui_kit::component::Size::Medium;
+        let paused = self.monitoring && self.paused;
+        // The larger hit target borrows padding on both sides of the search icon.
+        // Exclude it from both the native activation region and the focus listener.
+        let prefix_inset = if paused {
+            size.input_px() + px(visual::BORDER_WIDTH + visual::ICON_SIZE + visual::SPACE_1)
+        } else {
+            px(0.)
+        };
         let search = Input::new(&self.search)
             .accessibility_id("history-search")
             .aria_label(self.search.read(cx).presentation().placeholder().clone())
-            .with_size(gpui_kit::component::Size::Medium)
+            .with_size(size)
             .text_size(visual::FILTER_LABEL_SIZE)
             .rounded(cx.theme().radius)
             .cleanable(true)
-            .prefix(Icon::new(IconName::Search).size(px(visual::ICON_SIZE)))
+            .map(|input| {
+                if !paused {
+                    return input.prefix(Icon::new(IconName::Search).size(px(visual::ICON_SIZE)));
+                }
+                let hint = tr(
+                    self.language,
+                    "采集已暂停，点击恢复",
+                    "Capture paused. Click to resume.",
+                );
+                input.prefix(
+                    Button::new("resume-capture")
+                        .ghost()
+                        .with_size(px(visual::ICON_SIZE + 2. * visual::SPACE_1))
+                        .mx(-px(visual::SPACE_1))
+                        .p_0()
+                        .icon(Icon::new(gpui_kit::assets::IconName::CirclePause))
+                        .text_color(cx.theme().link)
+                        .tooltip(hint)
+                        .tooltip_placement(gpui_kit::component::Placement::Bottom)
+                        .accessibility_label(hint)
+                        .loading(self.pause_pending)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.set_capture_paused(false, cx);
+                        })),
+                )
+            })
             .suffix(self.render_search_status(window, cx));
         div()
             .flex()
@@ -117,8 +152,10 @@ impl ClipboardView {
                             ))
                             .when(cfg!(windows), |container| {
                                 container.capture_any_mouse_down(cx.listener(
-                                    |_, event: &MouseDownEvent, window, cx| {
-                                        if event.button == MouseButton::Left {
+                                    move |_, event: &MouseDownEvent, window, cx| {
+                                        if event.button == MouseButton::Left
+                                            && event.position.x >= px(PAGE_PADDING) + prefix_inset
+                                        {
                                             // Preserve Kit's own caret placement, even when it
                                             // consumes the press before the bubble phase.
                                             cx.defer_in(window, |this, window, cx| {
@@ -134,8 +171,10 @@ impl ClipboardView {
                             .when(!cfg!(windows), |container| {
                                 container.on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                                        if !this.source_picker.is_open() {
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        if event.position.x >= px(PAGE_PADDING) + prefix_inset
+                                            && !this.source_picker.is_open()
+                                        {
                                             this.focus_search_for_input(window, cx);
                                         }
                                     }),
@@ -161,7 +200,8 @@ impl ClipboardView {
                                     |_, _, _, _| {},
                                 )
                                 .absolute()
-                                .inset_0(),
+                                .inset_0()
+                                .left(prefix_inset),
                             ),
                     ),
             )

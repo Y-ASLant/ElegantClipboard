@@ -23,7 +23,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 
 ## Data and privacy
 
-- Pause capture from the tray and click **Resume** at the bottom of the history panel to resume. Filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
+- Pause capture from the tray. Click the pause icon in the search bar to resume. Filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
 - **Back up before upgrading.** Importing a 1.2.10 ZIP or restoring a newer backup under **Settings → Storage** replaces history and media in the current save location and restarts the app.
 - [WebDAV sync](docs/README.md#webdav-安全) requires HTTPS by default and uses a separate encryption passphrase. Upload replaces the remote snapshot. Download merges it into local history. Settings sync is opt-in and excludes login passwords, translation API keys, and proxy credentials.
 - **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients, rotate affected passwords and API keys, and clean server plaintext data following the [migration steps](docs/README.md#旧版同步迁移).
