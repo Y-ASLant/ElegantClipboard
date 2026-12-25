@@ -46,8 +46,17 @@ impl CaptureState {
         }
     }
 
-    // pboard can restart between polls, so the first count we see may already
-    // be nonzero. Invalidate old identities before comparing or recording a write.
+    fn sample_sequence(&mut self, clipboard: &ClipboardContext) -> Result<u32> {
+        let sequence = current_sequence(clipboard)?;
+        if cfg!(target_os = "macos") {
+            self.observe_pasteboard_count(sequence);
+            Ok(sequence)
+        } else {
+            checked_sequence(sequence)
+        }
+    }
+
+    // After a pboard restart the counter may already be nonzero by the next poll.
     fn observe_pasteboard_count(&mut self, count: u32) {
         if count < self.last_sequence || count < self.ignored_sequence {
             self.last_sequence = 0;
@@ -156,24 +165,18 @@ fn read_stable_capture(
 }
 
 impl WatchHandler {
-    pub(super) fn read_change(&mut self) -> Result<()> {
+    pub(super) fn read_change(&self) -> Result<()> {
         let observed_at = Instant::now();
         // Keep our own writes serialized with the entire snapshot, including retries.
         let mut state = lock_capture_state(&self.state)?;
-        if state.paused && !cfg!(target_os = "macos") {
+        // macOS must still sample the counter to detect a restart during pause.
+        #[cfg(not(target_os = "macos"))]
+        if state.paused {
             return Ok(());
         }
         let Some((sequence, snapshot)) = read_stable_capture(
             &mut state,
-            |state| {
-                let sequence = current_sequence(&self.clipboard)?;
-                if cfg!(target_os = "macos") {
-                    state.observe_pasteboard_count(sequence);
-                    Ok(sequence)
-                } else {
-                    checked_sequence(sequence)
-                }
-            },
+            |state| state.sample_sequence(&self.clipboard),
             |formats| super::read_formats::read_clipboard(&self.clipboard, formats),
         )?
         else {

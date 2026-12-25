@@ -20,10 +20,11 @@ pub(super) fn start(
 ) -> Result<(Option<WatcherShutdown>, JoinHandle<()>)> {
     // clipboard-rs treats the first change after zero as initialization. Take the
     // baseline before spawning instead, even when the pasteboard is empty.
-    super::capture::lock_capture_state(&handler.state)?.set_baseline(
-        crate::sequence::current_sequence(&handler.clipboard)?,
-        false,
-    );
+    {
+        let mut state = super::capture::lock_capture_state(&handler.state)?;
+        let initial = crate::sequence::current_sequence(&handler.clipboard)?;
+        state.set_baseline(initial, false);
+    }
     start_polling(handler, stop, Duration::from_millis(150))
 }
 
@@ -67,25 +68,22 @@ pub(super) fn start(
 
 #[cfg(unix)]
 fn start_polling(
-    mut handler: WatchHandler,
+    handler: WatchHandler,
     stop: Arc<AtomicBool>,
     interval: Duration,
 ) -> Result<(Option<WatcherShutdown>, JoinHandle<()>)> {
-    let mut last_error = None;
     let worker = thread::Builder::new()
         .name("clipboard-watcher".into())
         .spawn(move || {
+            let mut last_error = None;
             while !stop.load(Ordering::Acquire) {
-                match handler.read_change() {
-                    Ok(()) => last_error = None,
-                    Err(error) => {
-                        let error = error.to_string();
-                        if last_error.as_ref() != Some(&error) {
-                            handler.feedback.error(error.clone());
-                            last_error = Some(error);
-                        }
-                    }
+                let error = handler.read_change().err().map(|err| err.to_string());
+                if let Some(message) = &error
+                    && error != last_error
+                {
+                    handler.feedback.error(message.clone());
                 }
+                last_error = error;
                 handler.feedback.flush(&handler.events);
                 thread::sleep(interval);
             }
