@@ -1,4 +1,4 @@
-use super::{NotificationPosition, Popup, bottom};
+use super::{NotificationPosition, PRIORITY, Popup, bottom};
 #[cfg(windows)]
 use crate::native::preview::NotificationMotion;
 #[cfg(not(windows))]
@@ -106,11 +106,12 @@ impl Playback {
             initial_opacity,
             reduced: cx.reduce_motion(),
         };
+        let deadline = clock.started + duration;
+        PRIORITY.set(PRIORITY.get().started(generation, deadline));
         let moving = surface.clone();
         // Native moves can synchronously dispatch window messages. Only perform
         // them on the foreground executor, outside any GPUI window borrow.
         let task = cx.spawn_in(window, async move |_, cx| {
-            let deadline = clock.started + duration;
             let mut previous = None;
             loop {
                 let now = Instant::now();
@@ -122,6 +123,7 @@ impl Playback {
                 if previous != Some(frame.opacity) {
                     if let Err(error) = moving.place(frame.opacity) {
                         tracing::warn!(%error, "Could not position desktop notification");
+                        PRIORITY.set(PRIORITY.get().closed(generation));
                         let _ = cx.update(|window, _| window.remove_window());
                         break;
                     }

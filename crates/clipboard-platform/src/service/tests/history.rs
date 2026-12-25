@@ -137,7 +137,13 @@ fn reorder_acknowledges_success_and_rejects_stale_view() -> Result<()> {
         group_id: None,
         generation: 0,
     })?;
-    assert!(matches!(next_event(&events), Event::PinChanged(true)));
+    assert!(matches!(
+        next_event(&events),
+        Event::PinChanged {
+            pinned: true,
+            favorite_only: false
+        }
+    ));
     let rows = next_snapshot(&events, 0);
     assert_eq!(
         rows.iter()
@@ -314,6 +320,7 @@ fn worker_set_favorite_add_is_idempotent_and_preserves_history_order() -> Result
     assert_eq!(added.is_pinned, before.is_pinned);
 
     service.send(Command::SetFavorite { id, favorite: true })?;
+    assert!(matches!(next_event(&events), Event::AlreadyFavorite));
     service.send(Command::Query {
         search: "%_".into(),
         favorite_only: true,
@@ -330,7 +337,7 @@ fn worker_set_favorite_add_is_idempotent_and_preserves_history_order() -> Result
         ..
     } = next_event(&events)
     else {
-        bail!("重复添加收藏不应发出反馈或刷新，下一事件应来自主动查询");
+        bail!("重复添加收藏不应刷新，提示后的下一事件应来自主动查询");
     };
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, id);

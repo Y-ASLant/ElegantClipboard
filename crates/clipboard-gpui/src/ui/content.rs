@@ -208,7 +208,7 @@ impl ClipboardView {
         if !self.todos_open && self.favorite_history_drag_active(cx) {
             return self
                 .favorite_drop
-                .strip(self.language, self.history.favorite_only(), cx)
+                .strip(self.language, cx)
                 .on_drop(cx.listener(|this, drag: &HistoryDrag, window, cx| {
                     if this.external_drag.is_none() {
                         this.drop_history_favorite_at(drag, window.mouse_position(), cx);
@@ -251,11 +251,31 @@ impl ClipboardView {
             && self.paste_state.target().is_some()
             && self._tray.is_some()
             && !sequence_hotkey_off;
-        let merge_label = if self.paste_state.target().is_some() && self._tray.is_some() {
-            tr(self.language, "合并粘贴", "Merge paste")
-        } else {
-            tr(self.language, "合并复制", "Merge copy")
-        };
+        let (merge_label, merge_hint) =
+            if self.paste_state.target().is_some() && self._tray.is_some() {
+                (
+                    tr(self.language, "合并粘贴", "Merge paste"),
+                    tr(
+                        self.language,
+                        "按列表顺序合并粘贴",
+                        "Merge and paste in list order",
+                    ),
+                )
+            } else {
+                (
+                    tr(self.language, "合并复制", "Merge copy"),
+                    tr(
+                        self.language,
+                        "按列表顺序合并复制",
+                        "Merge and copy in list order",
+                    ),
+                )
+            };
+        let sequence_order = tr(
+            self.language,
+            "按勾选序号依次粘贴",
+            "Paste in numbered selection order",
+        );
         let sequence_hint = if !listening {
             tr(
                 self.language,
@@ -269,7 +289,7 @@ impl ClipboardView {
                 "Set an advance hotkey in Shortcuts to use sequence paste",
             )
         } else {
-            tr(self.language, "序列粘贴", "Sequence paste")
+            sequence_order
         };
         let sequence_status = self.paste_state.sequence_remaining().map(|remaining| {
             if self.language == LanguagePreference::English {
@@ -325,7 +345,8 @@ impl ClipboardView {
             .child(
                 button("batch-merge", merge_label)
                     .flex_shrink_1()
-                    .tooltip(merge_label)
+                    .accessibility_label(merge_hint)
+                    .tooltip(merge_hint)
                     .disabled(!can_merge_or_sequence)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.merge_selected(window, cx);
@@ -335,6 +356,7 @@ impl ClipboardView {
                 row.child(
                     button("batch-sequence", tr(self.language, "序列粘贴", "Sequence"))
                         .flex_shrink_1()
+                        .accessibility_label(sequence_order)
                         .tooltip(sequence_hint)
                         .disabled(!sequence_ready)
                         .on_click(cx.listener(|this, _, window, cx| {

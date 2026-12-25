@@ -1,5 +1,6 @@
 //! A single nonactivating desktop window, independent of the clipboard panel.
 mod motion;
+mod priority;
 
 use crate::{native::window as native_window, popup_geometry::EDGE_INSET, ui::Button, visual};
 use anyhow::{Context as _, Result, ensure};
@@ -14,12 +15,17 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use std::{cell::Cell, time::Duration};
+use priority::Priority;
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 // Requests originate on the GPUI thread, sometimes inside another window's
 // update. Reserve the generation synchronously, before scheduling any work.
 thread_local! {
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static PRIORITY: Cell<Priority> = const { Cell::new(Priority::Idle) };
     static VISIBLE: Cell<Option<WindowHandle<Popup>>> = const { Cell::new(None) };
 }
 
@@ -31,6 +37,7 @@ fn next_generation() -> u64 {
 
 pub(super) fn dismiss(cx: &App) {
     next_generation();
+    PRIORITY.set(Priority::Idle);
     if let Some(handle) = VISIBLE.take() {
         cx.spawn(async move |cx| close(handle, cx)).detach();
     }
@@ -41,12 +48,17 @@ fn close(handle: WindowHandle<Popup>, cx: &mut AsyncApp) {
 }
 
 pub(super) fn show(
+    notice: super::Notice,
     title: &'static str,
     message: String,
     preference: NotificationPreference,
     cx: &App,
 ) {
+    if !PRIORITY.get().allows(notice, Instant::now()) {
+        return;
+    }
     let generation = next_generation();
+    PRIORITY.set(Priority::opening(notice, generation));
     let display = cx.active_display().or_else(|| cx.primary_display());
     cx.spawn(async move |cx| {
         if generation != GENERATION.get() {
@@ -67,6 +79,7 @@ pub(super) fn show(
             if let Some(handle) = VISIBLE.take() {
                 close(handle, cx);
             }
+            PRIORITY.set(PRIORITY.get().closed(generation));
             tracing::warn!(%error, "Desktop popup failed; using system notification");
             cx.background_executor()
                 .spawn(async move {
@@ -452,7 +465,10 @@ impl Render for Popup {
                     .px(px(0.))
                     .flex_none()
                     .label("×")
-                    .on_click(cx.listener(|_, _, window, _| {
+                    .on_click(cx.listener(|popup, _, window, _| {
+                        if let Some(playback) = &popup.playback {
+                            PRIORITY.set(PRIORITY.get().closed(playback.generation));
+                        }
                         window.remove_window();
                     })),
             )

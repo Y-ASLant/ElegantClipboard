@@ -147,6 +147,34 @@ impl ClipboardView {
         (label.into(), Some(count))
     }
 
+    fn render_capture_paused(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .gap(px(visual::SPACE_2))
+            .px(px(PAGE_PADDING))
+            .pb(px(visual::SPACE_2))
+            .child(
+                Alert::warning(
+                    "capture-paused",
+                    tr(self.language, "已暂停采集", "Capture paused"),
+                )
+                .xsmall()
+                .banner()
+                .rounded(cx.theme().radius)
+                .flex_1()
+                .min_w_0(),
+            )
+            .child(
+                Button::new("resume-capture")
+                    .primary()
+                    .small()
+                    .label(tr(self.language, "恢复采集", "Resume"))
+                    .accessibility_label(tr(self.language, "恢复采集", "Resume capture"))
+                    .loading(self.pause_pending)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_capture_paused(false, cx))),
+            )
+    }
+
     fn paste_mode_labels(&self, window: &Window) -> (SharedString, SharedString) {
         if self.todos_open {
             let label: SharedString = tr(self.language, "待办", "TODO").into();
@@ -211,6 +239,13 @@ impl Render for ClipboardView {
                     .flex_1()
                     .min_h_0()
                     .child(self.render_content(window, cx)),
+            )
+            .when(
+                self.monitoring
+                    && self.paused
+                    && !self.onboarding_visible()
+                    && !self.legacy_migration_visible(),
+                |panel| panel.child(self.render_capture_paused(cx)),
             )
     }
 }

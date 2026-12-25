@@ -217,13 +217,19 @@ pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
         }
         Command::SetFavorite { id, favorite } => {
             if !worker.history.set_favorite(id, favorite)? {
+                if favorite {
+                    return worker.send_event(Event::AlreadyFavorite);
+                }
                 return Ok(());
             }
             worker.send_event(Event::FavoriteChanged(favorite))?;
         }
         Command::TogglePin { id, favorite_only } => {
             let pinned = worker.history.toggle_pin(id, favorite_only)?;
-            worker.send_event(Event::PinChanged(pinned))?;
+            worker.send_event(Event::PinChanged {
+                pinned,
+                favorite_only,
+            })?;
         }
         Command::BumpToTop(id) => {
             worker.history.bump_to_top(id)?;

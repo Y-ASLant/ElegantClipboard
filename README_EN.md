@@ -15,7 +15,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 | Task | How |
 | --- | --- |
 | Filter by source | Click an app icon or name on a card, or use the filter button inside the search bar. Click `×` to clear. Reopening history resets the source filter. |
-| Paste multiple entries | Merge the selection or start sequence paste. Press `Ctrl+Shift+G` to send the next entry in selection order. |
+| Paste multiple entries | Merge copies or pastes in list order. Sequence paste follows the numbers on the selected cards. Press `Ctrl+Shift+G` for the next entry. |
 | Drag out | Plain-text selections merge in list order. Mixed selections export separately. Hold `Ctrl` when starting the drag to export files only, with a separate `.txt` for each plain-text entry. |
 | Process text | Right-click to change case, convert to camelCase, or slugify without editing the original. Enable translation to see results under the card. |
 | Tasks | Write Markdown, add images, and set reminders. Drag a task out of the panel to create a desktop note. |
@@ -23,7 +23,7 @@ Press `Alt+C` in the target app, type to search, select with `↑` / `↓`, and 
 
 ## Data and privacy
 
-- Pause capture from the tray or filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
+- Pause capture from the tray and click **Resume** at the bottom of the history panel to resume. Filter content types and source apps in **Settings → Capture**. File entries store paths, not copies. History cannot recover a moved or deleted file.
 - **Back up before upgrading.** Importing a 1.2.10 ZIP or restoring a newer backup under **Settings → Storage** replaces history and media in the current save location and restarts the app.
 - [WebDAV sync](docs/README.md#webdav-安全) requires HTTPS by default and uses a separate encryption passphrase. Upload replaces the remote snapshot. Download merges it into local history. Settings sync is opt-in and excludes login passwords, translation API keys, and proxy credentials.
 - **1.x is no longer maintained.** If you synced with a legacy or unencrypted preview client, stop those clients, rotate affected passwords and API keys, and clean server plaintext data following the [migration steps](docs/README.md#旧版同步迁移).

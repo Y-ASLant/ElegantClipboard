@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{tag::Tag, tooltip::Tooltip};
 
 /// Keep whole fields, in priority order. Only the first (a warning or time)
 /// may itself need an ellipsis. These separators belong to row_summary, never
@@ -47,31 +47,42 @@ impl HistoryCardSnapshot {
         surface: CardSurface<'_>,
         cx: &App,
     ) -> Div {
-        let (window, action_width, actions, source_filter, drop_hint) = match surface {
+        let (window, action_width, actions, source_filter, order, drop_hint) = match surface {
             CardSurface::History {
                 window,
                 action_width,
                 actions,
                 source_filter,
+                selection_order,
                 ..
-            } => (Some(window), action_width, actions, source_filter, None),
-            CardSurface::Drag(hint) => (None, px(0.), None, None, hint),
-            CardSurface::Sample => (None, px(0.), None, None, None),
+            } => (
+                Some(window),
+                action_width,
+                actions,
+                source_filter,
+                selection_order,
+                None,
+            ),
+            CardSurface::Drag(hint) => (None, px(0.), None, None, None, hint),
+            CardSurface::Sample => (None, px(0.), None, None, None, None),
         };
         let gap = px(visual::SPACE_2);
         let font = px(visual::TEXT_SMALL);
         let mut available = width.unwrap_or_default();
         let compact_preview = window.is_none() && width.is_some_and(|width| width < px(200.));
-        let number = (self.display.show_card_number && !compact_preview)
-            .then(|| SharedString::from((self.card_index + 1).to_string()))
+        let number = order
+            .or_else(|| {
+                (self.display.show_card_number && !compact_preview).then_some(self.card_index + 1)
+            })
+            .map(|n| SharedString::from(n.to_string()))
             .filter(|number| {
                 let Some(window) = window else { return true };
                 let text = visual::toolbar_text_width(number.clone(), font, window, cx).ceil();
                 let chip = (text + px(2. * visual::SPACE_1)).max(px(visual::SPACE_6));
-                if !number_fits(summary_space(available, action_width), chip) {
+                if order.is_none() && !number_fits(summary_space(available, action_width), chip) {
                     return false;
                 }
-                available -= gap + chip;
+                available = (available - gap - chip).max(px(0.));
                 true
             });
         let summary = drop_hint.map_or_else(|| self.summary.clone(), SharedString::from);
@@ -146,19 +157,43 @@ impl HistoryCardSnapshot {
             })
             .children(source)
             .when_some(number, |footer, number| {
+                let primary = cx.theme().primary;
+                let tag = if order.is_some() {
+                    Tag::primary()
+                } else {
+                    Tag::custom(primary.opacity(0.12), primary, primary)
+                };
+                let tag = tag
+                    .small()
+                    .rounded_full()
+                    .border_0()
+                    .flex_none()
+                    .min_w(px(visual::SPACE_6))
+                    .h(px(visual::SPACE_4))
+                    .px(px(visual::SPACE_1))
+                    .py_0()
+                    .text_size(font)
+                    .justify_center()
+                    .child(number);
+                let Some(order) = order else {
+                    return footer.child(tag);
+                };
+                let hint = tr(
+                    self.language,
+                    "序列粘贴按勾选序号，合并按列表顺序",
+                    "Sequence paste follows these numbers. Merge follows list order.",
+                );
+                let label = match self.language {
+                    LanguagePreference::Chinese => format!("勾选顺序：第 {order} 项"),
+                    LanguagePreference::English => format!("Selection order: {order}"),
+                };
                 footer.child(
                     div()
+                        .id(("selection-order", self.card_index))
                         .flex_none()
-                        .min_w(px(visual::SPACE_6))
-                        .h(px(visual::SPACE_4))
-                        .px(px(visual::SPACE_1))
-                        .rounded_full()
-                        .bg(cx.theme().primary.opacity(0.12))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(cx.theme().primary)
-                        .child(number),
+                        .aria_label(label)
+                        .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
+                        .child(tag),
                 )
             })
     }

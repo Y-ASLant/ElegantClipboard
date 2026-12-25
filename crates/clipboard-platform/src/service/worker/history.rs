@@ -142,7 +142,10 @@ impl Worker {
             };
         let result = result.and_then(|pin_change| {
             if let Some(pinned) = pin_change {
-                self.send_event(Event::PinChanged(pinned))?;
+                self.send_event(Event::PinChanged {
+                    pinned,
+                    favorite_only,
+                })?;
             }
             self.snapshot()
                 .context("顺序已保存，但列表刷新失败，请重启应用后查看")

@@ -219,6 +219,16 @@ fn history_empty_state(
             ContentCategory::Image => (IconName::Image, "还没有图片记录", "No image items yet."),
             ContentCategory::Url => (IconName::Link, "还没有链接记录", "No link items yet."),
             ContentCategory::Other => (IconName::File, "还没有其他类型记录", "No other items yet."),
+            _ if !view.monitoring => (
+                IconName::Clipboard,
+                "未启用剪贴板监听",
+                "Clipboard monitoring is disabled.",
+            ),
+            _ if view.paused => (
+                IconName::Clipboard,
+                "暂停采集期间复制的内容不会保存",
+                "Items copied while paused are not saved.",
+            ),
             _ => (
                 IconName::Clipboard,
                 "复制一段文本，它会出现在这里",

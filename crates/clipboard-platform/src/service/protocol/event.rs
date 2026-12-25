@@ -52,7 +52,11 @@ pub enum Event {
     },
     Status(String),
     FavoriteChanged(bool),
-    PinChanged(bool),
+    AlreadyFavorite,
+    PinChanged {
+        pinned: bool,
+        favorite_only: bool,
+    },
     ClipboardCaptured,
     Copied {
         id: i64,

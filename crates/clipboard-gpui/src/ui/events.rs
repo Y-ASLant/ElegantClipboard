@@ -120,13 +120,22 @@ impl ClipboardView {
                 Notice::Activity.show_desktop_notice(message, cx);
                 false
             }
-            Event::PinChanged(pinned) => {
-                let message = if pinned {
-                    tr(self.language, "已置顶", "Pinned")
-                } else {
-                    tr(self.language, "已取消置顶", "Unpinned")
+            Event::AlreadyFavorite => {
+                Notice::Activity
+                    .show_desktop_notice(tr(self.language, "已收藏", "Already in favorites"), cx);
+                false
+            }
+            Event::PinChanged {
+                pinned,
+                favorite_only,
+            } => {
+                let (zh, en) = match (favorite_only, pinned) {
+                    (false, true) => ("已在「全部」中置顶", "Pinned in All"),
+                    (false, false) => ("已在「全部」中取消置顶", "Unpinned in All"),
+                    (true, true) => ("已在「收藏」中置顶", "Pinned in Favorites"),
+                    (true, false) => ("已在「收藏」中取消置顶", "Unpinned in Favorites"),
                 };
-                Notice::Activity.show_desktop_notice(message, cx);
+                Notice::Activity.show_desktop_notice(tr(self.language, zh, en), cx);
                 false
             }
             Event::ClipboardCaptured => {

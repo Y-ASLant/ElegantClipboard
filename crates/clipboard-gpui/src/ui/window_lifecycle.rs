@@ -84,6 +84,17 @@ impl ClipboardView {
         }
     }
 
+    pub(super) fn set_capture_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if self.monitoring
+            && !self.pause_pending
+            && self.paused != paused
+            && self.send(Command::Pause(paused), cx)
+        {
+            self.pause_pending = true;
+            cx.notify();
+        }
+    }
+
     /// 托盘命令事件循环（从 view_init 拆分）。
     pub(super) fn spawn_tray_events(
         receiver: async_channel::Receiver<TrayCommand>,
@@ -110,15 +121,7 @@ impl ClipboardView {
                                 cx.notify();
                             }
                         }
-                        TrayCommand::TogglePause => {
-                            if this.monitoring
-                                && !this.pause_pending
-                                && this.send(Command::Pause(!this.paused), cx)
-                            {
-                                this.pause_pending = true;
-                                cx.notify();
-                            }
-                        }
+                        TrayCommand::TogglePause => this.set_capture_paused(!this.paused, cx),
                         TrayCommand::ToggleShortcuts => {
                             this.set_global_shortcuts_enabled(!this.global_shortcuts.value, cx);
                         }

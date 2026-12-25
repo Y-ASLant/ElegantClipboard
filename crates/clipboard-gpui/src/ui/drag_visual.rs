@@ -247,6 +247,7 @@ pub(super) enum CardSurface<'a> {
         background: Hsla,
         border: Hsla,
         translated: bool,
+        selection_order: Option<usize>,
         window: &'a Window,
         action_width: Pixels,
         actions: Option<AnyElement>,
@@ -490,11 +491,7 @@ impl HistoryDrag {
 
     pub(super) fn render_card(&self, cx: &App) -> AnyElement {
         // The preview can cover the strip, so keep its release hint visible here.
-        let drop_hint = self
-            .favorite_drop
-            .hovered
-            .get()
-            .then(|| favorite_drop::release_hint(self.card.language, self.favorite_only));
+        let drop_hint = self.favorite_drop.preview_hint(self.card.language);
         let dimensions = self.size();
         let density = self.card.display.card_density;
         let width = visual::history_body_width(dimensions.width, density);

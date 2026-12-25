@@ -69,7 +69,8 @@ impl ClipboardView {
         );
         let focused = self.history.selected == Some(id);
         let selected = focused && !self.batch_mode;
-        let marked = self.selected_ids.contains(&id);
+        let selection_order = self.selected_ids.get_index_of(&id).map(|index| index + 1);
+        let marked = selection_order.is_some();
         let note = card_note::note_title(item);
         let search = self.row_search.as_ref();
         let card = drag_visual::HistoryCardSnapshot {
@@ -92,7 +93,10 @@ impl ClipboardView {
                 .as_deref()
                 .filter(|_| self.display.value.show_source_app)
                 .map(|path| path.to_owned().into()),
-            display: self.display.value,
+            display: DisplayPreference {
+                show_card_number: self.display.value.show_card_number && !self.batch_mode,
+                ..self.display.value
+            },
             language: self.language,
             summary: summary.into(),
             title: drag_visual::CardText::searched(measured.title.clone(), search, cx),
@@ -238,6 +242,7 @@ impl ClipboardView {
                     background,
                     border,
                     translated: inline_translation.is_some(),
+                    selection_order,
                     window,
                     action_width,
                     actions,
@@ -307,6 +312,7 @@ impl ClipboardView {
             .when(drag_enabled, |row| {
                 #[cfg(target_os = "linux")]
                 let payload_owner = entity.clone();
+                let favorite = item.is_favorite;
                 let drag = HistoryDrag {
                     id,
                     batch_count: if self.batch_mode {
@@ -347,6 +353,7 @@ impl ClipboardView {
                         preview.set_export_hint(files_only);
                         entity.update(cx, |this, cx| {
                             this.history_press = None;
+                            this.favorite_drop.begin(drag.favorite_only, favorite);
                             this.close_hover_preview("card_drag_started", cx);
                             this.history.selected = Some(drag.id);
                             this.drop_target = None;
