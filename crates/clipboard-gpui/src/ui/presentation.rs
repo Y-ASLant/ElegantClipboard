@@ -425,8 +425,6 @@ pub(super) fn localize_service_message(language: LanguagePreference, message: St
         }
         "已在资源管理器中定位" => "Located in file manager".into(),
         "已打开数据目录" => "Data folder opened".into(),
-        "已添加到收藏" => "Added to favorites".into(),
-        "已取消收藏" => "Removed from favorites".into(),
         "富文本格式未写回，已按纯文本复制" => {
             "Rich-text formatting could not be restored; copied as plain text".into()
         }

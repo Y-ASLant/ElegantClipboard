@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 use rusqlite::params;
 
 /// Move relative to a stable ID, including records outside the loaded/search window.
+/// Return the new pin state only when the move crosses the pinned boundary.
 pub fn move_item(
     db: &Database,
     from: i64,
@@ -10,7 +11,7 @@ pub fn move_item(
     after: bool,
     favorites: bool,
     group_id: Option<i64>,
-) -> Result<()> {
+) -> Result<Option<bool>> {
     let connection = db.write_connection();
     let mut connection = connection.lock();
     let tx = connection.transaction()?;
@@ -44,12 +45,13 @@ pub fn move_item(
         bail!("目标记录已不存在或已不属于当前视图");
     };
     if from == to {
-        return Ok(());
+        return Ok(None);
     }
-    if source_pinned != target_pinned {
+    let pin_change = (source_pinned != target_pinned).then_some(target_pinned);
+    if let Some(pinned) = pin_change {
         tx.execute(
             &format!("UPDATE clipboard_items SET {pin_column} = ?1 WHERE id = ?2"),
-            params![target_pinned, from],
+            params![pinned, from],
         )?;
     }
     rows.retain(|(id, is_pinned)| *is_pinned == target_pinned && *id != from);
@@ -64,7 +66,7 @@ pub fn move_item(
         }
     }
     tx.commit()?;
-    Ok(())
+    Ok(pin_change)
 }
 
 #[cfg(test)]
@@ -120,7 +122,7 @@ mod tests {
         let b = history.capture("hidden b")?.unwrap();
         let c = history.capture("match c")?.unwrap();
         let d = history.capture("match d")?.unwrap();
-        history.reorder(a, d, false, false)?;
+        assert_eq!(history.reorder(a, d, false, false)?, None);
         let ids = |h: &History, favorites| -> Result<Vec<i64>> {
             Ok(h.list("", PAGE_SIZE, favorites)?
                 .iter()
@@ -165,7 +167,7 @@ mod tests {
         }
         history.toggle_pin(pinned, true)?;
 
-        history.reorder(first, pinned, false, true)?;
+        assert_eq!(history.reorder(first, pinned, false, true)?, Some(true));
         let favorites = history.list("", PAGE_SIZE, true)?;
         assert_eq!(
             favorites.iter().map(|item| item.id).collect::<Vec<_>>(),
@@ -175,7 +177,7 @@ mod tests {
         assert!(moved.is_favorite_pinned);
         assert!(!moved.is_pinned);
 
-        history.reorder(pinned, second, true, true)?;
+        assert_eq!(history.reorder(pinned, second, true, true)?, Some(false));
         let moved = history.item(pinned)?;
         assert!(!moved.is_favorite_pinned);
         assert!(moved.is_pinned);

@@ -111,6 +111,33 @@ impl ClipboardView {
                     true
                 }
             },
+            Event::FavoriteChanged(favorite) => {
+                let message = if favorite {
+                    tr(self.language, "已添加到收藏", "Added to favorites")
+                } else {
+                    tr(self.language, "已取消收藏", "Removed from favorites")
+                };
+                Notice::Activity.show_desktop_notice(message, cx);
+                false
+            }
+            Event::AlreadyFavorite => {
+                Notice::Activity
+                    .show_desktop_notice(tr(self.language, "已收藏", "Already in favorites"), cx);
+                false
+            }
+            Event::PinChanged {
+                pinned,
+                favorite_only,
+            } => {
+                let (zh, en) = match (favorite_only, pinned) {
+                    (false, true) => ("已在「全部」中置顶", "Pinned in All"),
+                    (false, false) => ("已在「全部」中取消置顶", "Unpinned in All"),
+                    (true, true) => ("已在「收藏」中置顶", "Pinned in Favorites"),
+                    (true, false) => ("已在「收藏」中取消置顶", "Unpinned in Favorites"),
+                };
+                Notice::Activity.show_desktop_notice(tr(self.language, zh, en), cx);
+                false
+            }
             Event::ClipboardCaptured => {
                 Notice::Copy.show_desktop_notice(
                     tr(
@@ -601,8 +628,6 @@ fn visible_completion(message: &str) -> bool {
     message == "已打开数据目录"
         || message == "已在资源管理器中定位"
         || message.starts_with("已在资源管理器中定位第一项，共")
-        || message == "已添加到收藏"
-        || message == "已取消收藏"
 }
 
 /// `None`：界面已经能看到结果，不发通知。`Some(true)`：只完成一部分，按失败通知。
@@ -618,16 +643,14 @@ fn status_feedback(message: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{status_feedback, visible_completion};
+    use super::status_feedback;
 
     #[test]
-    fn partial_format_status_notifies_as_an_error_and_visible_favorites_stay_quiet() {
+    fn partial_format_status_notifies_as_an_error_and_opening_a_folder_stays_quiet() {
         assert_eq!(
             status_feedback("部分原生格式未保存：Foo（太大）"),
             Some(true)
         );
-        assert!(visible_completion("已添加到收藏"));
-        assert_eq!(status_feedback("已取消收藏"), None);
         assert_eq!(status_feedback("已打开数据目录"), None);
         assert_eq!(status_feedback("其他状态"), Some(false));
     }

@@ -393,7 +393,8 @@ mod tests {
     #[test]
     fn published_gpui_upgrade_keeps_notes_pins_and_native_data() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("beta8.db");
+        // macOS 的 /var 是符号链接；与旧库检查入口一样，先解析目录再用 NOFOLLOW 打开文件。
+        let path = dir.path().canonicalize()?.join("beta8.db");
         let conn = Connection::open(&path)?;
         conn.execute_batch(crate::database::V2_BETA_8_SCHEMA)?;
         conn.execute_batch(

@@ -1,6 +1,10 @@
 use super::capture::WatchHandler;
-use anyhow::{Result, anyhow};
-use clipboard_rs::{ClipboardWatcher, ClipboardWatcherContext, WatcherShutdown};
+use anyhow::Result;
+use clipboard_rs::WatcherShutdown;
+#[cfg(not(target_os = "macos"))]
+use clipboard_rs::{ClipboardWatcher, ClipboardWatcherContext};
+#[cfg(unix)]
+use std::time::Duration;
 use std::{
     sync::{
         Arc,
@@ -9,6 +13,22 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+#[cfg(target_os = "macos")]
+pub(super) fn start(
+    handler: WatchHandler,
+    stop: Arc<AtomicBool>,
+) -> Result<(Option<WatcherShutdown>, JoinHandle<()>)> {
+    // clipboard-rs treats the first change after zero as initialization. Take the
+    // baseline before spawning instead, even when the pasteboard is empty.
+    {
+        let mut state = super::capture::lock_capture_state(&handler.state)?;
+        let initial = crate::sequence::current_sequence(&handler.clipboard)?;
+        state.set_baseline(initial, false);
+    }
+    start_polling(handler, stop, Duration::from_millis(150))
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(super) fn start(
     mut handler: WatchHandler,
     stop: Arc<AtomicBool>,
@@ -18,11 +38,12 @@ pub(super) fn start(
         &handler.clipboard,
         clipboard_rs::ClipboardContext::Wayland(_)
     ) {
-        return start_wayland(handler, stop).map(|worker| (None, worker));
+        // clipboard-rs compares only MIME names and plain text on Wayland.
+        return start_polling(handler, stop, Duration::from_millis(250));
     }
     handler.startup_sequence = Some(crate::sequence::current_sequence(&handler.clipboard)?);
-    let mut watcher =
-        ClipboardWatcherContext::new().map_err(|error| anyhow!("初始化监听失败：{error}"))?;
+    let mut watcher = ClipboardWatcherContext::new()
+        .map_err(|error| anyhow::anyhow!("初始化监听失败：{error}"))?;
     #[cfg(target_os = "linux")]
     if crate::linux::x11::wayland_session()
         && !matches!(&watcher, ClipboardWatcherContext::Wayland(_))
@@ -45,27 +66,27 @@ pub(super) fn start(
     Ok((Some(shutdown), worker))
 }
 
-#[cfg(target_os = "linux")]
-fn start_wayland(mut handler: WatchHandler, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
-    let mut last_error = None;
-    // clipboard-rs' Wayland watcher compares only MIME names and plain text, which
-    // misses repeated image/file/RTF copies. CaptureState compares every offered payload.
-    Ok(thread::Builder::new()
+#[cfg(unix)]
+fn start_polling(
+    handler: WatchHandler,
+    stop: Arc<AtomicBool>,
+    interval: Duration,
+) -> Result<(Option<WatcherShutdown>, JoinHandle<()>)> {
+    let worker = thread::Builder::new()
         .name("clipboard-watcher".into())
         .spawn(move || {
+            let mut last_error = None;
             while !stop.load(Ordering::Acquire) {
-                match handler.read_change() {
-                    Ok(()) => last_error = None,
-                    Err(error) => {
-                        let error = error.to_string();
-                        if last_error.as_ref() != Some(&error) {
-                            handler.feedback.error(error.clone());
-                            last_error = Some(error);
-                        }
-                    }
+                let error = handler.read_change().err().map(|err| err.to_string());
+                if let Some(message) = &error
+                    && error != last_error
+                {
+                    handler.feedback.error(message.clone());
                 }
+                last_error = error;
                 handler.feedback.flush(&handler.events);
-                thread::sleep(std::time::Duration::from_millis(250));
+                thread::sleep(interval);
             }
-        })?)
+        })?;
+    Ok((None, worker))
 }

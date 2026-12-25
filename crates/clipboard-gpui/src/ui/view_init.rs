@@ -537,6 +537,7 @@ impl ClipboardView {
             drag_deleted_ids: HashSet::new(),
             drag_viewport: Rc::new(Cell::new(None)),
             favorite_drop: Rc::new(FavoriteDropZone::default()),
+            history_press: None,
             history_drag_uses_gpui: false,
             drag_release_pending: false,
             drag_token: 0,

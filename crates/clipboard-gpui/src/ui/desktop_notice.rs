@@ -67,7 +67,7 @@ impl Notice {
             _ => "ElegantClipboard",
         };
         if settings.style != NotificationStyle::System {
-            desktop_popup::show(title, message, settings, cx);
+            desktop_popup::show(self, title, message, settings, cx);
             return;
         }
         cx.background_executor()

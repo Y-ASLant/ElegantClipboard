@@ -253,7 +253,7 @@ fn restore(
     if copied.checked_add(1) != Some(cleared) || change_count(board) != cleared {
         return Err(SelectionChanged);
     }
-    state.ignored_sequence = cleared as u32;
+    state.record_write(cleared as u32, false);
     if !saved.is_empty() {
         let written: bool = unsafe { msg_send![board, writeObjects: saved] };
         if !written {

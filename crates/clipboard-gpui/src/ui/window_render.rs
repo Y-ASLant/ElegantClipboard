@@ -227,6 +227,7 @@ fn pointer_press_layer(cx: &mut Context<ClipboardView>) -> impl IntoElement {
                 }
                 let _ = owner.update(cx, |this, cx| {
                     if event.button == MouseButton::Left {
+                        this.history_press = None;
                         if this.onboarding_visible() {
                             this.cancel_onboarding_drag(window, cx);
                         } else {

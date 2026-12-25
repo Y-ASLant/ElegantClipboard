@@ -35,6 +35,11 @@ impl ClipboardView {
             .flex()
             .flex_col()
             .size_full()
+            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.release_history_press(event.position, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &DismissOrHide, window, cx| {
                 this.dismiss_or_hide(window, cx);
             }))
@@ -81,14 +86,49 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let size = gpui_kit::component::Size::Medium;
+        let paused = self.monitoring && self.paused;
+        // The larger hit target borrows padding on both sides of the search icon.
+        // Exclude it from both the native activation region and the focus listener.
+        let prefix_inset = if paused {
+            size.input_px() + px(visual::BORDER_WIDTH + visual::ICON_SIZE + visual::SPACE_1)
+        } else {
+            px(0.)
+        };
         let search = Input::new(&self.search)
             .accessibility_id("history-search")
             .aria_label(self.search.read(cx).presentation().placeholder().clone())
-            .with_size(gpui_kit::component::Size::Medium)
+            .with_size(size)
             .text_size(visual::FILTER_LABEL_SIZE)
             .rounded(cx.theme().radius)
             .cleanable(true)
-            .prefix(Icon::new(IconName::Search).size(px(visual::ICON_SIZE)))
+            .map(|input| {
+                if !paused {
+                    return input.prefix(Icon::new(IconName::Search).size(px(visual::ICON_SIZE)));
+                }
+                let hint = tr(
+                    self.language,
+                    "采集已暂停，点击恢复",
+                    "Capture paused. Click to resume.",
+                );
+                input.prefix(
+                    Button::new("resume-capture")
+                        .ghost()
+                        .with_size(px(visual::ICON_SIZE + 2. * visual::SPACE_1))
+                        .mx(-px(visual::SPACE_1))
+                        .p_0()
+                        .icon(Icon::new(gpui_kit::assets::IconName::CirclePause))
+                        .text_color(cx.theme().link)
+                        .tooltip(hint)
+                        .tooltip_placement(gpui_kit::component::Placement::Bottom)
+                        .accessibility_label(hint)
+                        .loading(self.pause_pending)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.set_capture_paused(false, cx);
+                        })),
+                )
+            })
             .suffix(self.render_search_status(window, cx));
         div()
             .flex()
@@ -112,8 +152,10 @@ impl ClipboardView {
                             ))
                             .when(cfg!(windows), |container| {
                                 container.capture_any_mouse_down(cx.listener(
-                                    |_, event: &MouseDownEvent, window, cx| {
-                                        if event.button == MouseButton::Left {
+                                    move |_, event: &MouseDownEvent, window, cx| {
+                                        if event.button == MouseButton::Left
+                                            && event.position.x >= px(PAGE_PADDING) + prefix_inset
+                                        {
                                             // Preserve Kit's own caret placement, even when it
                                             // consumes the press before the bubble phase.
                                             cx.defer_in(window, |this, window, cx| {
@@ -129,8 +171,10 @@ impl ClipboardView {
                             .when(!cfg!(windows), |container| {
                                 container.on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                                        if !this.source_picker.is_open() {
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        if event.position.x >= px(PAGE_PADDING) + prefix_inset
+                                            && !this.source_picker.is_open()
+                                        {
                                             this.focus_search_for_input(window, cx);
                                         }
                                     }),
@@ -156,7 +200,8 @@ impl ClipboardView {
                                     |_, _, _, _| {},
                                 )
                                 .absolute()
-                                .inset_0(),
+                                .inset_0()
+                                .left(prefix_inset),
                             ),
                     ),
             )
@@ -203,7 +248,7 @@ impl ClipboardView {
         if !self.todos_open && self.favorite_history_drag_active(cx) {
             return self
                 .favorite_drop
-                .strip(self.language, self.history.favorite_only(), cx)
+                .strip(self.language, cx)
                 .on_drop(cx.listener(|this, drag: &HistoryDrag, window, cx| {
                     if this.external_drag.is_none() {
                         this.drop_history_favorite_at(drag, window.mouse_position(), cx);
@@ -223,7 +268,11 @@ impl ClipboardView {
 
         let (group_width, group) = self.render_group_select(window, cx);
         let category_width = available - group_width - px(visual::SPACE_2);
-        row.child(self.render_category_filter(category_width, window, cx))
+        // Quick drops can finish before the replacement strip's first prepaint.
+        let zone = self.favorite_drop.clone();
+        row.relative()
+            .on_prepaint(move |bounds, window, _| zone.measure(bounds, window))
+            .child(self.render_category_filter(category_width, window, cx))
             .child(div().w(group_width).flex_none().child(group))
     }
 
@@ -242,11 +291,31 @@ impl ClipboardView {
             && self.paste_state.target().is_some()
             && self._tray.is_some()
             && !sequence_hotkey_off;
-        let merge_label = if self.paste_state.target().is_some() && self._tray.is_some() {
-            tr(self.language, "合并粘贴", "Merge paste")
-        } else {
-            tr(self.language, "合并复制", "Merge copy")
-        };
+        let (merge_label, merge_hint) =
+            if self.paste_state.target().is_some() && self._tray.is_some() {
+                (
+                    tr(self.language, "合并粘贴", "Merge paste"),
+                    tr(
+                        self.language,
+                        "按列表顺序合并粘贴",
+                        "Merge and paste in list order",
+                    ),
+                )
+            } else {
+                (
+                    tr(self.language, "合并复制", "Merge copy"),
+                    tr(
+                        self.language,
+                        "按列表顺序合并复制",
+                        "Merge and copy in list order",
+                    ),
+                )
+            };
+        let sequence_order = tr(
+            self.language,
+            "按勾选序号依次粘贴",
+            "Paste in numbered selection order",
+        );
         let sequence_hint = if !listening {
             tr(
                 self.language,
@@ -260,7 +329,7 @@ impl ClipboardView {
                 "Set an advance hotkey in Shortcuts to use sequence paste",
             )
         } else {
-            tr(self.language, "序列粘贴", "Sequence paste")
+            sequence_order
         };
         let sequence_status = self.paste_state.sequence_remaining().map(|remaining| {
             if self.language == LanguagePreference::English {
@@ -316,7 +385,8 @@ impl ClipboardView {
             .child(
                 button("batch-merge", merge_label)
                     .flex_shrink_1()
-                    .tooltip(merge_label)
+                    .accessibility_label(merge_hint)
+                    .tooltip(merge_hint)
                     .disabled(!can_merge_or_sequence)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.merge_selected(window, cx);
@@ -326,6 +396,7 @@ impl ClipboardView {
                 row.child(
                     button("batch-sequence", tr(self.language, "序列粘贴", "Sequence"))
                         .flex_shrink_1()
+                        .accessibility_label(sequence_order)
                         .tooltip(sequence_hint)
                         .disabled(!sequence_ready)
                         .on_click(cx.listener(|this, _, window, cx| {

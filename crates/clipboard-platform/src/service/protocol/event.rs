@@ -51,6 +51,12 @@ pub enum Event {
         result: Result<Vec<clipboard_core::HistorySource>, String>,
     },
     Status(String),
+    FavoriteChanged(bool),
+    AlreadyFavorite,
+    PinChanged {
+        pinned: bool,
+        favorite_only: bool,
+    },
     ClipboardCaptured,
     Copied {
         id: i64,

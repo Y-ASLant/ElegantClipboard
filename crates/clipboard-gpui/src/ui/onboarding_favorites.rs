@@ -124,9 +124,7 @@ impl OnboardingFavorites {
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let language = self.sample.language;
         if self.dragging {
-            self.drop_zone
-                .strip(language, self.favorites_only, cx)
-                .into_any_element()
+            self.drop_zone.strip(language, cx).into_any_element()
         } else {
             TabBar::new("onboarding-favorite-tabs")
                 .w_full()
@@ -167,12 +165,13 @@ impl OnboardingFavorites {
             .on_drag(FavoriteSample, move |_, _, _, cx| {
                 let preview = owner.update(cx, |this, cx| {
                     this.dragging = true;
+                    this.drop_zone
+                        .begin(this.favorites_only, this.progress == Progress::Saved);
                     cx.notify();
                     FavoritePreview {
                         sample: this.sample.clone(),
                         dimensions: this.sample_size.get(),
                         zone: this.drop_zone.clone(),
-                        removing: this.favorites_only,
                     }
                 });
                 cx.new(|_| preview)
@@ -305,16 +304,11 @@ struct FavoritePreview {
     sample: Rc<HistoryCardSnapshot>,
     dimensions: gpui_kit::Size<Pixels>,
     zone: Rc<FavoriteDropZone>,
-    removing: bool,
 }
 
 impl Render for FavoritePreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let hint = self
-            .zone
-            .hovered
-            .get()
-            .then(|| favorite_drop::release_hint(self.sample.language, self.removing));
+        let hint = self.zone.preview_hint(self.sample.language);
         div()
             .w(self.dimensions.width)
             .h(self.dimensions.height)
