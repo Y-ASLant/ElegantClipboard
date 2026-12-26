@@ -1,6 +1,12 @@
 # 更新日志
 
-## 2.0.0 · Stable
+## 未发布
+
+- 修复 Windows 升级或卸载时未识别正在运行的 64 位程序、导致无法覆盖或删除文件的问题。只关闭目标安装目录中的实例；程序仍被占用时，可从托盘退出后重试。
+- 「更新内容」按版本和日期连续展示更新日志，有本机升级记录时标明升级前版本。当前版本的说明离线可读，刷新时保留阅读位置和文本选区。可用 `Page Up` / `Page Down` 翻页，`Home` / `End` 跳到首尾，`Esc` 关闭窗口。
+- 已是最新版时可直接重新检查。Windows 下载和安装按钮标明目标版本，下载失败后可直接重试，无需重新检查版本。
+
+## 2.0.0 · Stable · 2026-12-26
 
 相较于 1.2.10，ElegantClipboard 从 Windows 应用改为基于 Rust + GPUI 的原生桌面应用，支持 Windows、macOS 和 Linux，不再依赖 WebView2。新增按来源应用筛选、按勾选顺序粘贴、划词翻译和桌面便签，WebDAV 同步改为端到端加密。
 
@@ -66,3 +72,15 @@
 - **Windows**：提供 x64 安装包和 ZIP，不再单独提供 Windows ARM64 包。ZIP 需完整解压后运行 `ElegantClipboard.exe`。两种版本默认都将数据保存在 `%LOCALAPPDATA%\ElegantClipboard`，不再默认写入程序目录。卸载安装版会保留历史数据。
 - **macOS**：提供 DMG，拖入「应用程序」即可安装。应用使用临时签名，未经 Apple 公证。自动粘贴和划词翻译需授予辅助功能权限。默认数据目录为 `~/Library/Application Support/ElegantClipboard`。
 - **Linux**：提供 tar.gz、DEB 和 RPM。默认数据目录为 `$XDG_DATA_HOME/elegantclipboard`，未设置时为 `~/.local/share/elegantclipboard`。X11 自动粘贴需要 XTEST。Wayland 采集需要 data-control 协议，唤出和划词快捷键由桌面授权；只支持以文件形式拖出，不支持自动粘贴、来源应用识别或精确定位。
+
+## 1.2.10 · Stable · 2026-10-09
+
+### Windows 运行时与恢复
+
+- WebView2 更新不再触发应用重复重启，也不会阻止设置、翻译、预览和编辑窗口打开。修复渠道后缀导致的版本误判（[#160](https://github.com/Y-ASLant/ElegantClipboard/issues/160)、[#166](https://github.com/Y-ASLant/ElegantClipboard/issues/166)）。
+- 崩溃、连接断开或窗口就绪超时后仍可自动恢复。跨启动保留重试次数，最多自动恢复两次。
+
+### 搜索与设置
+
+- 清空搜索、重置窗口或切换筛选时取消过期的搜索请求。
+- WebDAV 和通用设置只保存实际变化的选项，避免重复应用开机启动和管理员启动设置。

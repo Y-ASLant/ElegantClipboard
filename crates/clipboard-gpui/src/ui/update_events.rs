@@ -10,7 +10,10 @@ pub(super) enum UpdateCheck {
         automatic: bool,
     },
     UpToDate,
-    Available(Arc<ReleaseInfo>),
+    Available {
+        release: Arc<ReleaseInfo>,
+        download_error: Option<String>,
+    },
     Downloading {
         task: Arc<DownloadTask>,
         downloaded: u64,
@@ -26,17 +29,39 @@ pub(super) enum UpdateCheck {
 
 pub(super) struct UpdateController {
     pub(super) state: UpdateCheck,
+    pub(super) history: Arc<[clipboard_platform::update::ReleaseNote]>,
     pub(super) window: Option<AnyWindowHandle>,
     pub(super) opening: bool,
+    pub(super) return_focus: Option<WeakFocusHandle>,
 }
 
 impl UpdateController {
     pub(super) fn new() -> Self {
         Self {
             state: UpdateCheck::Idle,
+            history: Arc::default(),
             window: None,
             opening: false,
+            return_focus: None,
         }
+    }
+
+    pub(super) fn fail(&mut self, message: String) {
+        self.state = match &self.state {
+            UpdateCheck::Downloading { task, .. } => UpdateCheck::Available {
+                release: Arc::clone(&task.release),
+                download_error: Some(message),
+            },
+            _ => UpdateCheck::Failed(message),
+        };
+    }
+
+    fn download_task(&self) -> Option<Arc<DownloadTask>> {
+        let UpdateCheck::Available { release, .. } = &self.state else {
+            return None;
+        };
+        release.setup_url.as_ref()?;
+        Some(Arc::new(DownloadTask::new(Arc::clone(release))))
     }
 
     fn apply_download(
@@ -129,14 +154,10 @@ impl ClipboardView {
     }
 
     pub(super) fn start_update_download(&mut self, cx: &mut Context<Self>) {
-        let UpdateCheck::Available(release) = &self.update_controller.state else {
+        let Some(task) = self.update_controller.download_task() else {
             return;
         };
-        if release.setup_url.is_none() {
-            return;
-        }
-        let total = release.download_size;
-        let task = Arc::new(DownloadTask::new(Arc::clone(release)));
+        let total = task.release.download_size;
         if self.send(Command::DownloadUpdate(Arc::clone(&task)), cx) {
             self.update_controller.state = UpdateCheck::Downloading {
                 task,
@@ -150,7 +171,10 @@ impl ClipboardView {
     pub(super) fn cancel_update_download(&mut self, cx: &mut Context<Self>) {
         if let UpdateCheck::Downloading { task, .. } = &self.update_controller.state {
             task.cancel();
-            self.update_controller.state = UpdateCheck::Available(Arc::clone(&task.release));
+            self.update_controller.state = UpdateCheck::Available {
+                release: Arc::clone(&task.release),
+                download_error: None,
+            };
             cx.notify();
         }
     }
@@ -192,15 +216,22 @@ impl ClipboardView {
             UpdateCheck::Checking { automatic: true }
         );
         match result {
-            Ok(UpdateStatus::Current) => self.update_controller.state = UpdateCheck::UpToDate,
-            Ok(UpdateStatus::Available(release)) => {
+            Ok(status) => {
+                self.update_controller.history = status.history;
+                let Some(release) = status.available else {
+                    self.update_controller.state = UpdateCheck::UpToDate;
+                    return true;
+                };
                 if self.update_controller.window.is_none() && !self.update_controller.opening {
                     Notice::Updates.show_desktop_notice(
                         tr(self.language, "发现新版本", "An update is available"),
                         cx,
                     );
                 }
-                self.update_controller.state = UpdateCheck::Available(Arc::new(release))
+                self.update_controller.state = UpdateCheck::Available {
+                    release: Arc::new(release),
+                    download_error: None,
+                };
             }
             Err(error) if automatic => {
                 tracing::warn!(%error, "Automatic update check failed");
@@ -265,7 +296,7 @@ impl ClipboardView {
             self.set_feedback_message(message.clone());
             self.is_error = true;
         }
-        self.update_controller.state = UpdateCheck::Failed(message);
+        self.update_controller.fail(message);
     }
 }
 
@@ -273,17 +304,55 @@ impl ClipboardView {
 mod tests {
     use super::{Arc, DownloadEvent, DownloadTask, ReleaseInfo, UpdateCheck, UpdateController};
 
-    #[test]
-    fn retry_ignores_queued_progress_and_failure_from_cancelled_attempt() {
-        let release = Arc::new(ReleaseInfo {
+    fn release() -> Arc<ReleaseInfo> {
+        Arc::new(ReleaseInfo {
             version: "2.0.1".into(),
             setup_url: Some("https://example.org/app-setup.exe".into()),
-            sha256_url: None,
-            notes_url: String::new(),
-            notes: String::new(),
-            published_at: String::new(),
+            sha256_url: Some("https://example.org/app-setup.exe.sha256".into()),
             download_size: 100,
-        });
+        })
+    }
+
+    #[test]
+    fn failed_download_retries_the_same_release_without_a_second_lookup() {
+        let task = Arc::new(DownloadTask::new(release()));
+        let mut controller = UpdateController {
+            state: UpdateCheck::Downloading {
+                task: Arc::clone(&task),
+                downloaded: 42,
+                total: 100,
+            },
+            ..UpdateController::new()
+        };
+        let error = controller
+            .apply_download(&task, DownloadEvent::Finished(Err("interrupted".into())))
+            .unwrap_err();
+        controller.fail(error);
+        let retry = controller.download_task().unwrap();
+        assert!(Arc::ptr_eq(&task.release, &retry.release));
+        assert!(!Arc::ptr_eq(&task, &retry));
+        assert!(matches!(
+            controller.state,
+            UpdateCheck::Available {
+                download_error: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(
+            controller.apply_download(
+                &task,
+                DownloadEvent::Progress {
+                    downloaded: 99,
+                    total: 100
+                }
+            ),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn retry_ignores_queued_progress_and_failure_from_cancelled_attempt() {
+        let release = release();
         let old = Arc::new(DownloadTask::new(Arc::clone(&release)));
         old.cancel();
         let retry = Arc::new(DownloadTask::new(release));

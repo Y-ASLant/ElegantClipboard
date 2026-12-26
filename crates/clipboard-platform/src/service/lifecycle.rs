@@ -43,6 +43,7 @@ pub struct Service {
     pub(super) events: async_channel::Sender<Event>,
     _instance_lock: File,
     pub data_dir: PathBuf,
+    pub previous_version: Option<String>,
     pub initial_data_warning: Option<String>,
     pub initial_legacy_migration: Option<LegacyMigrationStatus>,
     pub initial_preferences: PreferenceSnapshot,
@@ -150,6 +151,9 @@ impl Service {
             instance_signal: None,
             events: events.clone(),
             _instance_lock: instance_lock,
+            // Missing local upgrade metadata only hides the previous-version tag.
+            previous_version: crate::update::record_version(&data_dir, env!("CARGO_PKG_VERSION"))
+                .unwrap_or_default(),
             initial_data_warning,
             initial_legacy_migration,
             initial_preferences,

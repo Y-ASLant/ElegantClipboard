@@ -42,7 +42,7 @@ impl SettingsWindowView {
                 v_flex()
                     .w_full()
                     .gap_3()
-                    .child(about_hero(language, &owner, cx))
+                    .child(about_hero(language, &owner, window, cx))
                     .child(paired_columns([
                         about_card(
                             tr(language, "项目", "Project"),
@@ -128,13 +128,25 @@ impl SettingsWindowView {
     }
 }
 
-fn about_hero(language: LanguagePreference, owner: &WeakEntity<ClipboardView>, cx: &App) -> Div {
+fn about_hero(
+    language: LanguagePreference,
+    owner: &WeakEntity<ClipboardView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let label = match owner_state(owner, cx).map(|owner| &owner.update_controller.state) {
-        Some(UpdateCheck::Available(_)) => tr(language, "查看更新", "View update"),
-        Some(UpdateCheck::Downloading { .. }) => tr(language, "查看下载进度", "View download"),
-        Some(UpdateCheck::Ready { .. }) => tr(language, "更新已就绪", "Update ready"),
-        _ => tr(language, "检查更新", "Check for updates"),
+        Some(UpdateCheck::Available { .. } | UpdateCheck::Ready { .. }) => {
+            tr(language, "查看更新…", "View update…")
+        }
+        Some(UpdateCheck::Downloading { .. }) => tr(language, "查看下载进度…", "View download…"),
+        _ => tr(language, "检查更新…", "Check for updates…"),
     };
+    let trigger = window
+        .use_keyed_state("about-update-focus", cx, |_, cx| {
+            cx.focus_handle().tab_stop(true)
+        })
+        .read(cx)
+        .clone();
     let owner = owner.clone();
     h_flex()
         .w_full()
@@ -165,11 +177,13 @@ fn about_hero(language: LanguagePreference, owner: &WeakEntity<ClipboardView>, c
         )
         .child(
             Button::new("about-update-check")
+                .track_focus(&trigger)
                 .outline()
-                .h(px(visual::CONTROL_HEIGHT_COMPACT))
                 .label(label)
                 .on_click(move |_, window, cx| {
-                    let _ = owner.update(cx, |owner, cx| owner.show_update_window(window, cx));
+                    let _ = owner.update(cx, |owner, cx| {
+                        owner.show_update_window(window, Some(trigger.downgrade()), cx);
+                    });
                 }),
         )
 }

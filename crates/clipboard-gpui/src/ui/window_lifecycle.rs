@@ -62,7 +62,31 @@ impl ClipboardView {
     pub(super) fn release_satellite_window(&mut self, window_id: WindowId, cx: &mut Context<Self>) {
         let mut changed = clear_handle_if_id(&mut self.history_menu_window, window_id);
         changed |= clear_handle_if_id(&mut self.settings_window, window_id);
-        changed |= clear_handle_if_id(&mut self.update_controller.window, window_id);
+        if clear_handle_if_id(&mut self.update_controller.window, window_id) {
+            changed = true;
+            if let Some(trigger) = self.update_controller.return_focus.take()
+                && let Some(settings) = self.settings_window
+                && !self.exiting.get()
+            {
+                let owner = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let Some(owner) = owner.upgrade() else { return };
+                    let view = owner.read(cx);
+                    if view.update_controller.opening || view.update_controller.window.is_some() {
+                        return;
+                    }
+                    let _ = settings.update(cx, |_, window, cx| {
+                        if let Some(trigger) = trigger.upgrade()
+                            && !window.has_active_dialog(cx)
+                            && native_window::is_window_shown(window)
+                        {
+                            window.focus(&trigger, cx);
+                            native_window::activate_for_input(window);
+                        }
+                    });
+                });
+            }
+        }
         changed |= clear_handle_if_id(&mut self.hover_popup, window_id);
         if clear_handle_if_id(&mut self.translation.window, window_id) {
             self.translation.document = None;
@@ -129,7 +153,7 @@ impl ClipboardView {
                         TrayCommand::Settings => {
                             this.open_settings_window(SettingsPage::General, cx)
                         }
-                        TrayCommand::CheckUpdate => this.show_update_window(window, cx),
+                        TrayCommand::CheckUpdate => this.show_update_window(window, None, cx),
                         TrayCommand::Restart => this.restart_application(window, cx),
                         TrayCommand::Quit => this.request_app_exit(window, cx),
                     },

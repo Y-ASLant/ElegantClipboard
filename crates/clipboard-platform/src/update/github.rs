@@ -1,4 +1,4 @@
-use super::{ReleaseInfo, parse_version};
+use super::{GithubRelease, UpdateStatus, parse_version, update_status};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Local};
 use std::time::Duration;
@@ -65,7 +65,7 @@ pub(super) fn api_error(status: u16, headers: &HeaderMap) -> String {
     format!("GitHub 更新接口返回 HTTP {status}")
 }
 
-pub(super) fn stable_release(agent: &ureq::Agent, current: &str) -> Result<Option<ReleaseInfo>> {
+pub(super) fn stable_release(agent: &ureq::Agent, current: &str) -> Result<UpdateStatus> {
     let response = agent
         .head(LATEST)
         .config()
@@ -80,20 +80,21 @@ pub(super) fn stable_release(agent: &ureq::Agent, current: &str) -> Result<Optio
         .context("缺少发布页地址")?
         .to_str()?;
     let Some(version) = newer_stable(current, location)? else {
-        return Ok(None);
+        return Ok(update_status(current, Vec::new()));
     };
     // The redirect confirms the version, not the attachment names or checksums.
     // Keep the release page usable even when raw.githubusercontent.com is blocked.
-    let notes = tagged_notes(agent, version).unwrap_or_default();
-    Ok(Some(ReleaseInfo {
-        version: version.into(),
-        setup_url: None,
-        sha256_url: None,
-        notes_url: location.into(),
-        notes,
-        published_at: String::new(),
-        download_size: 0,
-    }))
+    Ok(update_status(
+        current,
+        vec![GithubRelease {
+            tag_name: version.into(),
+            body: tagged_notes(agent, version).ok(),
+            published_at: None,
+            draft: false,
+            prerelease: false,
+            assets: Vec::new(),
+        }],
+    ))
 }
 
 fn newer_stable<'a>(current: &str, location: &'a str) -> Result<Option<&'a str>> {

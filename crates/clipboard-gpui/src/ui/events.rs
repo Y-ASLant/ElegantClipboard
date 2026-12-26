@@ -1,5 +1,4 @@
 use super::shortcut_registration::ShortcutChangeKind;
-use super::update_events::UpdateCheck;
 use super::*;
 
 impl ClipboardView {
@@ -607,9 +606,7 @@ impl ClipboardView {
                 self.reset_settings_error = Some(message.clone());
             }
             FailureKind::Pause => self.pause_pending = false,
-            FailureKind::Update => {
-                self.update_controller.state = UpdateCheck::Failed(message.clone())
-            }
+            FailureKind::Update => self.update_controller.fail(message.clone()),
             FailureKind::Other if self.note_save_pending.is_some() => {
                 self.note_save_pending = None;
                 self.editor_error = Some(message.clone());

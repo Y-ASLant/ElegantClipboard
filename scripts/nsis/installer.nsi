@@ -32,6 +32,7 @@ SetCompressor /SOLID lzma
 
 !include MUI2.nsh
 !include LogicLib.nsh
+!include WinCore.nsh
 !include x64.nsh
 !include FileFunc.nsh
 !include StrFunc.nsh
@@ -90,8 +91,8 @@ LangString dataDirCollision ${LANG_SIMPCHINESE} "安装目录与剪贴板数据�
 LangString dataDirCollision ${LANG_ENGLISH} "The installation folder is the clipboard data folder. Remove the old installation that points there, then install again."
 LangString appRunning ${LANG_SIMPCHINESE} "ElegantClipboard 正在运行。继续将关闭此安装目录中的程序。"
 LangString appRunning ${LANG_ENGLISH} "ElegantClipboard is running. Continuing will close the copy in this installation folder."
-LangString closeFailed ${LANG_SIMPCHINESE} "无法关闭正在运行的 ElegantClipboard。请先从托盘退出，再继续。"
-LangString closeFailed ${LANG_ENGLISH} "ElegantClipboard is still running. Quit it from the tray, then continue."
+LangString closeFailed ${LANG_SIMPCHINESE} "无法替换或删除 ElegantClipboard.exe。请先从托盘退出程序（包括以管理员身份运行的实例），确认安装目录可写后重试。"
+LangString closeFailed ${LANG_ENGLISH} "Cannot replace or remove ElegantClipboard.exe. Quit ElegantClipboard from the tray, including any instance running as administrator, then check folder permissions and retry."
 LangString finishRun ${LANG_SIMPCHINESE} "运行 ElegantClipboard"
 LangString finishRun ${LANG_ENGLISH} "Run ElegantClipboard"
 LangString createDesktop ${LANG_SIMPCHINESE} "创建桌面快捷方式"
@@ -116,43 +117,94 @@ LangString createDesktop ${LANG_ENGLISH} "Create a desktop shortcut"
   ${EndIf}
 !macroend
 
-!macro CloseRunningCopy Prefix Unique
-  Function ${Prefix}CloseRunningCopy
-    ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+!define /ifndef PROCESS_QUERY_LIMITED_INFORMATION 0x1000
+!define /ifndef TH32CS_SNAPPROCESS 0x2
+!define /ifndef WAIT_TIMEOUT 258
+!define /ifndef OPEN_EXISTING 3
+!define /ifndef CSTR_EQUAL 2
+
+!macro CloseRunningCopy Prefix
+  ; Match the absolute path in $9 and return an open handle in $0. Keep it
+  ; so a recycled PID can never redirect the operation to a different process.
+  Function ${Prefix}FindRunningCopy
+    StrCpy $0 0
+    System::Call 'kernel32::CreateToolhelp32Snapshot(i ${TH32CS_SNAPPROCESS}, i 0) p.r1'
+    ${If} $1 P= ${INVALID_HANDLE_VALUE}
       Return
     ${EndIf}
-    System::Call 'Kernel32::SetEnvironmentVariable(t "ELEGANT_CLIPBOARD_EXE", t "$INSTDIR\${EXE}")'
-    nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -Command "if (Get-Process -Name ElegantClipboard -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq $$env:ELEGANT_CLIPBOARD_EXE }) { exit 10 } else { exit 0 }"'
-    Pop $0
-    Pop $1
-    ${If} $0 = 0
+    ; PROCESSENTRY32W uses the installer's layout, not the target process's.
+    System::Call '*(&l4, i, i, p, i, i, i, i, i, &w260) p.r2'
+    ${If} $2 P= 0
+      System::Call 'kernel32::CloseHandle(p r1)'
       Return
     ${EndIf}
-    ${If} $0 = 10
-      IfSilent kill${Unique} ask${Unique}
-      ask${Unique}:
-        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" IDOK kill${Unique}
-        Abort
-      kill${Unique}:
-        nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -Command "Get-Process -Name ElegantClipboard -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq $$env:ELEGANT_CLIPBOARD_EXE } | Stop-Process -Force; Start-Sleep -Milliseconds 500; if (Get-Process -Name ElegantClipboard -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq $$env:ELEGANT_CLIPBOARD_EXE }) { exit 1 } else { exit 0 }"'
-        Pop $0
-        Pop $1
-        ${If} $0 <> 0
-          IfSilent fail${Unique} show${Unique}
-          show${Unique}:
-            MessageBox MB_ICONSTOP "$(closeFailed)"
-          fail${Unique}:
-            Abort
+    System::Call 'kernel32::GetCurrentProcessId() i.r7'
+    System::Call 'kernel32::Process32FirstW(p r1, p r2) i.r3'
+    ${While} $3 <> 0
+      System::Call '*$2(i, i, i .r4, p, i, i, i, i, i, &w260 .r5)'
+      ${If} $5 == "${EXE}"
+      ${AndIf} $4 <> $7
+        System::Call 'kernel32::OpenProcess(i ${PROCESS_QUERY_LIMITED_INFORMATION}|${PROCESS_TERMINATE}|${SYNCHRONIZE}, i 0, i r4) p.r0'
+        ${If} $0 P<> 0
+          System::Call 'kernel32::QueryFullProcessImageNameW(p r0, i 0, w .r5, *i ${NSIS_MAX_STRLEN}) i.r3'
+          ${If} $3 <> 0
+            System::Call 'kernel32::CompareStringOrdinal(w r5, i -1, w r9, i -1, i 1) i.r3'
+            ${If} $3 = ${CSTR_EQUAL}
+              ${Break}
+            ${EndIf}
+          ${EndIf}
+          System::Call 'kernel32::CloseHandle(p r0)'
+          StrCpy $0 0
         ${EndIf}
+      ${EndIf}
+      System::Call 'kernel32::Process32NextW(p r1, p r2) i.r3'
+    ${EndWhile}
+    System::Free $2
+    System::Call 'kernel32::CloseHandle(p r1)'
+  FunctionEnd
+
+  Function ${Prefix}CloseRunningCopy
+    StrCpy $8 0
+    retry:
+      ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
         Return
-    ${EndIf}
-    MessageBox MB_ICONSTOP "$(closeFailed)"
-    Abort
+      ${EndIf}
+      GetFullPathName $9 "$INSTDIR\${EXE}"
+      Call ${Prefix}FindRunningCopy
+      ${If} $0 P<> 0
+        ; In-app updates launch the installer just before quitting normally.
+        System::Call 'kernel32::WaitForSingleObject(p r0, i 1000) i.r1'
+        ${If} $1 = ${WAIT_TIMEOUT}
+          ${If} $8 = 0
+            MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK confirmed
+            System::Call 'kernel32::CloseHandle(p r0)'
+            Abort
+          confirmed:
+            StrCpy $8 1
+          ${EndIf}
+          System::Call 'kernel32::TerminateProcess(p r0, i 0)'
+          System::Call 'kernel32::WaitForSingleObject(p r0, i 5000) i.r1'
+        ${EndIf}
+        System::Call 'kernel32::CloseHandle(p r0)'
+        ${If} $1 = ${WAIT_OBJECT_0}
+          Goto retry
+        ${EndIf}
+      ${Else}
+        ; A denied process handle is not proof the file is free. OPEN_EXISTING
+        ; checks write access without truncating the installed executable.
+        System::Call 'kernel32::CreateFileW(w r9, i ${GENERIC_WRITE}, i 0, p 0, i ${OPEN_EXISTING}, i 0, p 0) p.r0'
+        ${If} $0 P<> ${INVALID_HANDLE_VALUE}
+          System::Call 'kernel32::CloseHandle(p r0)'
+          Return
+        ${EndIf}
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONSTOP "$(closeFailed)" /SD IDCANCEL IDRETRY retry
+      Abort
   FunctionEnd
 !macroend
 
-!insertmacro CloseRunningCopy "" Inst
-!insertmacro CloseRunningCopy "un." Uninst
+!insertmacro CloseRunningCopy ""
+!insertmacro CloseRunningCopy "un."
 
 Function CreateDesktopShortcut
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${EXE}"
@@ -195,8 +247,8 @@ Function un.onInit
 FunctionEnd
 
 Section
-  Call CloseRunningCopy
   !insertmacro RejectDataDirectory
+  Call CloseRunningCopy
   SetOutPath "$INSTDIR"
   File /oname=${EXE} "${SOURCE_EXE}"
   File /oname=LICENSE "${SOURCE_LICENSE}"
