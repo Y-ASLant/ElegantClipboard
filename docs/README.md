@@ -20,6 +20,8 @@ cargo run -p ElegantClipboard --locked
 | `just package` | 在 Windows x64 生成 ZIP 和 NSIS 安装包 |
 | `just package-unix` | 在 macOS 生成 DMG，或在 Linux 生成 tar.gz、DEB 和 RPM。Linux 需 `dpkg-dev`、`rpm`。 |
 
+Linux 安装 Sway 后运行 `bash scripts/test-wayland.sh`。脚本启动独立的无头 Wayland 合成器并禁用 XWayland，验证空剪贴板、UTF-8 文本采集与写回，退出时清理测试会话。
+
 手动验证原生界面时，先隔离数据目录并关闭自动采集。在单独的 PowerShell 会话运行：
 
 ```powershell

@@ -184,6 +184,8 @@ impl Worker {
             ) {
                 return Ok(false);
             }
+            #[cfg(target_os = "linux")]
+            let contents = add_x11_text_aliases(&self.clipboard, contents);
             let written = self
                 .clipboard
                 .set(contents)
@@ -250,13 +252,39 @@ fn digest(value: impl Hash) -> u64 {
     hash.finish()
 }
 
+#[cfg(target_os = "linux")]
+fn add_x11_text_aliases(
+    clipboard: &ClipboardContext,
+    mut contents: Vec<ClipboardContent>,
+) -> Vec<ClipboardContent> {
+    if matches!(clipboard, ClipboardContext::X11(_))
+        && let Some(text) = contents.iter().find_map(|content| match content {
+            ClipboardContent::Text(text) => Some(text.as_bytes().to_vec()),
+            _ => None,
+        })
+    {
+        for mime in ["text/plain;charset=utf-8", "text/plain"] {
+            if !contents
+                .iter()
+                .any(|content| matches!(content, ClipboardContent::Other(name, _) if name == mime))
+            {
+                contents.push(ClipboardContent::Other(mime.into(), text.clone()));
+            }
+        }
+    }
+    contents
+}
+
 pub(super) fn write_verified(
     clipboard: &ClipboardContext,
     contents: Vec<ClipboardContent>,
     state: &mut CaptureState,
 ) -> Result<u32> {
     #[cfg(target_os = "linux")]
-    let contents = super::super::file_list::encode_contents(contents)?;
+    let contents = add_x11_text_aliases(
+        clipboard,
+        super::super::file_list::encode_contents(contents)?,
+    );
     let expected = contents
         .iter()
         .map(|content| match content {
@@ -324,6 +352,114 @@ mod tests {
         assert!(
             restore_contents(&CapturedClipboard::Files(vec!["relative.txt".into()]), &[]).is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Run only in CI with ELEGANT_X11_TEST_SERVER=private-xvfb under xvfb-run"]
+    fn x11_multi_format_capture_and_text_write_aliases() -> Result<()> {
+        use crate::sequence::new_clipboard;
+        use clipboard_core::preferences::CaptureFormatPreference;
+
+        assert_eq!(std::env::var("CI").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("ELEGANT_X11_TEST_SERVER").as_deref(),
+            Ok("private-xvfb")
+        );
+        let clipboard = new_clipboard()?;
+        assert!(matches!(clipboard, ClipboardContext::X11(_)));
+        let allowed = CaptureFormatPreference::default();
+
+        // Text write-back should provide UTF8_STRING plus standard MIME aliases on X11.
+        let text = "X11 剪贴板";
+        let mut state = CaptureState::default();
+        let sequence = write_verified(
+            &clipboard,
+            vec![ClipboardContent::Text(text.into())],
+            &mut state,
+        )?;
+        assert_ne!(sequence, 0);
+        for target in ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain"] {
+            assert_eq!(
+                clipboard
+                    .get_buffer(target)
+                    .map_err(|error| anyhow!(error))?,
+                text.as_bytes(),
+                "missing X11 text target {target}"
+            );
+        }
+
+        // Parameterized HTML
+        let html = "<p>X11 富文本</p>";
+        clipboard
+            .set(vec![ClipboardContent::Other(
+                "text/html; charset=UTF-8".into(),
+                html.as_bytes().to_vec(),
+            )])
+            .map_err(|error| anyhow!(error))?;
+        assert!(matches!(
+            super::super::super::read_formats::read_clipboard(&clipboard, &allowed)?.content,
+            Some(CapturedClipboard::Rich {
+                html: Some(value),
+                rtf: None,
+                text: None,
+            }) if value == html
+        ));
+
+        // application/rtf
+        let rtf = b"{\\rtf1\\ansi X11 RTF}";
+        clipboard
+            .set(vec![ClipboardContent::Other(
+                "application/rtf".into(),
+                rtf.to_vec(),
+            )])
+            .map_err(|error| anyhow!(error))?;
+        assert!(matches!(
+            super::super::super::read_formats::read_clipboard(&clipboard, &allowed)?.content,
+            Some(CapturedClipboard::Rich {
+                html: None,
+                rtf: Some(value),
+                text: None,
+            }) if value == rtf
+        ));
+
+        // Non-PNG BMP image -> PNG
+        let bmp: [u8; 58] = [
+            0x42, 0x4D, 0x3A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00,
+            0x28, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
+            0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x13, 0x0B, 0x00, 0x00,
+            0x13, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xFF, 0x00,
+        ];
+        clipboard
+            .set(vec![ClipboardContent::Other(
+                "image/bmp".into(),
+                bmp.to_vec(),
+            )])
+            .map_err(|error| anyhow!(error))?;
+        assert!(matches!(
+            super::super::super::read_formats::read_clipboard(&clipboard, &allowed)?.content,
+            Some(CapturedClipboard::Image {
+                width: 1,
+                height: 1,
+                ref png,
+            }) if png.starts_with(b"\x89PNG")
+        ));
+
+        // GNOME/Nautilus file copy fallback
+        clipboard
+            .set(vec![ClipboardContent::Other(
+                "x-special/gnome-copied-files".into(),
+                b"copy
+file:///tmp/x11%20file.txt
+"
+                .to_vec(),
+            )])
+            .map_err(|error| anyhow!(error))?;
+        assert!(matches!(
+            super::super::super::read_formats::read_clipboard(&clipboard, &allowed)?.content,
+            Some(CapturedClipboard::Files(ref paths)) if paths == &["/tmp/x11 file.txt"]
+        ));
         Ok(())
     }
 }

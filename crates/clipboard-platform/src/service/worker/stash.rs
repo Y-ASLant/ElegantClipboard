@@ -61,6 +61,10 @@ impl Worker {
             .ok()
             .map(|state| state.formats.clone())
             .unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let snapshot =
+            super::super::read_formats::read_paste_snapshot(&self.clipboard, allowed).ok()?;
+        #[cfg(not(target_os = "linux"))]
         let snapshot =
             super::super::read_formats::read_clipboard(&self.clipboard, &allowed).ok()?;
         let after = current_sequence(&self.clipboard).ok()?;

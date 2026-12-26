@@ -22,7 +22,10 @@ const DEFAULT_NAMES: &[&str] = &[
     "text/html",
     "text/rtf",
     "application/rtf",
+    "text/richtext",
     "text/uri-list",
+    "x-special/gnome-copied-files",
+    "x-special/nautilus-clipboard",
     "image/png",
     "image/jpeg",
     "image/bmp",
@@ -54,6 +57,7 @@ const RTF_NAMES: &[&str] = &[
     "Rich Text Format",
     "text/rtf",
     "application/rtf",
+    "text/richtext",
     "public.rtf",
 ];
 const IMAGE_NAMES: &[&str] = &[
@@ -70,7 +74,13 @@ const IMAGE_NAMES: &[&str] = &[
     "public.jpeg",
     "public.tiff",
 ];
-const FILE_NAMES: &[&str] = &["CF_HDROP", "text/uri-list", "public.file-url"];
+const FILE_NAMES: &[&str] = &[
+    "CF_HDROP",
+    "text/uri-list",
+    "x-special/gnome-copied-files",
+    "x-special/nautilus-clipboard",
+    "public.file-url",
+];
 
 /// 关闭「读取全部格式」时，只读取名单中的剪贴板格式名。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +133,20 @@ impl CaptureFormatPreference {
         self.names.len() <= MAX_NAMES && self.names.iter().all(|name| Self::valid_name(name))
     }
 
+    pub fn is_utf8_plain_text(name: &str) -> bool {
+        name.split_once(';').is_some_and(|(mime, parameter)| {
+            mime.trim().eq_ignore_ascii_case("text/plain")
+                && parameter.trim().eq_ignore_ascii_case("charset=utf-8")
+        })
+    }
+
+    pub fn is_utf8_html(name: &str) -> bool {
+        name.split_once(';').is_some_and(|(mime, parameter)| {
+            mime.trim().eq_ignore_ascii_case("text/html")
+                && parameter.trim().eq_ignore_ascii_case("charset=utf-8")
+        })
+    }
+
     pub fn includes(&self, name: &str) -> bool {
         self.all
             || self
@@ -132,11 +156,11 @@ impl CaptureFormatPreference {
     }
 
     pub fn allows_text(&self) -> bool {
-        self.allows_any(TEXT_NAMES)
+        self.allows_any(TEXT_NAMES) || self.names.iter().any(|name| Self::is_utf8_plain_text(name))
     }
 
     pub fn allows_html(&self) -> bool {
-        self.allows_any(HTML_NAMES)
+        self.allows_any(HTML_NAMES) || self.names.iter().any(|name| Self::is_utf8_html(name))
     }
 
     pub fn allows_rtf(&self) -> bool {
