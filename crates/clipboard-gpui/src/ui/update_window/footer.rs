@@ -74,9 +74,9 @@ impl UpdateWindow {
             UpdateCheck::Checking { .. } | UpdateCheck::Installing => actions
                 .child(Spinner::new().small())
                 .child(if matches!(state, UpdateCheck::Installing) {
-                    label("正在启动安装程序…", "Starting installer…")
+                    label("正在启动安装程序", "Starting installer")
                 } else {
-                    label("正在检查更新…", "Checking for updates…")
+                    label("正在检查更新", "Checking for updates")
                 }),
             UpdateCheck::Available {
                 release,

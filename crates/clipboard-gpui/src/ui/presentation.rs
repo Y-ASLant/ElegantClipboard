@@ -324,7 +324,7 @@ pub(super) fn open_reset_application_dialog(
                         tr(
                             language,
                             "应用设置（主题、热键、粘贴、采集等）",
-                            "App settings (theme, hotkeys, paste, capture, …)",
+                            "App settings (theme, hotkeys, paste, capture and more)",
                         ),
                         current.settings,
                         pending,

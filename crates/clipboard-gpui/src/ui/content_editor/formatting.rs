@@ -238,7 +238,7 @@ impl ContentEditorWindow {
         let insert = tr(language, "插入图片", "Insert image");
         let save = tr(language, "保存", "Save");
         let save_tip = if *importing {
-            tr(language, "正在插入图片", "Inserting images…").into()
+            tr(language, "正在插入图片", "Inserting images").into()
         } else {
             format!("{save} · {}", save_shortcut_label())
         };

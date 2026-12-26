@@ -136,10 +136,10 @@ fn about_hero(
 ) -> Div {
     let label = match owner_state(owner, cx).map(|owner| &owner.update_controller.state) {
         Some(UpdateCheck::Available { .. } | UpdateCheck::Ready { .. }) => {
-            tr(language, "查看更新…", "View update…")
+            tr(language, "查看更新", "View update")
         }
-        Some(UpdateCheck::Downloading { .. }) => tr(language, "查看下载进度…", "View download…"),
-        _ => tr(language, "检查更新…", "Check for updates…"),
+        Some(UpdateCheck::Downloading { .. }) => tr(language, "查看下载进度", "View download"),
+        _ => tr(language, "检查更新", "Check for updates"),
     };
     let trigger = window
         .use_keyed_state("about-update-focus", cx, |_, cx| {

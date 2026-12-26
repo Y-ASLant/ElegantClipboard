@@ -414,9 +414,9 @@ impl SettingsWindowView {
             )
         });
         let status = if state.saving {
-            Some(label("保存中…", "Saving…"))
+            Some(label("保存中", "Saving"))
         } else if busy {
-            Some(label("翻译中…", "Translating…"))
+            Some(label("翻译中", "Translating"))
         } else if dirty {
             Some(label("未保存", "Unsaved"))
         } else {

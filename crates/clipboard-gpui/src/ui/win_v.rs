@@ -19,7 +19,7 @@ impl SettingsWindowView {
                 .when(restarting, |row| {
                     row.child(Spinner::new().small())
                         .child(div().text_sm().text_color(cx.theme().muted_foreground)
-                            .child(tr(language, "正在重启资源管理器…", "Restarting File Explorer…")))
+                            .child(tr(language, "正在重启资源管理器", "Restarting File Explorer")))
                 })
                 .child(Switch::new("replace-system-win-v")
                     .with_size(options.size())
