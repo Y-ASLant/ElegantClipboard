@@ -2,7 +2,7 @@ use super::*;
 use clipboard_platform::update::{DownloadEvent, DownloadTask};
 use std::sync::Arc;
 
-/// 「检查更新」状态机：检查 → 下载 → 安装。失败原因经 feedback 条提示。
+/// Closing the update window never cancels a download or discards a staged installer.
 #[derive(Debug)]
 pub(super) enum UpdateCheck {
     Idle,
@@ -16,19 +16,26 @@ pub(super) enum UpdateCheck {
         downloaded: u64,
         total: u64,
     },
-    Ready(PathBuf),
+    Ready {
+        path: PathBuf,
+        release: Arc<ReleaseInfo>,
+    },
     Installing,
-    Failed,
+    Failed(String),
 }
 
 pub(super) struct UpdateController {
     pub(super) state: UpdateCheck,
+    pub(super) window: Option<AnyWindowHandle>,
+    pub(super) opening: bool,
 }
 
 impl UpdateController {
     pub(super) fn new() -> Self {
         Self {
             state: UpdateCheck::Idle,
+            window: None,
+            opening: false,
         }
     }
 
@@ -60,8 +67,10 @@ impl UpdateController {
                 }
             }
             DownloadEvent::Finished(result) => {
-                self.state =
-                    UpdateCheck::Ready(result?.persist().map_err(|error| error.to_string())?);
+                self.state = UpdateCheck::Ready {
+                    path: result?.persist().map_err(|error| error.to_string())?,
+                    release: Arc::clone(&task.release),
+                };
             }
         }
         Ok(true)
@@ -79,10 +88,7 @@ impl ClipboardView {
                 .await;
             let _ = view.update(cx, |this, cx| {
                 if this.auto_check_update.value
-                    && matches!(
-                        this.update_controller.state,
-                        UpdateCheck::Idle | UpdateCheck::UpToDate | UpdateCheck::Failed
-                    )
+                    && matches!(this.update_controller.state, UpdateCheck::Idle)
                 {
                     this.request_update_check(true, cx);
                 }
@@ -96,17 +102,29 @@ impl ClipboardView {
     }
 
     fn request_update_check(&mut self, automatic: bool, cx: &mut Context<Self>) {
-        if matches!(
-            self.update_controller.state,
-            UpdateCheck::Checking { .. }
-                | UpdateCheck::Downloading { .. }
-                | UpdateCheck::Installing
-        ) {
-            return;
+        match &mut self.update_controller.state {
+            UpdateCheck::Checking {
+                automatic: background,
+            } => {
+                // A user opening the window should see the result of the in-flight check.
+                *background &= automatic;
+                return;
+            }
+            UpdateCheck::Idle | UpdateCheck::UpToDate | UpdateCheck::Failed(_) => {}
+            _ => return,
         }
         if self.send(Command::CheckUpdate, cx) {
             self.update_controller.state = UpdateCheck::Checking { automatic };
             cx.notify();
+        } else {
+            self.update_controller.state = UpdateCheck::Failed(
+                tr(
+                    self.language,
+                    "无法启动检查，请稍后重试",
+                    "Could not start the check. Try again later.",
+                )
+                .into(),
+            );
         }
     }
 
@@ -148,7 +166,7 @@ impl ClipboardView {
     }
 
     fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let UpdateCheck::Ready(path) = &self.update_controller.state else {
+        let UpdateCheck::Ready { path, .. } = &self.update_controller.state else {
             return;
         };
         if !self.prepare_app_exit(cx) {
@@ -164,14 +182,6 @@ impl ClipboardView {
         }
     }
 
-    pub(super) fn update_release(&self) -> Option<&ReleaseInfo> {
-        match &self.update_controller.state {
-            UpdateCheck::Available(release) => Some(release),
-            UpdateCheck::Downloading { task, .. } => Some(&task.release),
-            _ => None,
-        }
-    }
-
     pub(super) fn apply_update_checked(
         &mut self,
         result: Result<UpdateStatus, String>,
@@ -184,10 +194,12 @@ impl ClipboardView {
         match result {
             Ok(UpdateStatus::Current) => self.update_controller.state = UpdateCheck::UpToDate,
             Ok(UpdateStatus::Available(release)) => {
-                Notice::Updates.show_desktop_notice(
-                    tr(self.language, "发现新版本", "An update is available"),
-                    cx,
-                );
+                if self.update_controller.window.is_none() && !self.update_controller.opening {
+                    Notice::Updates.show_desktop_notice(
+                        tr(self.language, "发现新版本", "An update is available"),
+                        cx,
+                    );
+                }
                 self.update_controller.state = UpdateCheck::Available(Arc::new(release))
             }
             Err(error) if automatic => {
@@ -207,7 +219,10 @@ impl ClipboardView {
     ) -> bool {
         match self.update_controller.apply_download(task, event) {
             Ok(false) => return false,
-            Ok(true) if matches!(self.update_controller.state, UpdateCheck::Ready(_)) => {
+            Ok(true)
+                if matches!(self.update_controller.state, UpdateCheck::Ready { .. })
+                    && self.update_controller.window.is_none() =>
+            {
                 Notice::Updates.show_desktop_notice(
                     tr(
                         self.language,
@@ -240,12 +255,17 @@ impl ClipboardView {
     }
 
     fn fail_update(&mut self, error: String) {
-        self.update_controller.state = UpdateCheck::Failed;
-        self.set_feedback_message(format!(
-            "{}: {error}",
-            tr(self.language, "检查更新失败", "Update failed")
-        ));
-        self.is_error = true;
+        let title = match self.update_controller.state {
+            UpdateCheck::Downloading { .. } => tr(self.language, "更新下载失败", "Download failed"),
+            UpdateCheck::Installing => tr(self.language, "安装启动失败", "Installation failed"),
+            _ => tr(self.language, "检查更新失败", "Update check failed"),
+        };
+        let message = format!("{title}：{error}");
+        if self.update_controller.window.is_none() && !self.update_controller.opening {
+            self.set_feedback_message(message.clone());
+            self.is_error = true;
+        }
+        self.update_controller.state = UpdateCheck::Failed(message);
     }
 }
 
@@ -273,6 +293,7 @@ mod tests {
                 downloaded: 0,
                 total: 100,
             },
+            ..UpdateController::new()
         };
         let progress = |downloaded| DownloadEvent::Progress {
             downloaded,

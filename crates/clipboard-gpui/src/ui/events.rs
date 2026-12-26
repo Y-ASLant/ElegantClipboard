@@ -607,7 +607,9 @@ impl ClipboardView {
                 self.reset_settings_error = Some(message.clone());
             }
             FailureKind::Pause => self.pause_pending = false,
-            FailureKind::Update => self.update_controller.state = UpdateCheck::Failed,
+            FailureKind::Update => {
+                self.update_controller.state = UpdateCheck::Failed(message.clone())
+            }
             FailureKind::Other if self.note_save_pending.is_some() => {
                 self.note_save_pending = None;
                 self.editor_error = Some(message.clone());

@@ -62,6 +62,7 @@ impl ClipboardView {
     pub(super) fn release_satellite_window(&mut self, window_id: WindowId, cx: &mut Context<Self>) {
         let mut changed = clear_handle_if_id(&mut self.history_menu_window, window_id);
         changed |= clear_handle_if_id(&mut self.settings_window, window_id);
+        changed |= clear_handle_if_id(&mut self.update_controller.window, window_id);
         changed |= clear_handle_if_id(&mut self.hover_popup, window_id);
         if clear_handle_if_id(&mut self.translation.window, window_id) {
             self.translation.document = None;
@@ -128,10 +129,7 @@ impl ClipboardView {
                         TrayCommand::Settings => {
                             this.open_settings_window(SettingsPage::General, cx)
                         }
-                        TrayCommand::CheckUpdate => {
-                            this.open_settings_window(SettingsPage::About, cx);
-                            this.start_update_check(cx);
-                        }
+                        TrayCommand::CheckUpdate => this.show_update_window(window, cx),
                         TrayCommand::Restart => this.restart_application(window, cx),
                         TrayCommand::Quit => this.request_app_exit(window, cx),
                     },

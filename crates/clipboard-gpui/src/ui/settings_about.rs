@@ -1,10 +1,8 @@
 use super::settings_common::owner_state;
-use super::settings_fields::{SettingLabel, paired_columns, responsive_row};
+use super::settings_fields::{paired_columns, responsive_row};
 use super::settings_kit::{settings_grid, tiles_item};
 use super::*;
-use gpui_kit::component::{
-    badge::Badge, link::Link, setting::SettingItem, spinner::Spinner, tooltip::Tooltip,
-};
+use gpui_kit::component::{badge::Badge, link::Link, setting::SettingItem, tooltip::Tooltip};
 
 impl SettingsWindowView {
     pub(super) fn settings_about_items(&self, cx: &Context<Self>) -> Vec<SettingItem> {
@@ -41,16 +39,10 @@ impl SettingsWindowView {
             move |_, window, cx| {
                 let owner = owner.clone();
                 let view = view.clone();
-                let update_notes = owner_state(&owner, cx).and_then(|state| {
-                    state
-                        .update_release()
-                        .map(|release| about_update_notes(language, release, &view, cx))
-                });
                 v_flex()
                     .w_full()
                     .gap_3()
-                    .child(about_hero(language, &owner, &view, cx))
-                    .when_some(update_notes, |column, notes| column.child(notes))
+                    .child(about_hero(language, &owner, cx))
                     .child(paired_columns([
                         about_card(
                             tr(language, "项目", "Project"),
@@ -136,12 +128,14 @@ impl SettingsWindowView {
     }
 }
 
-fn about_hero(
-    language: LanguagePreference,
-    owner: &WeakEntity<ClipboardView>,
-    view: &WeakEntity<SettingsWindowView>,
-    cx: &App,
-) -> Div {
+fn about_hero(language: LanguagePreference, owner: &WeakEntity<ClipboardView>, cx: &App) -> Div {
+    let label = match owner_state(owner, cx).map(|owner| &owner.update_controller.state) {
+        Some(UpdateCheck::Available(_)) => tr(language, "查看更新", "View update"),
+        Some(UpdateCheck::Downloading { .. }) => tr(language, "查看下载进度", "View download"),
+        Some(UpdateCheck::Ready { .. }) => tr(language, "更新已就绪", "Update ready"),
+        _ => tr(language, "检查更新", "Check for updates"),
+    };
+    let owner = owner.clone();
     h_flex()
         .w_full()
         .min_w_0()
@@ -169,7 +163,15 @@ fn about_hero(
                         .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                 ),
         )
-        .child(update_control(owner, view, language, cx))
+        .child(
+            Button::new("about-update-check")
+                .outline()
+                .h(px(visual::CONTROL_HEIGHT_COMPACT))
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    let _ = owner.update(cx, |owner, cx| owner.show_update_window(window, cx));
+                }),
+        )
 }
 
 fn about_card(title: impl Into<SharedString>, body: impl IntoElement, cx: &App) -> Div {
@@ -435,153 +437,4 @@ fn external_link(
                 cx.notify();
             });
         })
-}
-
-fn about_update_notes(
-    language: LanguagePreference,
-    release: &ReleaseInfo,
-    view: &WeakEntity<SettingsWindowView>,
-    cx: &App,
-) -> Div {
-    let version = SharedString::from(format!(
-        "v{} → v{}",
-        env!("CARGO_PKG_VERSION"),
-        release.version
-    ));
-    let notes = release.notes.trim();
-    about_card(
-        tr(language, "发现新版本", "Update available"),
-        v_flex()
-            .w_full()
-            .gap_2()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .child(version)
-                    .when(!release.published_at.is_empty(), |row| {
-                        let date = release
-                            .published_at
-                            .get(..10)
-                            .unwrap_or(&release.published_at);
-                        row.child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(SharedString::from(date.to_owned())),
-                        )
-                    }),
-            )
-            .when(!notes.is_empty(), |column| {
-                column.child(
-                    div()
-                        .text_sm()
-                        .whitespace_normal()
-                        .text_color(cx.theme().muted_foreground)
-                        .max_h(px(220.))
-                        .overflow_y_scrollbar()
-                        .child(SharedString::from(notes.to_owned())),
-                )
-            })
-            .child(external_link(
-                view,
-                "about-update-notes",
-                tr(language, "查看完整发布说明", "View full release notes"),
-                ProjectLink::Releases,
-            )),
-        cx,
-    )
-}
-
-fn update_control(
-    owner: &WeakEntity<ClipboardView>,
-    view: &WeakEntity<SettingsWindowView>,
-    language: LanguagePreference,
-    cx: &App,
-) -> AnyElement {
-    let status = |(zh, en): SettingLabel, pending: bool| {
-        h_flex()
-            .gap_2()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .when(pending, |row| row.child(Spinner::new().small()))
-            .child(tr(language, zh, en))
-            .into_any_element()
-    };
-    let action = |id: &'static str,
-                  label: SharedString,
-                  apply: fn(&mut ClipboardView, &mut Context<ClipboardView>)| {
-        let owner = owner.clone();
-        Button::new(id)
-            .outline()
-            .h(px(visual::CONTROL_HEIGHT_COMPACT))
-            .label(label)
-            .on_click(move |_, _, cx| {
-                let _ = owner.update(cx, apply);
-            })
-            .into_any_element()
-    };
-    match owner_state(owner, cx).map(|owner| &owner.update_controller.state) {
-        Some(UpdateCheck::Checking { .. }) => status(("检查中", "Checking"), true),
-        Some(UpdateCheck::Downloading {
-            downloaded, total, ..
-        }) => {
-            let label = if *total > 0 {
-                format!(
-                    "{} {:.0}%",
-                    tr(language, "下载中", "Downloading"),
-                    (*downloaded as f64 / *total as f64 * 100.).min(100.)
-                )
-            } else {
-                tr(language, "下载中", "Downloading").to_owned()
-            };
-            h_flex()
-                .min_w_0()
-                .gap_2()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(Spinner::new().small())
-                .child(SharedString::from(label))
-                .child(action(
-                    "about-update-cancel",
-                    tr(language, "取消下载", "Cancel download").into(),
-                    ClipboardView::cancel_update_download,
-                ))
-                .into_any_element()
-        }
-        Some(UpdateCheck::Installing) => status(("安装中", "Installing"), true),
-        Some(UpdateCheck::UpToDate) => status(("已是最新", "Up to date"), false),
-        Some(UpdateCheck::Available(release)) => {
-            if cfg!(windows) && release.setup_url.is_some() {
-                let prefix = tr(language, "下载", "Download");
-                action(
-                    "about-update-download",
-                    format!("{prefix} v{}", release.version).into(),
-                    ClipboardView::start_update_download,
-                )
-            } else {
-                external_link(
-                    view,
-                    "about-update-releases",
-                    format!(
-                        "{} v{}",
-                        tr(language, "打开下载页", "Open releases"),
-                        release.version
-                    ),
-                    ProjectLink::Releases,
-                )
-                .into_any_element()
-            }
-        }
-        Some(UpdateCheck::Ready(_)) => action(
-            "about-update-install",
-            tr(language, "立即安装", "Install now").into(),
-            ClipboardView::start_update_install,
-        ),
-        _ => {
-            let id = "about-update-check";
-            let label = tr(language, "检查更新", "Check for updates");
-            action(id, label.into(), ClipboardView::start_update_check)
-        }
-    }
 }

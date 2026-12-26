@@ -7,6 +7,9 @@ on:
     branches: [gpui]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      UPDATER_TOKEN:
+        required: false
     inputs:
       package-artifacts:
         description: Upload the packages validated by this exact-commit quality run
@@ -70,6 +73,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "makensis /VERSION failed: $LASTEXITCODE" }
           Write-Host "NSIS ready: $makensis"
       - name: Build Windows package
+        env:
+          UPDATER_GITHUB_TOKEN: ${{ inputs.package-artifacts && secrets.UPDATER_TOKEN || '' }}
         run: ./scripts/package-gpui-windows.ps1
       - name: Built and unpacked Windows startup
         timeout-minutes: 3
@@ -142,6 +147,8 @@ jobs:
         run: ./scripts/run-ci-command.ps1 -LogName tests -Program cargo -CommandArgs @('test', '--workspace', '--locked')
       - name: Native package
         shell: pwsh
+        env:
+          UPDATER_GITHUB_TOKEN: ${{ inputs.package-artifacts && secrets.UPDATER_TOKEN || '' }}
         run: ./scripts/package-gpui-unix.ps1
       - name: Linux native window smoke
         if: runner.os == 'Linux'

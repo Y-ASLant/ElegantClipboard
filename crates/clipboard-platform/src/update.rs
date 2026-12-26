@@ -1,6 +1,6 @@
 //! GitHub Releases 更新检查与安装包下载。
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -12,6 +12,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+mod github;
 
 const RELEASES_API: &str =
     "https://api.github.com/repos/Y-ASLant/ElegantClipboard/releases?per_page=20";
@@ -56,6 +58,7 @@ struct GithubAsset {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .https_only(true)
         .timeout_global(Some(Duration::from_secs(30)))
         .user_agent(concat!("ElegantClipboard/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -64,11 +67,23 @@ fn agent() -> ureq::Agent {
 
 /// 拉取与当前版本同通道的最新 release；`None` 表示已是最新或无同通道 release。
 pub fn fetch_latest(current: &str) -> Result<Option<ReleaseInfo>> {
-    let body = agent()
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .context("无法连接 GitHub Releases")?
+    let agent = agent();
+    let mut response = github::releases(&agent, RELEASES_API, option_env!("UPDATER_GITHUB_TOKEN"))
+        .map_err(|error| match error {
+            ureq::Error::Timeout(_) => anyhow::anyhow!("连接 GitHub 超时，请检查网络或代理设置"),
+            _ => anyhow::anyhow!("无法连接 GitHub，请检查网络或代理设置"),
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        let error = github::api_error(status.as_u16(), response.headers());
+        if github::can_use_latest(current, status.as_u16()) {
+            drop(response);
+            return github::stable_release(&agent, current)
+                .with_context(|| format!("{error}；也无法从 GitHub 发布页确认版本"));
+        }
+        bail!(error);
+    }
+    let body = response
         .body_mut()
         .read_to_string()
         .context("无法读取 GitHub Releases 响应")?;
@@ -108,17 +123,15 @@ fn latest_release(current: &str, releases: &[GithubRelease]) -> Option<ReleaseIn
         if !notes.is_empty() {
             notes.push_str("\n\n");
         }
-        notes.push_str("## v");
-        notes.push_str(version);
-        if let Some(body) = release
-            .body
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            notes.push('\n');
-            notes.push_str(body);
+        let body = release.body.as_deref().unwrap_or_default().trim();
+        if !github::starts_with_version(body, version) {
+            notes.push_str("## v");
+            notes.push_str(version);
+            if !body.is_empty() {
+                notes.push_str("\n\n");
+            }
         }
+        notes.push_str(body);
     }
     Some(ReleaseInfo {
         version: latest_version.to_owned(),
@@ -340,8 +353,17 @@ mod tests {
         let latest = latest_release("2.0.0", &releases).unwrap();
         assert_eq!(latest.version, "2.0.2");
         assert!(latest.setup_url.is_none());
-        assert_eq!(latest.notes, "## v2.0.2\n\n## v2.0.1\nearlier");
+        assert_eq!(latest.notes, "## v2.0.2\n\n## v2.0.1\n\nearlier");
         assert!(latest_release("2.0.2", &releases).is_none());
+    }
+
+    #[test]
+    fn release_body_with_its_own_version_heading_is_not_prefixed_twice() {
+        let mut stable = release("v2.0.1");
+        let notes = "## 2.0.1 · Stable\n\n- **Fix**";
+        stable.body = Some(notes.into());
+        let latest = latest_release("2.0.0", &[stable]).unwrap();
+        assert_eq!(latest.notes, notes);
     }
 
     #[test]
