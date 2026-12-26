@@ -96,7 +96,7 @@ fn vertical_wheel_delta(delta: Point<Pixels>, shift: bool) -> Pixels {
     }
 }
 
-fn page_step(extent: Pixels) -> Pixels {
+pub(super) fn page_step(extent: Pixels) -> Pixels {
     (extent * PAGE_MIN_FRACTION)
         .max(extent - px(PAGE_MAX_OVERLAP))
         .max(px(0.))

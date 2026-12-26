@@ -177,7 +177,7 @@ impl Render for TranslationWindow {
                         h_flex()
                             .gap(px(visual::SPACE_2))
                             .child(Spinner::new().small().color(cx.theme().primary))
-                            .child(label("正在翻译…", "Translating…")),
+                            .child(label("正在翻译", "Translating")),
                     )
                     .into_any_element(),
             ),

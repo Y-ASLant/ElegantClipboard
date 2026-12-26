@@ -26,7 +26,7 @@ impl ClipboardView {
                 .child(
                     div()
                         .flex_1()
-                        .child(tr(language, "正在翻译…", "Translating…")),
+                        .child(tr(language, "正在翻译", "Translating")),
                 ),
             InlineTranslation::Failed(error) => {
                 let message = SharedString::from(translation_error(language, *error));

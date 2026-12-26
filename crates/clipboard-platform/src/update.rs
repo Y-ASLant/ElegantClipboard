@@ -1,6 +1,6 @@
 //! GitHub Releases 更新检查与安装包下载。
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,26 +13,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod changelog;
+mod github;
+
+pub(crate) use changelog::record_version;
+pub use changelog::{ReleaseNote, bundled_history};
+
 const RELEASES_API: &str =
     "https://api.github.com/repos/Y-ASLant/ElegantClipboard/releases?per_page=20";
 const SETUP_SUFFIX: &str = "-setup.exe";
 
-/// `CheckUpdate` 的结果：已最新或发现新版本。
+/// Release history is available even when there is nothing to install.
 #[derive(Debug, Clone)]
-pub enum UpdateStatus {
-    Current,
-    Available(ReleaseInfo),
+pub struct UpdateStatus {
+    pub available: Option<ReleaseInfo>,
+    pub history: Arc<[ReleaseNote]>,
 }
 
-/// 一次可下载的更新：版本号、安装包与可选的校验和地址、发布页链接与更新说明。
+/// The latest same-channel update, not necessarily packaged for Windows.
 #[derive(Debug, Clone)]
 pub struct ReleaseInfo {
     pub version: String,
     pub setup_url: Option<String>,
     pub sha256_url: Option<String>,
-    pub notes_url: String,
-    pub notes: String,
-    pub published_at: String,
     pub download_size: u64,
 }
 
@@ -43,7 +46,6 @@ struct GithubRelease {
     published_at: Option<String>,
     draft: bool,
     prerelease: bool,
-    html_url: String,
     assets: Vec<GithubAsset>,
 }
 
@@ -56,41 +58,67 @@ struct GithubAsset {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .https_only(true)
         .timeout_global(Some(Duration::from_secs(30)))
         .user_agent(concat!("ElegantClipboard/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
 
-/// 拉取与当前版本同通道的最新 release；`None` 表示已是最新或无同通道 release。
-pub fn fetch_latest(current: &str) -> Result<Option<ReleaseInfo>> {
-    let body = agent()
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .context("无法连接 GitHub Releases")?
+/// Check for newer builds and return the same channel's changelog.
+pub fn fetch_latest(current: &str) -> Result<UpdateStatus> {
+    let agent = agent();
+    let mut response = github::releases(&agent, RELEASES_API, option_env!("UPDATER_GITHUB_TOKEN"))
+        .map_err(|error| match error {
+            ureq::Error::Timeout(_) => anyhow::anyhow!("连接 GitHub 超时，请检查网络或代理设置"),
+            _ => anyhow::anyhow!("无法连接 GitHub，请检查网络或代理设置"),
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        let error = github::api_error(status.as_u16(), response.headers());
+        if github::can_use_latest(current, status.as_u16()) {
+            drop(response);
+            return github::stable_release(&agent, current)
+                .with_context(|| format!("{error}；也无法从 GitHub 发布页确认版本"));
+        }
+        bail!(error);
+    }
+    let body = response
         .body_mut()
         .read_to_string()
         .context("无法读取 GitHub Releases 响应")?;
     let releases: Vec<GithubRelease> =
         serde_json::from_str(&body).context("无法解析 GitHub Releases 响应")?;
-    Ok(latest_release(current, &releases))
+    Ok(update_status(current, releases))
 }
 
-fn latest_release(current: &str, releases: &[GithubRelease]) -> Option<ReleaseInfo> {
-    let current_is_prerelease = current.contains('-');
-    let current = parse_version(current);
-    let mut candidates: Vec<_> = releases
-        .iter()
-        .filter(|release| !release.draft && release.prerelease == current_is_prerelease)
+fn update_status(current: &str, releases: Vec<GithubRelease>) -> UpdateStatus {
+    let beta = current.contains('-');
+    let candidates: Vec<_> = releases
+        .into_iter()
+        .filter(|release| !release.draft && release.prerelease == beta)
         .filter_map(|release| {
             let version = release.tag_name.trim_start_matches('v');
             let parsed = parse_version(version)?;
-            (Some(parsed) > current).then_some((parsed, version, release))
+            (version.contains('-') == beta).then_some((parsed, release))
         })
         .collect();
-    candidates.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    let &(_, latest_version, latest) = candidates.first()?;
+    let installed = parse_version(current);
+    let available = candidates
+        .iter()
+        .max_by_key(|(version, _)| *version)
+        .filter(|(version, _)| Some(*version) > installed)
+        .map(|(_, latest)| release_info(latest));
+    let history = changelog::history(
+        current,
+        candidates
+            .into_iter()
+            .map(|(_, release)| ReleaseNote::from_release(release)),
+    );
+    UpdateStatus { available, history }
+}
+
+fn release_info(latest: &GithubRelease) -> ReleaseInfo {
     let setup = latest
         .assets
         .iter()
@@ -103,32 +131,12 @@ fn latest_release(current: &str, releases: &[GithubRelease]) -> Option<ReleaseIn
             .find(|asset| asset.name == name)
             .map(|asset| asset.browser_download_url.clone())
     });
-    let mut notes = String::new();
-    for (_, version, release) in candidates {
-        if !notes.is_empty() {
-            notes.push_str("\n\n");
-        }
-        notes.push_str("## v");
-        notes.push_str(version);
-        if let Some(body) = release
-            .body
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            notes.push('\n');
-            notes.push_str(body);
-        }
-    }
-    Some(ReleaseInfo {
-        version: latest_version.to_owned(),
+    ReleaseInfo {
+        version: latest.tag_name.trim_start_matches('v').to_owned(),
         setup_url: setup.map(|asset| asset.browser_download_url.clone()),
         sha256_url,
-        notes_url: latest.html_url.clone(),
-        notes,
-        published_at: latest.published_at.clone().unwrap_or_default(),
         download_size: setup.map_or(0, |asset| asset.size),
-    })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -314,13 +322,12 @@ mod tests {
             published_at: None,
             draft: false,
             prerelease: tag.contains('-'),
-            html_url: String::new(),
             assets: Vec::new(),
         }
     }
 
     #[test]
-    fn latest_release_without_windows_setup_keeps_newer_same_channel_notes() {
+    fn history_is_ordered_even_when_current_and_never_uses_an_older_installer() {
         let mut older = release("v2.0.1");
         older.body = Some(" earlier ".into());
         older.assets.push(GithubAsset {
@@ -330,25 +337,72 @@ mod tests {
         });
         let mut draft = release("v2.0.3");
         draft.draft = true;
-        let releases = [
-            older,
-            release("v2.0.0"),
-            draft,
-            release("v3.0.0-beta.1"),
-            release("v2.0.2"),
-        ];
-        let latest = latest_release("2.0.0", &releases).unwrap();
+        older.published_at = Some("2026-12-25T15:48:00Z".into());
+        let status = update_status(
+            "2.0.0",
+            vec![
+                older,
+                release("v2.0.0"),
+                draft,
+                release("v3.0.0-beta.1"),
+                release("v2.0.2"),
+            ],
+        );
+        let latest = status.available.unwrap();
         assert_eq!(latest.version, "2.0.2");
         assert!(latest.setup_url.is_none());
-        assert_eq!(latest.notes, "## v2.0.2\n\n## v2.0.1\nearlier");
-        assert!(latest_release("2.0.2", &releases).is_none());
+        assert_eq!(status.history[0].version, "2.0.2");
+        assert_eq!(status.history[1].body, "earlier");
+        assert_eq!(status.history[1].date, "2026-12-25");
+        assert_eq!(status.history[2].version, "2.0.0");
+        assert_eq!(
+            status
+                .history
+                .iter()
+                .filter(|entry| entry.version == "2.0.0")
+                .count(),
+            1
+        );
+        let current = update_status("2.0.2", vec![release("v2.0.2"), release("v2.0.1")]);
+        assert!(current.available.is_none());
+        assert_eq!(current.history[1].version, "2.0.1");
+    }
+
+    #[test]
+    fn beta_history_does_not_merge_stable_versions_or_offer_them_as_updates() {
+        let status = update_status(
+            "2.0.0-beta.28",
+            vec![
+                release("v2.0.0"),
+                release("v2.0.1"),
+                release("v2.0.0-beta.9"),
+            ],
+        );
+        assert!(status.available.is_none());
+        assert_eq!(
+            status
+                .history
+                .iter()
+                .map(|entry| entry.version.as_str())
+                .collect::<Vec<_>>(),
+            ["2.0.0-beta.28", "2.0.0-beta.9"]
+        );
+    }
+
+    #[test]
+    fn release_body_with_its_own_version_heading_is_not_prefixed_twice() {
+        let mut stable = release("v2.0.1");
+        let notes = "## 2.0.1 · Stable\n\n- **Fix**";
+        stable.body = Some(notes.into());
+        let status = update_status("2.0.0", vec![stable]);
+        assert_eq!(status.history[0].body, "- **Fix**");
     }
 
     #[test]
     fn retry_can_finish_before_cancelled_download_cleans_up() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let dir = directory.path();
-        let release = Arc::new(latest_release("1.0.0", &[release("v2.0.0")]).unwrap());
+        let release = Arc::new(release_info(&release("v2.0.0")));
         let first = DownloadTask::new(Arc::clone(&release));
         let retry = DownloadTask::new(release);
         let mut installed = None;
@@ -369,7 +423,7 @@ mod tests {
     fn cancellation_and_failed_integrity_checks_leave_existing_installer_untouched() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let dir = directory.path();
-        let release = Arc::new(latest_release("1.0.0", &[release("v2.0.0")]).unwrap());
+        let release = Arc::new(release_info(&release("v2.0.0")));
         let task = DownloadTask::new(release);
         let setup = stage_setup(&task, dir, &b"good"[..], 4, None, |_, _| {})?.persist()?;
         assert!(stage_setup(&task, dir, &b"bad"[..], 4, None, |_, _| {}).is_err());

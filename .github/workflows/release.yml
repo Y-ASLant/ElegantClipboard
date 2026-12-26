@@ -37,6 +37,8 @@ jobs:
     uses: ./.github/workflows/gpui.yml
     permissions:
       contents: read
+    secrets:
+      UPDATER_TOKEN: ${{ secrets.UPDATER_TOKEN }}
     with:
       package-artifacts: true
       checkout_ref: ${{ github.ref_name }}

@@ -369,7 +369,7 @@ impl SettingsWindowView {
                         } else {
                             tr(language, "已停用", "Disabled")
                         },
-                        busy.then(|| SharedString::from(tr(language, "正在同步…", "Working…"))),
+                        busy.then(|| SharedString::from(tr(language, "正在同步", "Syncing"))),
                         cx,
                     ))
                     .child(stat_tile(
