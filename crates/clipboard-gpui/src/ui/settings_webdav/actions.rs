@@ -87,14 +87,14 @@ impl SettingsWindowView {
         let save_label = label(SAVE.0, SAVE.1);
         let save_focus = self.webdav.save_focus.clone();
         let status = if state.saving {
-            Some(label("正在保存…", "Saving…"))
+            Some(label("正在保存", "Saving"))
         } else if let Some(action) = state.operation() {
             Some(match action {
-                WebDavAction::Test => label("正在测试连接…", "Testing connection…"),
-                WebDavAction::Upload => label("正在上传…", "Uploading…"),
-                WebDavAction::Download => label("正在下载…", "Downloading…"),
-                WebDavAction::ImportLegacy => label("正在导入旧版数据…", "Importing legacy data…"),
-                WebDavAction::CleanLegacy => label("正在清理旧版数据…", "Deleting legacy data…"),
+                WebDavAction::Test => label("正在测试连接", "Testing connection"),
+                WebDavAction::Upload => label("正在上传", "Uploading"),
+                WebDavAction::Download => label("正在下载", "Downloading"),
+                WebDavAction::ImportLegacy => label("正在导入旧版数据", "Importing legacy data"),
+                WebDavAction::CleanLegacy => label("正在清理旧版数据", "Deleting legacy data"),
             })
         } else {
             dirty.then(|| label("未保存", "Unsaved changes"))

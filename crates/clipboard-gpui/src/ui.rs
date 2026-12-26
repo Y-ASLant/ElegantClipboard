@@ -106,6 +106,7 @@ mod todos;
 mod translation_events;
 mod translation_window;
 mod update_events;
+mod update_window;
 mod view_init;
 mod view_state;
 mod webdav_events;

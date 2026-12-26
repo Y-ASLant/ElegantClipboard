@@ -1,4 +1,3 @@
-use super::super::UpdateStatus;
 use super::{Event, Worker};
 use crate::update::{DownloadEvent, DownloadTask};
 use anyhow::Result;
@@ -13,7 +12,6 @@ impl Worker {
             .name("update-check".into())
             .spawn(move || {
                 let result = crate::update::fetch_latest(env!("CARGO_PKG_VERSION"))
-                    .map(|found| found.map_or(UpdateStatus::Current, UpdateStatus::Available))
                     .map_err(|error| error.to_string());
                 let _ = events.send_blocking(Event::UpdateChecked(result));
             })

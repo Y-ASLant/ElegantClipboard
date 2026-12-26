@@ -105,7 +105,7 @@ Shift  ~  _  +  {  }  |  :  "  <  >  ?
 ## 发布
 
 1. 用 `pwsh -File scripts/bump-version.ps1 <版本>` 更新工作区版本和锁文件。将用户可见变化写入 [更新日志](CHANGELOG.md)。
-2. 推送 `gpui` 和同一提交上的 `v<版本>` 标签。
+2. 推送 `gpui` 和同一提交上的 `v<版本>` 标签。发布构建会将 `UPDATER_TOKEN` 编入三平台客户端，用于检查 GitHub Releases；未配置、令牌失效或限流时改用匿名请求。**安装包中的令牌可被提取，不能视为保密凭据。** 同一令牌也用于 WinGet 提交，发布前请核对其权限。
 3. [发布工作流](../.github/workflows/release.yml) 校验标签并运行三平台 CI 后创建草稿。核对六个附件和完整更新日志后再发布。
 4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)向 `microsoft/winget-pkgs` 提交清单 PR。清单更新后再修改 README 的安装说明。
 
