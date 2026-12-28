@@ -27,7 +27,7 @@ rust_i18n::i18n!("locales");
 fn main() -> anyhow::Result<()> {
     use gpui_kit::component;
     rust_i18n::extend!(component);
-    let mut options = options::Options::from_env()?;
+    let mut options = options::Options::from_process()?;
     // 启动前只做目录迁移；导入在可见进度窗中执行。
     let data_dir = clipboard_platform::apply_startup_jobs(options.data_dir.as_deref())?;
     let mut wait_for_instance = clipboard_platform::launch_env::take_wait_for_instance(&data_dir);
@@ -35,7 +35,7 @@ fn main() -> anyhow::Result<()> {
         wait_for_instance =
             clipboard_platform::launch_env::take_wait_for_instance(&root) || wait_for_instance;
     }
-    options.wait_for_instance = wait_for_instance;
+    options.wait_for_instance |= wait_for_instance;
     options.data_dir = Some(data_dir.clone());
     let diagnostics = diagnostics::initialize(&data_dir);
     if clipboard_platform::has_pending_import(&data_dir) {

@@ -1,5 +1,9 @@
 # 更新日志
 
+## 未发布
+
+- 修复 Windows 开机启动时命令提示符一闪而过、每次登录都弹出 UAC 提示，以及确认后自动弹出剪贴板面板的问题（[#219](https://github.com/Y-ASLant/ElegantClipboard/issues/219)）。开启「以管理员身份启动」并授权后，后续登录优先通过计划任务静默启动到托盘；任务不可用时仍由 Windows 请求确认。
+
 ## 2.0.0 · Stable · 2026-12-26
 
 相较于 1.2.10，ElegantClipboard 从 Windows 应用改为基于 Rust + GPUI 的原生桌面应用，支持 Windows、macOS 和 Linux，不再依赖 WebView2。新增按来源应用筛选、按勾选顺序粘贴、划词翻译和桌面便签，WebDAV 同步改为端到端加密。

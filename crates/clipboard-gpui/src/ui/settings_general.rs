@@ -281,8 +281,8 @@ fn confirm_admin_start(
             .title(dialog_title(tr(language, "以管理员身份启动", "Run as administrator"), cx))
             .child(dialog_copy().child(tr(
                 language,
-                "需要管理员权限才能监听并粘贴到以管理员身份运行的程序（如部分游戏、终端）。保存后立即重启为管理员，还是下次启动时生效？",
-                "Administrator rights are required to monitor and paste into elevated apps (some games, terminals). Restart as administrator now, or apply on next launch?",
+                "管理员权限可用于向高权限程序粘贴。首次授权后会创建计划任务，后续启动无需重复确认。请确保程序目录可信。立即重启还是下次启动时生效？",
+                "Administrator rights allow pasting into elevated apps. After approval, a scheduled task allows future launches without repeated prompts. Use a trusted installation folder. Restart now or apply on next launch?",
             )))
             .footer(
                 dialog_footer(cx)

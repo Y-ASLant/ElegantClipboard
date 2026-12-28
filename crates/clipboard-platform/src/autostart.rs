@@ -23,14 +23,8 @@ fn startup_name(data_dir: &Path) -> Result<String> {
 }
 
 fn command(exe: &Path, data_dir: &Path) -> String {
-    // cmd sets launch env then starts the GUI with no argv.
-    format!(
-        "cmd.exe /c set \"{hidden}=1\"&& set \"{data}={dir}\"&& start \"\" /B \"{exe}\"",
-        hidden = crate::launch_env::START_HIDDEN,
-        data = crate::launch_env::DATA_DIR,
-        dir = data_dir.display(),
-        exe = exe.display(),
-    )
+    let args = crate::launch_env::WindowsLaunch::Autostart.arguments(data_dir);
+    format!("\"{}\" {args}", exe.display())
 }
 
 fn path_key(path: &Path) -> String {
@@ -42,46 +36,52 @@ fn path_key(path: &Path) -> String {
     }
 }
 
-fn belongs_to(value: &registry::Value, data_dir: &Path) -> bool {
-    let Some(saved) = value.string() else {
-        return false;
+// Only accept complete commands written by this application. Older releases
+// used cmd to set two environment variables before launching the GUI.
+fn owned_executable<'a>(saved: &'a str, data_dir: &Path) -> Option<&'a Path> {
+    let (exe, data) = if let Some(direct) = saved.strip_prefix('"') {
+        let (exe, args) = direct.split_once('"')?;
+        let data = args
+            .strip_prefix(" --start-hidden --data-dir \"")?
+            .strip_suffix('"')?;
+        // Windows doubles trailing backslashes before a closing quote.
+        let data = data
+            .strip_suffix(r"\\")
+            .map_or(data, |_| &data[..data.len() - 1]);
+        if saved != command(Path::new(exe), Path::new(data)) {
+            return None;
+        }
+        (exe, data)
+    } else {
+        let legacy = saved.strip_prefix(concat!(
+            "cmd.exe /c set \"ELEGANTCLIPBOARD_START_HIDDEN=1\"&& ",
+            "set \"ELEGANTCLIPBOARD_DATA_DIR=",
+        ))?;
+        let (data, exe) = legacy.split_once("\"&& start \"\" /B \"")?;
+        (exe.strip_suffix('"')?, data)
     };
-    if saved.contains('\0') {
-        return false;
-    }
-    let data_marker = format!("{}=", crate::launch_env::DATA_DIR);
-    let Some(after_data) = saved.split_once(&data_marker).map(|(_, rest)| rest) else {
-        return false;
-    };
-    let Some((data, rest)) = after_data.split_once("\"&& start \"\" /B \"") else {
-        return false;
-    };
-    let data = data.trim().trim_matches('"');
-    let Some(exe) = rest.strip_suffix('"') else {
-        return false;
-    };
-    if data.is_empty() || data.contains(['"', '\0']) || exe.is_empty() || exe.contains(['"', '\0'])
-    {
-        return false;
-    }
-    let executable = Path::new(exe);
-    if !executable.is_absolute() {
-        return false;
-    }
-    let name = executable
-        .file_name()
-        .map(|name| name.to_string_lossy().to_lowercase());
-    if name.as_deref() != Some("elegantclipboard.exe") {
-        return false;
-    }
-    path_key(Path::new(data)) == path_key(data_dir) && saved == command(executable, Path::new(data))
+    let path = Path::new(exe);
+    (path.is_absolute()
+        && path
+            .file_name()?
+            .eq_ignore_ascii_case("ElegantClipboard.exe")
+        && !exe.contains(['"', '\0'])
+        && !data.contains(['"', '\0'])
+        && path_key(Path::new(data)) == path_key(data_dir))
+    .then_some(path)
 }
 
-fn startup_value(data_dir: &Path) -> Result<registry::Value> {
-    Ok(registry::Value {
+fn belongs_to(value: &registry::Value, data_dir: &Path) -> bool {
+    value
+        .string()
+        .is_some_and(|s| owned_executable(&s, data_dir).is_some())
+}
+
+fn startup_value(command: &str) -> registry::Value {
+    registry::Value {
         kind: REG_SZ,
-        bytes: to_wide_bytes(&command(&std::env::current_exe()?, data_dir)),
-    })
+        bytes: to_wide_bytes(command),
+    }
 }
 
 pub fn enabled(data_dir: &Path) -> Result<bool> {
@@ -89,13 +89,29 @@ pub fn enabled(data_dir: &Path) -> Result<bool> {
     let Some(key) = registry::Key::open(RUN_KEY, false)? else {
         return Ok(false);
     };
-    let expected = command(&std::env::current_exe()?, &canonical);
-    let entry_name = startup_name(&canonical)?;
-    Ok(key
-        .read(&entry_name)?
-        .and_then(|value| value.string())
-        .as_deref()
-        == Some(expected.as_str()))
+    let name = startup_name(&canonical)?;
+    let Some(saved) = key.read(&name)? else {
+        return Ok(false);
+    };
+    let Some(text) = saved.string() else {
+        return Ok(false);
+    };
+    let exe = std::env::current_exe()?;
+    let expected = command(&exe, &canonical);
+    if text == expected {
+        return Ok(true);
+    }
+    if !owned_executable(&text, &canonical).is_some_and(|old| path_key(old) == path_key(&exe)) {
+        return Ok(false);
+    }
+    // In-place upgrade preserves StartupApproved, including Task Manager's
+    // disabled state. Don't recreate an entry removed while opening the app.
+    let key = registry::Key::open(RUN_KEY, true)?.context("无法更新开机启动命令")?;
+    if key.read(&name)?.as_ref() != Some(&saved) {
+        return Ok(false);
+    }
+    key.write_verified(&name, &startup_value(&expected))?;
+    Ok(true)
 }
 
 fn remove_approval(name: &str) -> Result<()> {
@@ -121,7 +137,8 @@ pub fn set_enabled(data_dir: &Path, enabled: bool) -> Result<()> {
         {
             bail!("开机启动设置被其他程序占用");
         }
-        key.write_verified(&entry_name, &startup_value(&canonical)?)?;
+        let command = command(&std::env::current_exe()?, &canonical);
+        key.write_verified(&entry_name, &startup_value(&command))?;
     } else if let Some(value) = key.read(&entry_name)?
         && belongs_to(&value, &canonical)
     {

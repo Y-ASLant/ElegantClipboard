@@ -116,6 +116,34 @@ pub(super) fn apply_component_locale(language: LanguagePreference) {
     gpui_kit::component::set_locale(tr(language, "zh-CN", "en"));
 }
 
+fn start_service(
+    options: &Options,
+) -> anyhow::Result<Option<(Service, async_channel::Receiver<Event>)>> {
+    // Only a manual launch should wake an existing panel. During a restart the
+    // old instance is still draining its worker; retry the lock, not the wakeup.
+    let activate = !options.wait_for_instance && !options.start_hidden;
+    let mut retries = if options.wait_for_instance { 75 } else { 10 };
+    loop {
+        if activate && clipboard_platform::show_existing_instance(options.data_dir.clone())? {
+            return Ok(None);
+        }
+        match Service::start(options.data_dir.clone(), options.monitor) {
+            Ok(started) => return Ok(Some(started)),
+            Err(error) if error.is::<InstanceBusy>() => {
+                if options.start_hidden && !options.wait_for_instance {
+                    return Ok(None);
+                }
+                if retries == 0 {
+                    return Err(error);
+                }
+                retries -= 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub fn run(
     options: Options,
     diagnostics: Option<std::sync::Arc<crate::diagnostics::Diagnostics>>,
@@ -125,39 +153,18 @@ pub fn run(
         hidden = options.start_hidden,
         "UI startup requested"
     );
-    let data_dir = options.data_dir.clone();
-    if clipboard_platform::show_existing_instance(data_dir.clone())? {
-        tracing::info!("Existing instance activated");
+    let Some((service, events)) = start_service(&options)? else {
         return Ok(());
-    }
-    let wait_for_instance = options.wait_for_instance;
-    let (service, events) = match Service::start(options.data_dir.clone(), options.monitor) {
-        Ok(started) => started,
-        Err(error) if error.is::<InstanceBusy>() => {
-            // 提权重启时旧进程退出释放锁需要一点时间；多等几秒再放弃。
-            let retries = if wait_for_instance { 75 } else { 10 };
-            let mut existing_shown = false;
-            for _ in 0..retries {
-                if clipboard_platform::show_existing_instance(data_dir.clone())? {
-                    existing_shown = true;
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            if existing_shown {
-                return Ok(());
-            }
-            return Err(error);
-        }
-        Err(error) => return Err(error),
     };
     #[cfg(windows)]
-    {
-        let run_as_admin = service.initial_preferences.run_as_admin;
-        let elevated = clipboard_platform::elevation::is_elevated().unwrap_or(false);
-        if run_as_admin && !elevated {
-            let _ = clipboard_platform::launch_env::mark_wait_for_instance(&service.data_dir);
-            match clipboard_platform::elevation::relaunch_elevated() {
+    if service.initial_preferences.run_as_admin {
+        use clipboard_platform::elevation;
+        if elevation::is_elevated()? {
+            if let Err(error) = elevation::sync_task(&service.data_dir, true) {
+                tracing::warn!(%error, "Cannot register administrator launch task");
+            }
+        } else {
+            match elevation::relaunch_elevated(&service.data_dir, options.start_hidden) {
                 Ok(()) => {
                     tracing::info!("Relaunched elevated; exiting current process");
                     return Ok(());

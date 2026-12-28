@@ -30,6 +30,10 @@ impl ClipboardView {
     }
 
     pub(super) fn apply_run_as_admin_saved(&mut self, result: Result<bool, String>) -> bool {
+        #[cfg(windows)]
+        let task_error = result.as_ref().ok().and_then(|&enabled| {
+            clipboard_platform::elevation::sync_task(&self.service.data_dir, enabled).err()
+        });
         let notice = match result.as_ref() {
             Ok(true) => Some((
                 "已开启管理员启动，下次启动生效",
@@ -50,6 +54,19 @@ impl ClipboardView {
                 "Failed to save admin launch setting",
             ),
         );
+        #[cfg(windows)]
+        if let Some(error) = task_error {
+            self.set_feedback_message(format!(
+                "{}: {error}",
+                tr(
+                    self.language,
+                    "管理员启动设置已保存，但计划任务更新失败",
+                    "Admin launch setting saved, but the scheduled task could not be updated"
+                )
+            ));
+            self.is_error = true;
+            return true;
+        }
         if let Some((chinese, english)) = notice {
             self.set_feedback_message(tr(self.language, chinese, english).into());
             self.is_error = false;

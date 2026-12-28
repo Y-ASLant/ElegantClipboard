@@ -37,3 +37,66 @@ fn startup_identity_rejects_other_arguments_and_corrupt_values() {
     saved.bytes.pop();
     assert!(!belongs_to(&saved, data_dir));
 }
+
+#[test]
+fn legacy_migration_only_accepts_the_complete_owned_command() {
+    let dir = Path::new(r"\\?\D:\用户\A & B");
+    let legacy = r#"cmd.exe /c set "ELEGANTCLIPBOARD_START_HIDDEN=1"&& set "ELEGANTCLIPBOARD_DATA_DIR=D:\用户\A & B"&& start "" /B "D:\old release\ElegantClipboard.exe""#;
+    assert_eq!(
+        owned_executable(legacy, dir),
+        Some(Path::new(r"D:\old release\ElegantClipboard.exe"))
+    );
+    assert!(!belongs_to(&startup_value(legacy), Path::new(r"D:\other")));
+    assert!(!belongs_to(
+        &startup_value(&format!("{legacy} && extra")),
+        dir
+    ));
+    assert!(!belongs_to(
+        &startup_value(&legacy.replace("=1", "=0")),
+        dir
+    ));
+}
+
+#[test]
+fn windows_launch_roundtrips_hidden_and_elevated_paths_without_a_shell() {
+    use crate::launch_env::WindowsLaunch;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            UI::Shell::CommandLineToArgvW,
+        },
+        core::PCWSTR,
+    };
+
+    let exe = Path::new(r"C:\Program Files\ElegantClipboard.exe");
+    for dir in [
+        Path::new(r"\\?\D:\剪贴板 & notes\user data"),
+        Path::new(r"D:\"),
+    ] {
+        for mode in [WindowsLaunch::Autostart, WindowsLaunch::Elevation] {
+            let cmd = match mode {
+                WindowsLaunch::Autostart => command(exe, dir),
+                WindowsLaunch::Elevation => {
+                    format!("\"{}\" {}", exe.display(), mode.arguments(dir))
+                }
+            };
+            let wide = to_wide(&cmd);
+            let mut count = 0;
+            let argv = unsafe { CommandLineToArgvW(PCWSTR(wide.as_ptr()), &mut count) };
+            assert!(!argv.is_null());
+            let args: Vec<_> = unsafe { std::slice::from_raw_parts(argv, count as usize) }
+                .iter()
+                .map(|arg| OsString::from_wide(unsafe { arg.as_wide() }))
+                .collect();
+            unsafe {
+                let _ = LocalFree(Some(HLOCAL(argv.cast())));
+            }
+            assert_eq!(args[0], exe.as_os_str());
+            assert_eq!(
+                WindowsLaunch::parse(args.into_iter().skip(1)),
+                Some((mode, dir.to_owned()))
+            );
+        }
+    }
+}

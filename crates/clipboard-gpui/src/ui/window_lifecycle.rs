@@ -524,7 +524,7 @@ impl ClipboardView {
         }
     }
 
-    /// 「立即以管理员重启」：同步落盘偏好后发 UAC 重启，成功即退出本进程。
+    /// 「立即以管理员重启」：同步落盘偏好，新实例确认启动后退出。
     /// 设置走 worker 的异步命令在退出前可能来不及落库，因此这里直写数据库。
     #[cfg(windows)]
     pub(super) fn relaunch_as_admin(&mut self, cx: &mut Context<Self>) {
@@ -550,10 +550,9 @@ impl ClipboardView {
             cx.notify();
             return;
         }
-        let _ = clipboard_platform::launch_env::mark_wait_for_instance(&self.service.data_dir);
-        match clipboard_platform::elevation::relaunch_elevated() {
+        self.run_as_admin.value = true;
+        match clipboard_platform::elevation::relaunch_elevated(&self.service.data_dir, false) {
             Ok(()) => {
-                self.run_as_admin.value = true;
                 self.exiting.set(true);
                 cx.quit();
             }
