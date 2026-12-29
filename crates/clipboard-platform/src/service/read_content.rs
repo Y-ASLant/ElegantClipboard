@@ -91,15 +91,19 @@ pub(super) struct ClipboardSnapshot {
     pub(super) extra: Vec<NativeFormatCapture>,
     pub(super) formats: Vec<String>,
 }
+
+/// 主内容、采集警告和用于保留选区及来源网址的原始 CF_HTML。
+type ContentRead = (
+    Option<CapturedClipboard>,
+    Option<&'static str>,
+    Option<Vec<u8>>,
+);
+
 pub(super) fn read_content(
     clipboard: &ClipboardContext,
     allowed: &CaptureFormatPreference,
     #[cfg(target_os = "linux")] formats: Option<&[String]>,
-) -> Result<(
-    Option<CapturedClipboard>,
-    Option<&'static str>,
-    Option<Vec<u8>>,
-)> {
+) -> Result<ContentRead> {
     if allowed.allows_files() && clipboard.has(ContentFormat::Files) {
         #[cfg(target_os = "linux")]
         let paths = super::file_list::read_files(clipboard)?;
