@@ -67,6 +67,11 @@ pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
         Command::SetPasteKey(key) => {
             worker.save_setting(key, Preferences::set_paste_key, Event::PasteKeySaved)
         }
+        Command::SetPlainTextPaste(enabled) => worker.save_setting(
+            enabled,
+            Preferences::set_plain_text_paste,
+            Event::PlainTextPasteSaved,
+        ),
         Command::SetPasteDeliveryMode(mode) => worker.save_setting(
             mode,
             Preferences::set_paste_delivery_mode,

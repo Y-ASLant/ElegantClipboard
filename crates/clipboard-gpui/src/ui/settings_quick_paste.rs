@@ -4,6 +4,38 @@ use super::*;
 use gpui_kit::component::setting::SettingItem;
 
 impl SettingsWindowView {
+    pub(super) fn settings_plain_text_paste_items(&self, cx: &Context<Self>) -> Vec<SettingItem> {
+        let Some(state) = owner_state(&self.owner, cx) else {
+            return Vec::new();
+        };
+        vec![
+            add_setting_keywords(
+                self.setting(
+                    ("默认粘贴方式", "Default paste mode"),
+                    choice_field(
+                        [
+                            (false, tr(self.language, "保留原格式", "Original format")),
+                            (true, tr(self.language, "始终纯文本", "Plain text")),
+                        ],
+                        state.plain_text_paste.value,
+                        self.update_owner(|owner, enabled, cx| {
+                            SettingsController::save_pending(
+                                owner,
+                                |owner| &mut owner.plain_text_paste,
+                                true,
+                                enabled,
+                                Command::SetPlainTextPaste,
+                                cx,
+                            );
+                        }),
+                    ),
+                ),
+                &["保留原格式", "始终纯文本", "Original format", "Plain text"],
+            )
+            .disabled(state.plain_text_paste.pending),
+        ]
+    }
+
     pub(super) fn settings_quick_paste_items(&self, cx: &Context<Self>) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
             return Vec::new();

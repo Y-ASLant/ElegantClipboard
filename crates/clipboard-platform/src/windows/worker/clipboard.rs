@@ -1,20 +1,20 @@
 use super::super::{
     capture::lock_capture_state,
-    file_actions::{item_paths_for_action, plain_text_for_copy},
+    file_actions::{item_paths_for_action, plain_text_for_copy, prepare_copy_mode},
 };
 use super::clipboard_write::{
-    rich_clipboard_matches, verified_copy_sequence, write_extras_session, write_image_with_file,
-    write_rich_clipboard,
+    rich_clipboard_matches, rtf_clipboard_matches, verified_copy_sequence, write_image_with_file,
+    write_rich_clipboard, write_rtf_locked, write_with_extras,
 };
 use super::{Event, Worker, clipboard_content::rtf_for_copy};
-use crate::service::read_content::RTF_FORMAT;
 use ::windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use anyhow::{Context, Result, anyhow, bail};
-use clipboard_core::{History, database::ClipboardItem};
-use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
+use clipboard_core::History;
+use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext, common::ContentData};
 use std::{path::Path, thread};
 
-use crate::service::protocol::{CopyFormat, CopyMode, CopyPurpose};
+use crate::service::protocol::{CopyMode, CopyPurpose};
+use crate::service::read_html::{HTML_FORMAT, cf_html_for_write};
 
 impl Worker {
     pub(super) fn handle_merge(&mut self, ids: Vec<i64>, purpose: CopyPurpose) -> Result<()> {
@@ -40,6 +40,7 @@ impl Worker {
     ) -> Result<()> {
         self.clipboard_stash = None;
         let mut item = self.history.item(id)?;
+        let mode = prepare_copy_mode(mode, &mut item)?;
         let plain_text = match mode {
             CopyMode::PlainText => Some(plain_text_for_copy(&item).map(|text| text.into_owned())),
             CopyMode::Transform(transform) => {
@@ -49,41 +50,9 @@ impl Worker {
             _ => None,
         };
         let plain_text = plain_text.transpose()?;
-        if mode == CopyMode::Original
-            && item.content_type == "html"
-            && item.text_content.as_deref().is_none_or(str::is_empty)
-        {
-            item.text_content = Some(clipboard_core::html_text::html_to_text(
-                item.html_content.as_deref().context("记录没有 HTML 内容")?,
-            )?);
-        }
         let path_text = (mode == CopyMode::Paths)
             .then(|| item_paths_for_action(&item).map(|paths| paths.join("\n")))
             .transpose()?;
-        let single_format = match mode {
-            CopyMode::Html => Some(CopyFormat::Html),
-            CopyMode::Rtf => Some(CopyFormat::Rtf),
-            _ => None,
-        };
-        if let Some(format) = single_format {
-            let (label, available) = match format {
-                CopyFormat::Html => (
-                    "HTML 格式",
-                    item.html_content
-                        .as_deref()
-                        .is_some_and(|value| !value.is_empty()),
-                ),
-                CopyFormat::Rtf => (
-                    "RTF 格式",
-                    item.rtf_content
-                        .as_deref()
-                        .is_some_and(|value| !value.is_empty()),
-                ),
-            };
-            if !available {
-                bail!("该记录没有{label}内容");
-            }
-        }
         let is_rich = mode == CopyMode::Original && item.kind().is_some_and(|kind| kind.is_rich());
         let files = if mode == CopyMode::Files {
             if item.content_type != "image" {
@@ -112,24 +81,62 @@ impl Worker {
         } else {
             None
         };
+        let extra_result = if matches!(mode, CopyMode::Original | CopyMode::Html) {
+            self.history.native_formats_for_copy(id)
+        } else {
+            Ok(Vec::new())
+        };
+        let native = extra_result.as_deref().unwrap_or_default();
+        let html = if is_rich || mode == CopyMode::Html {
+            item.html_content
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|body| {
+                    cf_html_for_write(
+                        body,
+                        native
+                            .iter()
+                            .filter(|(name, _)| name.eq_ignore_ascii_case(HTML_FORMAT))
+                            .map(|(_, data)| data.as_slice()),
+                    )
+                })
+        } else {
+            None
+        };
+        if mode == CopyMode::Html && html.is_none() {
+            bail!("该记录没有 HTML 格式内容");
+        }
+        // 显式 HTML 只取原生头和选区，不发布其他格式。
+        let extras = if mode == CopyMode::Original {
+            native
+        } else {
+            &[]
+        };
         // 快照只在此次写回及成功事件均完成后才绑定到请求。
-        let stash = (purpose.request_id().is_some() && mode == CopyMode::Original)
+        let stash = (purpose.request_id().is_some() && mode.is_default_paste())
             .then(|| self.snapshot_clipboard_for_paste())
             .flatten();
         let mut state = lock_capture_state(&self.state)?;
-        let mut warning = None;
+        let mut warning;
         // A setter can fail after clearing or writing one image format. Record
         // its sequence before propagating errors to suppress partial self-capture.
         let clipboard_sequence = if let Some(files) = files {
-            let result = self.clipboard.set_files(files.clone());
-            state.ignored_sequence = unsafe { GetClipboardSequenceNumber() };
-            result.map_err(|error| anyhow!("复制文件失败：{error}"))?;
+            warning = write_with_extras(extras, &mut state.ignored_sequence, || {
+                clipboard_win::raw::set_file_list_with(&files, clipboard_win::options::NoClear)
+                    .map_err(|error| anyhow!("复制文件失败：{error}"))
+            })?;
             verified_copy_sequence(
                 || unsafe { GetClipboardSequenceNumber() },
                 || crate::service::file_list::read_files().ok().as_ref() == Some(&files),
             )?
         } else if let Some(png) = image {
-            write_image_with_file(&item, &self.data_dir, &png, &mut state.ignored_sequence)?;
+            warning = write_image_with_file(
+                &item,
+                &self.data_dir,
+                &png,
+                extras,
+                &mut state.ignored_sequence,
+            )?;
             verified_copy_sequence(
                 || unsafe { GetClipboardSequenceNumber() },
                 || {
@@ -139,104 +146,54 @@ impl Worker {
                         .is_some_and(|actual| actual == png)
                 },
             )?
-        } else if is_rich {
-            // Record partial self-writes as ignored before an error is
-            // returned, so the listener cannot add them to history.
+        } else if is_rich || mode == CopyMode::Html {
+            let text = item
+                .text_content
+                .as_deref()
+                .filter(|s| is_rich && !s.is_empty());
             let rtf = item
                 .rtf_content
                 .as_deref()
+                .filter(|_| is_rich)
                 .and_then(clipboard_core::rich::decode_rtf_for_clipboard);
-            let extras = self.history.native_formats_for_copy(id)?;
-            let extras_failed =
-                write_rich_clipboard(&item, rtf.as_deref(), &extras, &mut state.ignored_sequence)?;
-            let sequence = verified_rich_sequence(&self.clipboard, &item, rtf.as_deref(), &extras)?;
-            let rich_preserved = item
-                .html_content
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
-                || rtf.is_some();
-            if !rich_preserved {
+            let html = html.as_deref();
+            warning = write_rich_clipboard(
+                text,
+                html,
+                rtf.as_deref(),
+                extras,
+                &mut state.ignored_sequence,
+            )?;
+            let sequence = verified_copy_sequence(
+                || unsafe { GetClipboardSequenceNumber() },
+                || rich_clipboard_matches(&self.clipboard, text, html, rtf.as_deref()),
+            )?;
+            if html.is_none() && rtf.is_none() {
                 warning = Some("富文本格式未写回，已按纯文本复制".into());
-            } else if !extras_failed.is_empty() {
-                warning = Some(format!("部分原生格式未写回：{}", extras_failed.join("、")));
             }
             sequence
-        } else if let Some(format) = single_format {
-            // 单一格式写回：HTML 或 RTF，缺少该格式时已在上方报错。
-            // HTML 经 clipboard-rs 写回会包上 CF_HTML 片段头，校验用包含语义；
-            // RTF 写原始字节，逐字节比对。
-            let label = match format {
-                CopyFormat::Html => "HTML 格式",
-                CopyFormat::Rtf => "RTF 格式",
-            };
-            let (contents, expected_html) = if format == CopyFormat::Html {
-                let html = item.html_content.clone().unwrap_or_default();
-                (vec![ClipboardContent::Html(html.clone())], Some(html))
-            } else {
-                (vec![rtf_for_copy(item.rtf_content.as_deref())?], None)
-            };
-            let result = self.clipboard.set(contents);
-            state.ignored_sequence = unsafe { GetClipboardSequenceNumber() };
-            result.map_err(|error| anyhow!("复制{label}失败：{error}"))?;
-            let matches = |clipboard: &ClipboardContext| {
-                if let Some(expected) = &expected_html {
-                    crate::service::read_html::read_html(clipboard)
-                        .ok()
-                        .is_some_and(|actual| actual.html.contains(expected.as_str()))
-                } else {
-                    // RTF 以 NUL 终止；写回与读回都可能带尾部 NUL，两侧都剥离后比对。
-                    let expected = item
-                        .rtf_content
-                        .as_deref()
-                        .and_then(clipboard_core::rich::decode_rtf_for_clipboard);
-                    let actual = clipboard.get_buffer(RTF_FORMAT).ok();
-                    match (actual, expected) {
-                        (Some(actual), Some(expected)) => {
-                            let actual = actual.strip_suffix([0u8].as_slice()).unwrap_or(&actual);
-                            let expected =
-                                expected.strip_suffix([0u8].as_slice()).unwrap_or(&expected);
-                            actual == expected
-                        }
-                        _ => false,
-                    }
-                }
-            };
+        } else if mode == CopyMode::Rtf {
+            let rtf = rtf_for_copy(item.rtf_content.as_deref())?;
+            warning = write_with_extras(extras, &mut state.ignored_sequence, || {
+                write_rtf_locked(rtf.as_bytes())
+            })?;
             verified_copy_sequence(
                 || unsafe { GetClipboardSequenceNumber() },
-                || matches(&self.clipboard),
+                || rtf_clipboard_matches(&self.clipboard, rtf.as_bytes()),
             )?
         } else {
             let text = plain_text
                 .or(path_text)
                 .or(item.text_content)
                 .context("记录没有可复制的文本")?;
-            let result = self.clipboard.set_text(text.clone());
-            state.ignored_sequence = unsafe { GetClipboardSequenceNumber() };
-            result.map_err(|error| anyhow!("复制文本失败：{error}"))?;
-            // 原生格式仅补充 Original；纯文本、转换和路径复制必须保持纯文本。
-            let extras = if mode == CopyMode::Original {
-                self.history.native_formats_for_copy(id)?
-            } else {
-                Vec::new()
-            };
-            let extras_failed = if extras.is_empty() {
-                Vec::new()
-            } else {
-                write_extras_session(&extras)
-                    .unwrap_or_else(|_| extras.iter().map(|(name, _)| name.clone()).collect())
-            };
-            state.ignored_sequence = unsafe { GetClipboardSequenceNumber() };
-            let sequence = verified_copy_sequence(
+            warning = write_with_extras(extras, &mut state.ignored_sequence, || {
+                clipboard_win::raw::set_string_with(&text, clipboard_win::options::NoClear)
+                    .map_err(|error| anyhow!("复制文本失败：{error}"))
+            })?;
+            verified_copy_sequence(
                 || unsafe { GetClipboardSequenceNumber() },
-                || {
-                    self.clipboard.get_text().ok().as_ref() == Some(&text)
-                        && (extras.is_empty() || extras_verified_via_rs(&extras))
-                },
-            )?;
-            if !extras_failed.is_empty() {
-                warning = Some(format!("部分原生格式未写回：{}", extras_failed.join("、")));
-            }
-            sequence
+                || self.clipboard.get_text().is_ok_and(|actual| actual == text),
+            )?
         };
         // 确认结果必须仍是 setter 记录的写后序列；外部复制即使内容相同也不接管其序列。
         if clipboard_sequence != state.ignored_sequence
@@ -245,6 +202,9 @@ impl Worker {
             bail!("复制过程中剪贴板已被其他应用修改，请重试");
         }
         drop(state);
+        if let Err(error) = extra_result {
+            warning.get_or_insert_with(|| format!("部分原生格式未写回：{error}"));
+        }
         self.send_event(Event::Copied {
             id,
             purpose,
@@ -254,46 +214,6 @@ impl Worker {
         self.remember_paste_stash(purpose.request_id(), clipboard_sequence, stash);
         Ok(())
     }
-}
-
-/// 额外格式读回校验：单个短会话内逐条 raw 读取比对
-/// （clipboard_rs 的会话此刻已关闭，raw 读取需要已打开剪贴板）。
-fn extras_verified_via_rs(extras: &[(String, Vec<u8>)]) -> bool {
-    if extras.is_empty() {
-        return true;
-    }
-    let Ok(clipboard) = clipboard_win::Clipboard::new_attempts(10) else {
-        return false;
-    };
-    let verified = extras.iter().all(|(name, expected)| {
-        let Some(format) = clipboard_win::register_format(name) else {
-            return false;
-        };
-        let mut actual = Vec::new();
-        clipboard_win::raw::get_vec(format.get(), &mut actual).is_ok_and(|_| actual == *expected)
-    });
-    drop(clipboard);
-    verified
-}
-
-fn verified_rich_sequence(
-    clipboard: &ClipboardContext,
-    item: &ClipboardItem,
-    rtf: Option<&[u8]>,
-    extras: &[(String, Vec<u8>)],
-) -> Result<u32> {
-    for _ in 0..4 {
-        let before = unsafe { GetClipboardSequenceNumber() };
-        if !rich_clipboard_matches(clipboard, item, rtf) || !extras_verified_via_rs(extras) {
-            bail!("富文本写回后格式校验失败，请重试");
-        }
-        let after = unsafe { GetClipboardSequenceNumber() };
-        if before == after {
-            return Ok(after);
-        }
-        thread::yield_now();
-    }
-    bail!("富文本写回后剪贴板持续变化，请重试")
 }
 
 fn write_merged_clipboard(

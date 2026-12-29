@@ -189,6 +189,7 @@ fn window_behavior_defaults_and_persists_without_restoring_disabled_size() -> Re
     preferences.set_search_auto_clear(false)?;
     preferences.set_paste_close_window(false)?;
     preferences.set_paste_key(PasteKeyPreference::ShiftInsert)?;
+    preferences.set_plain_text_paste(true)?;
     preferences.set_paste_move_to_top(false)?;
     assert_eq!(preferences.window_size()?, None);
     drop(preferences);
@@ -203,6 +204,9 @@ fn window_behavior_defaults_and_persists_without_restoring_disabled_size() -> Re
     assert!(!preferences.search_auto_clear()?);
     assert!(!preferences.paste_close_window()?);
     assert_eq!(preferences.paste_key()?, PasteKeyPreference::ShiftInsert);
+    assert!(preferences.snapshot()?.plain_text_paste);
+    SettingsRepository::new(&db).set(PLAIN_TEXT_PASTE_KEY, "invalid")?;
+    assert!(!preferences.plain_text_paste()?);
     assert!(!preferences.paste_move_to_top()?);
     preferences.set_persist_window_size(true)?;
     assert_eq!(preferences.window_size()?, None);

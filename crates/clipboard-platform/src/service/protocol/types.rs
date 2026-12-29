@@ -10,6 +10,8 @@ pub enum CopyFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyMode {
     Original,
+    /// 默认粘贴偏好：仅在有可用文本时去除格式，图片、文件等仍用原格式。
+    PreferPlainText,
     PlainText,
     Paths,
     Files,
@@ -17,6 +19,12 @@ pub enum CopyMode {
     Html,
     Rtf,
     Transform(TextTransform),
+}
+
+impl CopyMode {
+    pub(in crate::service) fn is_default_paste(self) -> bool {
+        matches!(self, Self::Original | Self::PreferPlainText)
+    }
 }
 
 impl From<CopyFormat> for CopyMode {

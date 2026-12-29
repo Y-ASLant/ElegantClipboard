@@ -3,6 +3,7 @@
 ## 未发布
 
 - 修复 Windows 开机启动时命令提示符一闪而过、每次登录都弹出 UAC 提示，以及确认后自动弹出剪贴板面板的问题（[#219](https://github.com/Y-ASLant/ElegantClipboard/issues/219)）。开启「以管理员身份启动」并授权后，后续登录优先通过计划任务静默启动到托盘；任务不可用时仍由 Windows 请求确认。
+- 修复 Windows 上从历史记录粘贴 WPS 等应用的富文本时，因部分附加格式写入失败而无法粘贴的问题（[#220](https://github.com/Y-ASLant/ElegantClipboard/issues/220)）。默认保留原格式，也可在「设置 → 快捷键 → 文本粘贴」中选择「始终纯文本」。
 
 ## 2.0.0 · Stable · 2026-12-26
 

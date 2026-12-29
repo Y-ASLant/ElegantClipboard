@@ -34,6 +34,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
         search_auto_clear: false,
         paste_close_window: false,
         paste_key: PasteKeyPreference::ShiftInsert,
+        plain_text_paste: true,
         paste_move_to_top: false,
         dedup_strategy: DedupStrategy::AlwaysNew,
         restore_clipboard: true,
@@ -154,6 +155,7 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
     preferences.set_search_auto_clear(expected.search_auto_clear)?;
     preferences.set_paste_close_window(expected.paste_close_window)?;
     preferences.set_paste_key(expected.paste_key)?;
+    preferences.set_plain_text_paste(expected.plain_text_paste)?;
     preferences.set_paste_move_to_top(expected.paste_move_to_top)?;
     preferences.set_dedup_strategy(expected.dedup_strategy)?;
     preferences.set_restore_clipboard(expected.restore_clipboard)?;

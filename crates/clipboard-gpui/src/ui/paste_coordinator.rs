@@ -20,6 +20,7 @@ struct Delivery {
 struct Sequence {
     ids: Vec<i64>,
     target: Target,
+    mode: CopyMode,
     delivered: usize,
     request: Option<(u64, i64)>,
 }
@@ -171,13 +172,14 @@ impl PasteCoordinator {
         finished
     }
 
-    pub fn start_sequence(&mut self, ids: Vec<i64>, target: Target) -> bool {
+    pub fn start_sequence(&mut self, ids: Vec<i64>, target: Target, mode: CopyMode) -> bool {
         if self.pending() || self.quick_pending() || self.sequence.is_some() || ids.len() < 2 {
             return false;
         }
         self.sequence = Some(Sequence {
             ids,
             target,
+            mode,
             delivered: 0,
             request: None,
         });
@@ -193,12 +195,12 @@ impl PasteCoordinator {
             return None;
         }
         let id = *queue.ids.get(queue.delivered)?;
-        let target = queue.target;
-        let request_id = self.begin_copy(target, wait);
+        let mode = queue.mode;
+        let request_id = self.begin_copy(queue.target, wait);
         self.sequence.as_mut()?.request = Some((request_id, id));
         Some(Command::Copy {
             id,
-            mode: CopyMode::Original,
+            mode,
             purpose: CopyPurpose::Paste { request_id },
         })
     }
@@ -267,8 +269,8 @@ impl PasteCoordinator {
             _ => return None,
         };
         let sequence_owned = matches!(command,
-            Command::Copy { id, mode: CopyMode::Original, purpose: CopyPurpose::Paste { request_id } }
-                if self.sequence.as_ref().is_some_and(|queue| queue.request == Some((*request_id, *id))));
+             Command::Copy { id, mode, purpose: CopyPurpose::Paste { request_id } }
+                 if self.sequence.as_ref().is_some_and(|queue| queue.mode == *mode && queue.request == Some((*request_id, *id))));
         let mut interrupted = if sequence_owned {
             Interrupted::default()
         } else {

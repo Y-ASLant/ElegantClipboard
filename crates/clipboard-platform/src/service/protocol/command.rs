@@ -150,6 +150,7 @@ pub enum Command {
     SetSearchAutoClear(bool),
     SetPasteCloseWindow(bool),
     SetPasteKey(PasteKeyPreference),
+    SetPlainTextPaste(bool),
     SetPasteDeliveryMode(PasteDeliveryMode),
     SetPasteMoveToTop(bool),
     SetQuickPasteEnabled(bool),

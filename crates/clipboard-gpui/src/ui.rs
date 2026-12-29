@@ -284,6 +284,7 @@ struct DragMotionState {
 
 enum HistoryMenuAction {
     Paste,
+    PasteOriginal,
     PastePlainText,
     /// 富文本条目按单一格式复制/粘贴。
     PasteAsFormat(CopyFormat),

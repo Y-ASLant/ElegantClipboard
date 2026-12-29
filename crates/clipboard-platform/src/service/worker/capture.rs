@@ -57,6 +57,18 @@ impl Worker {
             self.history
                 .set_source_app(id, &source.history_label(), icon.as_deref())?;
         }
+        #[cfg(windows)]
+        let extra = {
+            let mut extra = extra;
+            extra.retain(|format| {
+                !super::super::read_formats::is_drop_effect(&format.name)
+                    && (self.monitor_types.html
+                        || !format
+                            .name
+                            .eq_ignore_ascii_case(super::super::read_html::HTML_FORMAT))
+            });
+            extra
+        };
         if !extra.is_empty() {
             let skips = self.history.attach_native_formats(id, extra)?;
             if !skips.is_empty() {

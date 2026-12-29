@@ -39,6 +39,7 @@ const SEARCH_AUTO_FOCUS_KEY: &str = "gpui_search_auto_focus";
 const SEARCH_AUTO_CLEAR_KEY: &str = "gpui_search_auto_clear";
 const PASTE_CLOSE_WINDOW_KEY: &str = "gpui_paste_close_window";
 const PASTE_KEY_KEY: &str = "gpui_paste_key";
+const PLAIN_TEXT_PASTE_KEY: &str = "gpui_plain_text_paste";
 const PASTE_MOVE_TO_TOP_KEY: &str = "gpui_paste_move_to_top";
 const QUICK_PASTE_ENABLED_KEY: &str = "gpui_quick_paste_enabled";
 const PASTE_DELIVERY_MODE_KEY: &str = "gpui_paste_delivery_mode";
@@ -315,6 +316,14 @@ impl Preferences {
             },
         )?;
         Ok(())
+    }
+
+    pub fn plain_text_paste(&self) -> Result<bool> {
+        self.bool_pref(PLAIN_TEXT_PASTE_KEY, false)
+    }
+
+    pub fn set_plain_text_paste(&self, enabled: bool) -> Result<()> {
+        self.set_bool_pref(PLAIN_TEXT_PASTE_KEY, enabled)
     }
 
     pub fn paste_move_to_top(&self) -> Result<bool> {

@@ -124,6 +124,7 @@ pub enum Event {
     SearchAutoClearSaved(Result<bool, String>),
     PasteCloseWindowSaved(Result<bool, String>),
     PasteKeySaved(Result<PasteKeyPreference, String>),
+    PlainTextPasteSaved(Result<bool, String>),
     PasteDeliveryModeSaved(Result<PasteDeliveryMode, String>),
     PasteMoveToTopSaved(Result<bool, String>),
     QuickPasteEnabledSaved(Result<bool, String>),

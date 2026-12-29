@@ -1,8 +1,28 @@
+use super::CopyMode;
 use anyhow::{Context, Result, bail};
 use clipboard_core::{History, database::ClipboardItem};
 #[cfg(windows)]
 use std::path::PathBuf;
 use std::{borrow::Cow, path::Path};
+
+/// 必须在加载完整条目后决定：槽位和序列粘贴在 UI 端可能只有 id。
+pub(super) fn prepare_copy_mode(mode: CopyMode, item: &mut ClipboardItem) -> Result<CopyMode> {
+    if !mode.is_default_paste() {
+        return Ok(mode);
+    }
+    if !item.kind().is_some_and(|kind| kind.is_text_like()) {
+        return Ok(CopyMode::Original);
+    }
+    match clipboard_core::html_text::item_plain_text(item)? {
+        Some(Cow::Borrowed(_)) => Ok(mode),
+        Some(Cow::Owned(text)) => {
+            item.text_content = Some(text);
+            Ok(mode)
+        }
+        // 无文本表示的 RTF 等记录不能因偏好设置而消失。
+        None => Ok(CopyMode::Original),
+    }
+}
 
 pub(super) fn plain_text_for_copy(item: &ClipboardItem) -> Result<Cow<'_, str>> {
     if !item.kind().is_some_and(|kind| kind.is_text_like()) {

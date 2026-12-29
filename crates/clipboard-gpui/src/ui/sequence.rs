@@ -43,7 +43,8 @@ impl ClipboardView {
         }
         let ids = self.selected_ids.iter().copied().collect();
         self.close_hover_preview("sequence_started", cx);
-        if !self.paste_state.start_sequence(ids, target) {
+        let mode = self.default_paste_mode();
+        if !self.paste_state.start_sequence(ids, target, mode) {
             return;
         }
         if self.confirmation == Some(HistoryConfirmation::Selection) {

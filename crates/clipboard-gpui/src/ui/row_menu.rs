@@ -52,7 +52,7 @@ impl RowMenu<'_> {
         let view = self.view.clone();
         let id = self.id;
         let icon = match &action {
-            HistoryMenuAction::Paste => IconName::Replace,
+            HistoryMenuAction::Paste | HistoryMenuAction::PasteOriginal => IconName::Replace,
             HistoryMenuAction::PastePlainText
             | HistoryMenuAction::PasteAsFormat(_)
             | HistoryMenuAction::PasteTransformed(_)
@@ -177,6 +177,9 @@ impl ClipboardView {
         self.history.selected = Some(id);
         match action {
             HistoryMenuAction::Paste => self.paste_selected(id, window, cx),
+            HistoryMenuAction::PasteOriginal => {
+                self.copy_or_paste_generic(id, CopyMode::Original, window, cx)
+            }
             HistoryMenuAction::PastePlainText => self.copy_or_paste_plain_text(id, window, cx),
             HistoryMenuAction::PasteAsFormat(format) => {
                 self.copy_or_paste_format(id, *format, window, cx)
@@ -281,6 +284,7 @@ impl ClipboardView {
                 view._tray.is_some() && paste::is_external_target(window, target)
             });
             let paste_pending = view.paste_state.pending();
+            let prefer_plain = can_paste && text_like && view.plain_text_paste.value;
             let save_as_pending = view.save_as_pending.is_some();
             let save_as_name = Self::save_as_suggested_for(item);
             let editor_unavailable = view.todo_editor_unavailable();
@@ -324,7 +328,11 @@ impl ClipboardView {
                     let copy = tr(language, "复制", "Copy");
                     let menu = if can_paste {
                         menu.item(actions.item(
-                            tr(language, "粘贴到原窗口", "Paste to previous window"),
+                            if prefer_plain {
+                                tr(language, "粘贴纯文本", "Paste as plain text")
+                            } else {
+                                tr(language, "粘贴到原窗口", "Paste to previous window")
+                            },
                             paste_pending,
                             HistoryMenuAction::Paste,
                             activate,
@@ -339,7 +347,15 @@ impl ClipboardView {
                         menu.item(actions.item(copy, false, HistoryMenuAction::Copy, activate))
                     };
                     let menu = menu
-                        .when(text_like, |menu| {
+                        .when(prefer_plain, |menu| {
+                            menu.item(actions.item(
+                                tr(language, "按原格式粘贴", "Paste in original format"),
+                                paste_pending,
+                                HistoryMenuAction::PasteOriginal,
+                                None,
+                            ))
+                        })
+                        .when(text_like && !prefer_plain, |menu| {
                             menu.item(actions.item(
                                 copy_or_paste_label(language, can_paste, "纯文本", "plain text"),
                                 paste_pending,

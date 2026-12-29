@@ -207,6 +207,7 @@ impl ClipboardView {
         let search_auto_focus = service.initial_preferences.search_auto_focus;
         let search_auto_clear = service.initial_preferences.search_auto_clear;
         let panel_keyboard_capture = service.initial_preferences.panel_keyboard_capture;
+        let plain_text_paste = service.initial_preferences.plain_text_paste;
         let (paste_close_window, paste_key, paste_move_to_top, paste_delivery_mode) = (
             service.initial_preferences.paste_close_window,
             service.initial_preferences.paste_key,
@@ -493,6 +494,7 @@ impl ClipboardView {
             panel_keyboard_capture: PendingPref::new(panel_keyboard_capture),
             paste_close_window: PendingPref::new(paste_close_window),
             paste_key: PendingPref::new(paste_key),
+            plain_text_paste: PendingPref::new(plain_text_paste),
             paste_delivery_mode: PendingPref::new(paste_delivery_mode),
             paste_move_to_top: PendingPref::new(paste_move_to_top),
             dedup_strategy: PendingPref::new(initial_dedup_strategy),

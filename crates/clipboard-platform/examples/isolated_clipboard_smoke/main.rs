@@ -7,9 +7,21 @@ fn main() {
 mod station_guard;
 
 #[cfg(windows)]
+fn assert_rtf_payload(actual: &[u8], expected: &[u8]) {
+    let end = expected.iter().rposition(|&byte| byte != 0).unwrap() + 1;
+    let padding = actual
+        .strip_prefix(&expected[..end])
+        .expect("RTF 正文不一致");
+    assert!(
+        padding.iter().all(|&byte| byte == 0),
+        "RTF 尾部存在非零数据"
+    );
+}
+
+#[cfg(windows)]
 fn main() -> anyhow::Result<()> {
     use anyhow::{Context, anyhow, bail};
-    use clipboard_core::PreviewContent;
+    use clipboard_core::{NativeFormatCapture, PreviewContent};
     use clipboard_platform::{Command, CopyMode, CopyPurpose, Event, Service};
     use clipboard_rs::{
         Clipboard, ClipboardContent, ClipboardContext, ContentFormat, RustImageData,
@@ -80,6 +92,7 @@ fn main() -> anyhow::Result<()> {
         for name in [
             scenarios::NATIVE_FORMAT_NAME,
             regressions::NATIVE_FORMAT_NAME,
+            "Preferred DropEffect",
         ] {
             formats = formats.with_name(name).context("冒烟原生格式名无效")?;
         }
@@ -201,11 +214,11 @@ fn main() -> anyhow::Result<()> {
             .available_formats()
             .map_err(|error| anyhow!("列出富文本格式失败：{error}"))?
     );
-    assert_eq!(
-        clipboard
+    assert_rtf_payload(
+        &clipboard
             .get_buffer("Rich Text Format")
             .map_err(|error| anyhow!("读回 RTF 失败：{error}"))?,
-        rtf
+        rtf,
     );
     println!("rich capture/copy ok");
 
@@ -225,12 +238,38 @@ fn main() -> anyhow::Result<()> {
     assert!(!clipboard.has(ContentFormat::Rtf));
     println!("rich plain-text copy ok");
 
+    // 目标偏好只改变本次写入；同一记录随后仍能按原格式粘贴。
+    for (request_id, mode) in [(901, CopyMode::PreferPlainText), (902, CopyMode::Original)] {
+        let purpose = CopyPurpose::Paste { request_id };
+        service.send(Command::Copy {
+            id: rich_id,
+            mode,
+            purpose,
+        })?;
+        wait_copied(&events, rich_id, purpose)?;
+        assert_eq!(
+            clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
+            "rich smoke"
+        );
+        assert_eq!(
+            clipboard.has(ContentFormat::Html),
+            mode == CopyMode::Original
+        );
+        assert_eq!(
+            clipboard.has(ContentFormat::Rtf),
+            mode == CopyMode::Original
+        );
+    }
+    println!("preferred plain-text paste keeps rich history intact");
+
     let observed_html = "<b>observed rich snapshot</b>";
-    let observed_rtf = b"{\\rtf1 observed rich snapshot}\0";
+    let observed_rtf = b"{\\rtf1 observed rich snapshot}\0\0\0";
+    let observed_png = include_bytes!("../../tests/fixtures/test.png").as_slice();
     clipboard
         .set(vec![
             ClipboardContent::Html(observed_html.into()),
             ClipboardContent::Other("Rich Text Format".into(), observed_rtf.to_vec()),
+            ClipboardContent::Other("PNG".into(), observed_png.to_vec()),
             ClipboardContent::Text("observed rich snapshot".into()),
         ])
         .map_err(|error| anyhow!("写入监听富文本样本失败：{error}"))?;
@@ -250,10 +289,105 @@ fn main() -> anyhow::Result<()> {
         observed.text_content.as_deref(),
         Some("observed rich snapshot")
     );
-    assert_eq!(
-        clipboard_core::rich::decode_rtf_for_clipboard(observed.rtf_content.as_deref().unwrap()),
-        Some(observed_rtf.to_vec())
+    assert_rtf_payload(
+        &clipboard_core::rich::decode_rtf_for_clipboard(observed.rtf_content.as_deref().unwrap())
+            .context("缺少监听 RTF")?,
+        observed_rtf,
     );
+    let extras = history.native_formats_for_copy(observed.id)?;
+    for primary in ["HTML Format", "Rich Text Format"] {
+        assert!(
+            observed
+                .formats
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(primary))
+        );
+    }
+    assert!(
+        !extras
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case("Rich Text Format"))
+    );
+    let original_html = clipboard
+        .get_buffer("HTML Format")
+        .map_err(|e| anyhow!("{e}"))?;
+    assert!(
+        extras
+            .iter()
+            .any(|(n, bytes)| n.eq_ignore_ascii_case("HTML Format") && *bytes == original_html)
+    );
+    assert!(
+        extras
+            .iter()
+            .any(|(n, data)| { n.eq_ignore_ascii_case("PNG") && data.as_slice() == observed_png })
+    );
+
+    // 模拟旧记录：同名原始载荷已与主内容不一致，不能覆盖主内容或参与附加校验。
+    history.attach_native_formats(
+        observed.id,
+        ["HTML Format", "rich text format"]
+            .into_iter()
+            .map(|name| NativeFormatCapture {
+                name: name.into(),
+                data: b"obsolete".to_vec(),
+            })
+            .collect(),
+    )?;
+    let purpose = CopyPurpose::Paste { request_id: 220 };
+    service.send(Command::Copy {
+        id: observed.id,
+        mode: CopyMode::Original,
+        purpose,
+    })?;
+    wait_copied(&events, observed.id, purpose)?;
+    assert!(
+        clipboard
+            .get_html()
+            .map_err(|e| anyhow!("{e}"))?
+            .contains(observed_html)
+    );
+    assert_rtf_payload(
+        &clipboard
+            .get_buffer("Rich Text Format")
+            .map_err(|e| anyhow!("{e}"))?,
+        observed_rtf,
+    );
+    assert_eq!(
+        clipboard.get_buffer("PNG").map_err(|e| anyhow!("{e}"))?,
+        observed_png
+    );
+
+    // 附加 RTF 只有填充字节，校验失败要有警告，但不能阻止已校验的纯文本粘贴。
+    history.attach_native_formats(
+        text_id,
+        vec![NativeFormatCapture {
+            name: "Rich Text Format".into(),
+            data: vec![0; 8],
+        }],
+    )?;
+    let purpose = CopyPurpose::Paste { request_id: 221 };
+    service.send(Command::Copy {
+        id: text_id,
+        mode: CopyMode::Original,
+        purpose,
+    })?;
+    wait_for(&events, "附加格式校验警告", |event| {
+        let Event::Copied {
+            id,
+            purpose: actual,
+            clipboard_sequence,
+            warning,
+        } = event
+        else {
+            return None;
+        };
+        assert_eq!((id, actual), (text_id, purpose));
+        assert!(warning.is_some_and(|message| message.contains("Rich Text Format")));
+        assert_ne!(clipboard_sequence, 0);
+        assert_eq!(clipboard_sequence, unsafe { GetClipboardSequenceNumber() });
+        Some(())
+    })?;
+    assert_eq!(clipboard.get_text().map_err(|e| anyhow!("{e}"))?, text);
     drop(history);
     clipboard
         .set(vec![ClipboardContent::Other(
@@ -268,11 +402,11 @@ fn main() -> anyhow::Result<()> {
         purpose: CopyPurpose::Copy,
     })?;
     wait_copied(&events, malformed_id, CopyPurpose::Copy)?;
-    assert_eq!(
-        clipboard
+    assert_rtf_payload(
+        &clipboard
             .get_buffer("Rich Text Format")
             .map_err(|error| anyhow!("{error}"))?,
-        b"\\*\\datastore\0"
+        b"\\*\\datastore\0",
     );
     println!("observed rich snapshot and malformed RTF roundtrip ok");
 
@@ -299,16 +433,43 @@ fn main() -> anyhow::Result<()> {
     let file = directory.path().join("file.txt");
     std::fs::write(&file, "isolated file")?;
     let file = file.to_str().context("测试文件路径不是 UTF-8")?.to_owned();
-    clipboard
-        .set_files(vec![file.clone()])
-        .map_err(|error| anyhow!("写入测试文件失败：{error}"))?;
+    let effect = clipboard_win::register_format("Preferred DropEffect").context("注册剪切标记")?;
+    {
+        let _guard = clipboard_win::Clipboard::new_attempts(10).map_err(|e| anyhow!("{e}"))?;
+        clipboard_win::raw::empty().map_err(|e| anyhow!("{e}"))?;
+        clipboard_win::raw::set_file_list_with(
+            std::slice::from_ref(&file),
+            clipboard_win::options::NoClear,
+        )
+        .map_err(|e| anyhow!("{e}"))?;
+        clipboard_win::raw::set_without_clear(effect.get(), &2u32.to_le_bytes())
+            .map_err(|e| anyhow!("{e}"))?;
+    }
     let file_id = snapshot("files")?;
+    assert!(clipboard_win::raw::is_format_avail(effect.get()));
+    let history = clipboard_core::History::open(directory.path().join("clipboard.db"))?;
+    assert!(
+        !history
+            .native_formats_for_copy(file_id)?
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("Preferred DropEffect"))
+    );
+    // 旧记录也必须按复制处理，不让资源管理器移动原文件。
+    history.attach_native_formats(
+        file_id,
+        vec![NativeFormatCapture {
+            name: "preferred DROPeffect".into(),
+            data: 2u32.to_le_bytes().to_vec(),
+        }],
+    )?;
+    drop(history);
     service.send(Command::Copy {
         id: file_id,
         mode: CopyMode::Original,
         purpose: CopyPurpose::Copy,
     })?;
     wait_copied(&events, file_id, CopyPurpose::Copy)?;
+    assert!(!clipboard_win::raw::is_format_avail(effect.get()));
     assert_eq!(
         clipboard
             .get_files()

@@ -1,6 +1,9 @@
 use super::super::{
     FailureKind,
-    file_actions::{explorer_command, item_paths_for_action, plain_text_for_copy, save_item_as},
+    file_actions::{
+        explorer_command, item_paths_for_action, plain_text_for_copy, prepare_copy_mode,
+        save_item_as,
+    },
 };
 use super::*;
 use clipboard_core::preferences::ThemePreference;
@@ -37,6 +40,47 @@ fn plain_text_copy_preserves_source_and_converts_legacy_html() -> Result<()> {
         legacy.content_type = kind.into();
         assert!(plain_text_for_copy(&legacy).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn preferred_plain_text_paste_preserves_non_text_items_and_explicit_formats() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    let id = history.capture_rich(
+        Some("<b>旧 &amp; 新</b>"),
+        None,
+        Some("原文"),
+        directory.path(),
+    )?;
+    let mut item = history.item(id)?;
+    let preferred = CopyMode::PreferPlainText;
+    assert_eq!(prepare_copy_mode(preferred, &mut item)?, preferred);
+    assert_eq!(item.text_content.as_deref(), Some("原文"));
+    for explicit in [
+        CopyMode::Html,
+        CopyMode::Rtf,
+        CopyMode::PlainText,
+        CopyMode::Original,
+    ] {
+        assert_eq!(prepare_copy_mode(explicit, &mut item)?, explicit);
+    }
+    for kind in ["files", "image"] {
+        item.content_type = kind.into();
+        assert_eq!(prepare_copy_mode(preferred, &mut item)?, CopyMode::Original);
+    }
+    item.content_type = "html".into();
+    item.text_content = None;
+    assert_eq!(prepare_copy_mode(preferred, &mut item)?, preferred);
+    assert_eq!(item.text_content.as_deref(), Some("旧 & 新"));
+    item.text_content = None;
+    item.html_content = Some("<script>hidden</script>".into());
+    assert_eq!(prepare_copy_mode(preferred, &mut item)?, CopyMode::Original);
+    let rtf = history.capture_rich(None, Some(b"{\\rtf1 missing}"), None, directory.path())?;
+    assert_eq!(
+        prepare_copy_mode(preferred, &mut history.item(rtf)?)?,
+        CopyMode::Original
+    );
     Ok(())
 }
 

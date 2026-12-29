@@ -178,6 +178,7 @@ pub(super) struct ClipboardView {
     pub(super) panel_keyboard_capture: PendingPref<bool>,
     pub(super) paste_close_window: PendingPref<bool>,
     pub(super) paste_key: PendingPref<PasteKeyPreference>,
+    pub(super) plain_text_paste: PendingPref<bool>,
     pub(super) paste_delivery_mode: PendingPref<PasteDeliveryMode>,
     pub(super) paste_move_to_top: PendingPref<bool>,
     pub(super) dedup_strategy: PendingPref<DedupStrategy>,

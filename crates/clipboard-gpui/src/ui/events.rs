@@ -269,6 +269,15 @@ impl ClipboardView {
                 );
                 true
             }
+            Event::PlainTextPasteSaved(result) => {
+                SettingsController::acknowledge_save(
+                    self,
+                    result,
+                    |this| &mut this.plain_text_paste,
+                    ("保存文本粘贴设置失败", "Failed to save text paste settings"),
+                );
+                true
+            }
             Event::PasteDeliveryModeSaved(result) => {
                 let refresh = result.is_ok();
                 SettingsController::acknowledge_save(

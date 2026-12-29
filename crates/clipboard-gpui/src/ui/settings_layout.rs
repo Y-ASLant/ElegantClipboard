@@ -168,6 +168,11 @@ impl SettingsWindowView {
                     &["唤出", "Open history"],
                     self.settings_shortcut_items(cx),
                 ),
+                 group(
+                     ("文本粘贴", "Text paste"),
+                     &["纯文本", "Plain text", "原格式", "Original format"],
+                     self.settings_plain_text_paste_items(cx),
+                 ),
                 group(
                     ("快速粘贴", "Quick paste"),
                     &[],

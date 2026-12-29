@@ -1,7 +1,7 @@
 use super::super::{
     CapturedClipboard,
     capture::{CaptureState, lock_capture_state, uses_content_identity},
-    file_actions::{item_paths_for_action, plain_text_for_copy},
+    file_actions::{item_paths_for_action, plain_text_for_copy, prepare_copy_mode},
     read_content::RTF_FORMAT,
 };
 use super::{Event, Worker, clipboard_content::rtf_for_copy, image_tmp::ensure_temp_png};
@@ -49,13 +49,14 @@ impl Worker {
         purpose: CopyPurpose,
     ) -> Result<()> {
         self.clipboard_stash = None;
-        let item = self.history.item(id)?;
+        let mut item = self.history.item(id)?;
+        let mode = prepare_copy_mode(mode, &mut item)?;
         let mut contents = Vec::new();
         let mut rich = false;
         match mode {
-            CopyMode::PlainText => contents.push(ClipboardContent::Text(
-                plain_text_for_copy(&item)?.into_owned(),
-            )),
+            CopyMode::PlainText | CopyMode::PreferPlainText => contents.push(
+                ClipboardContent::Text(plain_text_for_copy(&item)?.into_owned()),
+            ),
             CopyMode::Transform(transform) => contents.push(ClipboardContent::Text(
                 transform.apply(&plain_text_for_copy(&item)?),
             )),
@@ -109,10 +110,6 @@ impl Worker {
                 "html" | "rtf" => {
                     if let Some(text) = item.text_content.as_ref().filter(|text| !text.is_empty()) {
                         contents.push(ClipboardContent::Text(text.clone()));
-                    } else if let Some(html) = &item.html_content {
-                        contents.push(ClipboardContent::Text(
-                            clipboard_core::html_text::html_to_text(html)?,
-                        ));
                     }
                     if let Some(html) = item.html_content.as_ref().filter(|html| !html.is_empty()) {
                         contents.push(ClipboardContent::Html(html.clone()));
@@ -141,7 +138,7 @@ impl Worker {
                     .map(|(name, data)| ClipboardContent::Other(name, data)),
             );
         }
-        let stash = (purpose.request_id().is_some() && mode == CopyMode::Original)
+        let stash = (purpose.request_id().is_some() && mode.is_default_paste())
             .then(|| self.snapshot_clipboard_for_paste())
             .flatten();
         if contents.is_empty() {

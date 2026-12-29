@@ -281,13 +281,7 @@ pub(super) fn core_paste_variants(
     let rtf_actual = clipboard
         .get_buffer("Rich Text Format")
         .map_err(|error| anyhow!("读回 RTF 失败：{error}"))?;
-    // 写回的 RTF 带系统惯例的 NUL 终止符。
-    assert_eq!(
-        rtf_actual
-            .strip_suffix([0u8].as_slice())
-            .unwrap_or(&rtf_actual),
-        b"{\\rtf1 format smoke}".as_slice()
-    );
+    super::assert_rtf_payload(&rtf_actual, b"{\\rtf1 format smoke}");
 
     // 去重策略：always_new 下同文本产生新条目；切回后合并。
     let set_strategy = |strategy| -> Result<()> {

@@ -1,7 +1,7 @@
 //! 仅由已切换到独立窗口站的主程序调用，不读取或写入交互桌面剪贴板。
 use super::scenarios::{wait_copied, wait_for, wait_item, wait_snapshot_by_preview};
 use anyhow::{Context, Result, anyhow};
-use clipboard_core::History;
+use clipboard_core::{History, NativeFormatCapture};
 use clipboard_platform::{Command, CopyMode, CopyPurpose, Event, Service};
 use clipboard_rs::{
     Clipboard, ClipboardContent, ClipboardContext, RustImageData, common::RustImage,
@@ -51,6 +51,28 @@ pub(super) fn run(
         item.content_type == "image" && item.image_width == Some(2) && item.image_height == Some(2)
     })?;
     let path = item.image_path.as_deref().context("图片未保存为像素附件")?;
+    let history = History::open(data_dir.join("clipboard.db"))?;
+    assert!(
+        !history
+            .native_formats_for_copy(item.id)?
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("PNG"))
+    );
+    // 旧版额外保存的 PNG 不能覆盖磁盘上的新图片，其他附加表示仍须保留。
+    history.attach_native_formats(
+        item.id,
+        vec![
+            NativeFormatCapture {
+                name: "png".into(),
+                data: png,
+            },
+            NativeFormatCapture {
+                name: NATIVE_FORMAT_NAME.into(),
+                data: b"image metadata".to_vec(),
+            },
+        ],
+    )?;
+    drop(history);
     // 外部编辑原附件后，写回必须使用解码后的实际尺寸而不是数据库旧尺寸。
     std::fs::write(path, encoded_image(1, 1)?)?;
     service.send(Command::Copy {
@@ -63,6 +85,16 @@ pub(super) fn run(
         .map_err(|error| anyhow!("读回隔离 DIB 失败：{error}"))?;
     assert_eq!(i32::from_le_bytes(dib[4..8].try_into()?), 1);
     assert_eq!(i32::from_le_bytes(dib[8..12].try_into()?), 1);
+    assert_eq!(
+        clipboard.get_buffer("PNG").map_err(|e| anyhow!("{e}"))?,
+        std::fs::read(path)?
+    );
+    assert_eq!(
+        clipboard
+            .get_buffer(NATIVE_FORMAT_NAME)
+            .map_err(|e| anyhow!("{e}"))?,
+        b"image metadata"
+    );
     println!("image clipboard uses decoded dimensions ok");
 
     let text = "native payload original";
@@ -171,6 +203,37 @@ pub(super) fn run(
     );
     println!("matching clipboard restoration ok");
 
+    let purpose = CopyPurpose::Paste { request_id: 8005 };
+    service.send(Command::Copy {
+        id,
+        mode: CopyMode::PreferPlainText,
+        purpose,
+    })?;
+    let sequence = wait_copied(events, id, purpose)?;
+    assert_eq!(
+        clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
+        text
+    );
+    assert!(
+        !clipboard
+            .available_formats()
+            .map_err(|error| anyhow!("{error}"))?
+            .iter()
+            .any(|name| name == native)
+    );
+    service.send(Command::RestoreStashedClipboard {
+        request_id: 8005,
+        clipboard_sequence: sequence,
+    })?;
+    wait_for(events, "默认纯文本粘贴后恢复剪贴板", |event| {
+        matches!(event, Event::ClipboardRestored(Ok(true))).then_some(())
+    })?;
+    assert_eq!(
+        clipboard.get_text().map_err(|error| anyhow!("{error}"))?,
+        "matching request stash"
+    );
+    println!("preferred plain-text paste excludes native formats and restores clipboard ok");
+
     service.send(Command::Copy {
         id,
         mode: CopyMode::Original,
@@ -192,10 +255,76 @@ pub(super) fn run(
         "external content stays"
     );
     println!("external clipboard content survives restoration request ok");
+    html_selection_roundtrip(service, events, clipboard)?;
     service.send(Command::SetRestoreClipboard(false))?;
     wait_for(events, "停用剪贴板恢复", |event| {
         matches!(event, Event::RestoreClipboardSaved(Ok(false))).then_some(())
     })?;
+    Ok(())
+}
+
+fn html_selection_roundtrip(
+    service: &Service,
+    events: &async_channel::Receiver<Event>,
+    clipboard: &ClipboardContext,
+) -> Result<()> {
+    let before = "<html><body>不要复制<!--StartFragment-->";
+    let selection = "<strong>选区 Ω</strong>";
+    let after = "<!--EndFragment-->上下文</body></html>";
+    let header = |a: usize, b: usize, c: usize, d: usize| {
+        format!(
+            "Version:1.0\r\nStartHTML:{a:010}\r\nEndHTML:{b:010}\r\nStartFragment:{c:010}\r\nEndFragment:{d:010}\r\nSourceURL:https://example.org/selection\r\n"
+        )
+    };
+    let start = header(0, 0, 0, 0).len();
+    let from = start + before.len();
+    let to = from + selection.len();
+    let head = header(start, to + after.len(), from, to);
+    let bytes = format!("{head}{before}{selection}{after}\0").into_bytes();
+    clipboard
+        .set(vec![
+            ClipboardContent::Text("选区 Ω".into()),
+            ClipboardContent::Other("HTML Format".into(), bytes),
+        ])
+        .map_err(|e| anyhow!("{e}"))?;
+    let id = wait_snapshot_by_preview(events, "选区 Ω")?;
+    let html = || {
+        clipboard
+            .get_buffer("HTML Format")
+            .map_err(|e| anyhow!("{e}"))
+    };
+    let original = html()?;
+    for mode in [CopyMode::Html, CopyMode::Original] {
+        service.send(Command::Copy {
+            id,
+            mode,
+            purpose: CopyPurpose::Copy,
+        })?;
+        wait_copied(events, id, CopyPurpose::Copy)?;
+        assert_eq!(html()?, original);
+        assert_eq!(
+            clipboard.has(clipboard_rs::ContentFormat::Text),
+            mode == CopyMode::Original
+        );
+    }
+    let purpose = CopyPurpose::Paste { request_id: 8006 };
+    service.send(Command::Copy {
+        id,
+        mode: CopyMode::PreferPlainText,
+        purpose,
+    })?;
+    let clipboard_sequence = wait_copied(events, id, purpose)?;
+    assert!(!clipboard.has(clipboard_rs::ContentFormat::Html));
+    assert_eq!(clipboard.get_text().map_err(|e| anyhow!("{e}"))?, "选区 Ω");
+    service.send(Command::RestoreStashedClipboard {
+        request_id: 8006,
+        clipboard_sequence,
+    })?;
+    wait_for(events, "恢复 HTML 选区", |event| {
+        matches!(event, Event::ClipboardRestored(Ok(true))).then_some(())
+    })?;
+    assert_eq!(html()?, original);
+    println!("HTML selection offsets and SourceURL survive history and restoration");
     Ok(())
 }
 

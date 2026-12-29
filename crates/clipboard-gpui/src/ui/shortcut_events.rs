@@ -18,7 +18,7 @@ impl ClipboardView {
                 if !self.send(
                     Command::Copy {
                         id,
-                        mode: CopyMode::Original,
+                        mode: self.default_paste_mode(),
                         purpose: CopyPurpose::Paste { request_id },
                     },
                     cx,

@@ -66,6 +66,7 @@ pub(in crate::service) fn handle(worker: &mut Worker, command: Command) -> Resul
         | Command::SetPanelKeyboardCapture(_)
         | Command::SetPasteCloseWindow(_)
         | Command::SetPasteKey(_)
+        | Command::SetPlainTextPaste(_)
         | Command::SetPasteDeliveryMode(_)
         | Command::SetPasteMoveToTop(_)
         | Command::SetQuickPasteEnabled(_)

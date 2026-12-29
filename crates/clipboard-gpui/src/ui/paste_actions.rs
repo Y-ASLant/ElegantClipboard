@@ -139,6 +139,14 @@ impl ClipboardView {
         }
         true
     }
+    pub(super) fn default_paste_mode(&self) -> CopyMode {
+        if self.plain_text_paste.value {
+            CopyMode::PreferPlainText
+        } else {
+            CopyMode::Original
+        }
+    }
+
     pub(super) fn paste_selected(&mut self, id: i64, window: &Window, cx: &mut Context<Self>) {
         let Some(target) = self.paste_state.target() else {
             self.set_feedback_message(tr(
@@ -174,7 +182,7 @@ impl ClipboardView {
         if !self.send(
             Command::Copy {
                 id,
-                mode: CopyMode::Original,
+                mode: self.default_paste_mode(),
                 purpose: CopyPurpose::Paste { request_id },
             },
             cx,
@@ -226,7 +234,7 @@ impl ClipboardView {
     }
 
     /// 复制粘贴通用流程：目标窗口可用时走受控粘贴，否则直接复制。
-    fn copy_or_paste_generic(
+    pub(super) fn copy_or_paste_generic(
         &mut self,
         id: i64,
         mode: CopyMode,
