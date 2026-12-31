@@ -168,6 +168,12 @@ impl ClipboardView {
             .as_ref()
             .err()
             .map(ToString::to_string);
+        #[cfg(windows)]
+        let startup_repair = if startup.monitoring {
+            clipboard_platform::autostart::reconcile(&service.data_dir)
+        } else {
+            Ok(false)
+        };
         let autostart = clipboard_platform::autostart::enabled(&service.data_dir);
         let mut startup_errors: Vec<_> = [
             tray_error.map(|error| {
@@ -182,6 +188,17 @@ impl ClipboardView {
             }),
             outside_click_error,
             Self::autostart_startup_error(language, &autostart),
+            #[cfg(windows)]
+            startup_repair.as_ref().err().map(|error| {
+                format!(
+                    "{}: {error}",
+                    tr(
+                        language,
+                        "无法更新开机启动项",
+                        "Could not update startup entries"
+                    )
+                )
+            }),
             service.initial_data_warning.clone(),
         ]
         .into_iter()
@@ -561,7 +578,23 @@ impl ClipboardView {
         if !startup_errors.is_empty() {
             view.set_feedback_message(startup_errors.join("；"));
             view.is_error = true;
-        } else if !view.onboarding_visible() && !view.legacy_migration_visible() {
+        }
+        #[cfg(windows)]
+        if matches!(startup_repair, Ok(true)) {
+            Notice::Startup.show_desktop_notice(
+                tr(
+                    language,
+                    "已将开机启动项更新为当前保存位置，其他目录的数据已保留",
+                    "Startup now uses the current data folder. Other folders were left intact.",
+                ),
+                cx,
+            );
+            return view;
+        }
+        if startup_errors.is_empty()
+            && !view.onboarding_visible()
+            && !view.legacy_migration_visible()
+        {
             Notice::Startup.show_desktop_notice(
                 tr(
                     language,

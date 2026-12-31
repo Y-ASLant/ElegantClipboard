@@ -3,6 +3,7 @@
 ## 未发布
 
 - 修复微信复制图片或截图时，多种剪贴板格式包含相同大块数据引发的临时文件冲突（[#223](https://github.com/Y-ASLant/ElegantClipboard/issues/223)、[#224](https://github.com/Y-ASLant/ElegantClipboard/issues/224)）。附加格式保存失败时会提示主内容已存入历史，开启日志后可查看失败步骤和系统错误原因。
+- 修复 Windows 更改保存位置后开机启动两次、重复记录和通知的问题（[#222](https://github.com/Y-ASLant/ElegantClipboard/issues/222)）。升级后自动合并同一程序的重复启动项，使用当前保存位置，保留其他目录的历史数据和当前启动项在任务管理器中的禁用状态。
 - 修复 Windows 开机启动时命令提示符一闪而过、每次登录都弹出 UAC 提示，以及确认后自动弹出剪贴板面板的问题（[#219](https://github.com/Y-ASLant/ElegantClipboard/issues/219)）。开启「以管理员身份启动」并授权后，后续登录优先通过计划任务静默启动到托盘；任务不可用时仍由 Windows 请求确认。
 - 修复 Windows 上从历史记录粘贴 WPS 等应用的富文本时，因部分附加格式写入失败而无法粘贴的问题（[#220](https://github.com/Y-ASLant/ElegantClipboard/issues/220)）。默认保留原格式，也可在「设置 → 快捷键 → 文本粘贴」中选择「始终纯文本」。
 

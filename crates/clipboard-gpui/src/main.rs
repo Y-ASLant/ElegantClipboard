@@ -28,6 +28,19 @@ fn main() -> anyhow::Result<()> {
     use gpui_kit::component;
     rust_i18n::extend!(component);
     let mut options = options::Options::from_process()?;
+    // Suppress a stale login command before opening a database, importing
+    // pending data, consuming restart flags or requesting elevation.
+    #[cfg(windows)]
+    if options.start_hidden
+        && options.monitor
+        && !options.wait_for_instance
+        && let Some(requested) = options.data_dir.as_deref()
+    {
+        let Some(dir) = clipboard_platform::autostart::login_directory(requested)? else {
+            return Ok(());
+        };
+        options.data_dir = Some(dir);
+    }
     // 启动前只做目录迁移；导入在可见进度窗中执行。
     let data_dir = clipboard_platform::apply_startup_jobs(options.data_dir.as_deref())?;
     let mut wait_for_instance = clipboard_platform::launch_env::take_wait_for_instance(&data_dir);
