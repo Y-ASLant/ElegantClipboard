@@ -157,11 +157,12 @@ pub fn run(
         return Ok(());
     };
     #[cfg(windows)]
-    if service.initial_preferences.run_as_admin {
+    {
         use clipboard_platform::elevation;
-        if elevation::is_elevated()? {
-            if let Err(error) = elevation::sync_task(&service.data_dir, true) {
-                tracing::warn!(%error, "Cannot register administrator launch task");
+        let enabled = service.initial_preferences.run_as_admin;
+        if !enabled || elevation::is_elevated()? {
+            if let Err(error) = elevation::sync_task(&service.data_dir, enabled) {
+                tracing::warn!(%error, enabled, "Cannot synchronize administrator launch task");
             }
         } else {
             match elevation::relaunch_elevated(&service.data_dir, options.start_hidden) {

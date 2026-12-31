@@ -1227,6 +1227,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "tracing",
  "ureq",
  "url",
  "uuid",

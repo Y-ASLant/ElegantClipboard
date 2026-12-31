@@ -294,5 +294,7 @@ mod tests {
         assert!(!is_primary_format(&rich, RTF_FORMAT));
         assert!(!is_primary_format(&rich, "PNG"));
         assert!(!is_primary_format(&rich, "text/html"));
+        let fallback = CapturedClipboard::Text("table".into());
+        assert!(is_primary_format(&fallback, "HTML Format"));
     }
 }

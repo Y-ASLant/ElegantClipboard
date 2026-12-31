@@ -53,15 +53,19 @@ impl Launch {
         let data_dir = data_dir
             .canonicalize()
             .context("无法解析管理员启动数据目录")?;
-        let arguments = WindowsLaunch::Elevation.arguments(&data_dir);
+        Ok(Self::new(exe, &data_dir))
+    }
+
+    fn new(exe: String, data_dir: &Path) -> Self {
+        let arguments = WindowsLaunch::Elevation.arguments(data_dir);
         let scope = clipboard_core::backup::hash_token(
             format!("{exe}\0{arguments}").to_lowercase().as_bytes(),
         );
-        Ok(Self {
+        Self {
             exe,
             arguments,
             scope,
-        })
+        }
     }
 
     fn event(&self, hidden: bool) -> Vec<u16> {

@@ -2,9 +2,11 @@
 
 use super::Launch;
 use anyhow::{Context, Result, ensure};
+use std::path::{Component, Path, Prefix};
 use windows::{
     Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, RPC_E_CHANGED_MODE, VARIANT_FALSE, VARIANT_TRUE},
+        Storage::FileSystem::GetDriveTypeW,
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -17,10 +19,14 @@ use windows::{
                 TASK_RUNLEVEL_LUA, TaskScheduler,
             },
             Variant::VARIANT,
+            WindowsProgramming::DRIVE_FIXED,
         },
     },
-    core::{BSTR, Interface},
+    core::{BSTR, Interface, PCWSTR},
 };
+
+const PREFIX: &str = "ElegantClipboard_AdminElevation-";
+const DESCRIPTION: &str = "ElegantClipboard Admin Elevation";
 
 struct Apartment;
 impl Drop for Apartment {
@@ -69,22 +75,22 @@ fn definition(service: &ITaskService, launch: &Launch) -> Result<ITaskDefinition
         action.SetPath(&BSTR::from(&launch.exe))?;
         action.SetArguments(&BSTR::from(&launch.arguments))?;
         task.RegistrationInfo()?
-            .SetDescription(&BSTR::from("ElegantClipboard Admin Elevation"))?;
+            .SetDescription(&BSTR::from(DESCRIPTION))?;
         Ok(task)
     }
 }
 
-fn matches_launch(task: &ITaskDefinition, launch: &Launch) -> Result<bool> {
+fn launch_action(task: &ITaskDefinition) -> Result<Option<(BSTR, BSTR)>> {
     unsafe {
         let mut count = 0;
         task.Triggers()?.Count(&raw mut count)?;
         if count != 0 {
-            return Ok(false);
+            return Ok(None);
         }
         let actions = task.Actions()?;
         actions.Count(&raw mut count)?;
         if count != 1 {
-            return Ok(false);
+            return Ok(None);
         }
         let principal = task.Principal()?;
         let mut level = TASK_RUNLEVEL_LUA;
@@ -96,11 +102,85 @@ fn matches_launch(task: &ITaskDefinition, launch: &Launch) -> Result<bool> {
         let mut arguments = BSTR::default();
         action.Path(&raw mut path)?;
         action.Arguments(&raw mut arguments)?;
-        Ok(level == TASK_RUNLEVEL_HIGHEST
-            && logon == TASK_LOGON_INTERACTIVE_TOKEN
-            && path == launch.exe
-            && arguments == launch.arguments)
+        Ok(
+            (level == TASK_RUNLEVEL_HIGHEST && logon == TASK_LOGON_INTERACTIVE_TOKEN)
+                .then_some((path, arguments)),
+        )
     }
+}
+
+fn matches_launch(task: &ITaskDefinition, launch: &Launch) -> Result<bool> {
+    Ok(launch_action(task)?
+        .is_some_and(|(path, args)| path == launch.exe && args == launch.arguments))
+}
+
+fn task_name(service: &ITaskService, launch: &Launch) -> Result<BSTR> {
+    let identity = unsafe {
+        format!(
+            "{}\\{}\0{}",
+            service.ConnectedDomain()?.display(),
+            service.ConnectedUser()?.display(),
+            launch.scope
+        )
+    };
+    let hash = clipboard_core::backup::hash_token(identity.as_bytes());
+    Ok(BSTR::from(format!("{PREFIX}{}", &hash[..24])))
+}
+
+// A disconnected share, removable drive or inaccessible file is not evidence of a move.
+fn missing_local_file(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+    path.is_absolute()
+        && unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_FIXED
+        && matches!(path.try_exists(), Ok(false))
+}
+
+fn obsolete(
+    service: &ITaskService,
+    current: &Launch,
+    name: &BSTR,
+    task: &ITaskDefinition,
+) -> Result<bool> {
+    let mut description = BSTR::default();
+    unsafe { task.RegistrationInfo()?.Description(&raw mut description)? };
+    if description != DESCRIPTION {
+        return Ok(false);
+    }
+    let Some((exe, args)) = launch_action(task)? else {
+        return Ok(false);
+    };
+    let args = String::from_utf16(&args)?;
+    let Some(raw) = args
+        .strip_prefix("--admin-launch --data-dir \"")
+        .and_then(|s| s.strip_suffix('"'))
+    else {
+        return Ok(false);
+    };
+    // WindowsLaunch doubles a trailing backslash before the closing quote.
+    let dir = Path::new(
+        raw.strip_suffix(r"\\")
+            .map_or(raw, |_| &raw[..raw.len() - 1]),
+    );
+    if !dir.is_absolute() || raw.contains(['"', '\0']) {
+        return Ok(false);
+    }
+    let previous = Launch::new(String::from_utf16(&exe)?, dir);
+    if previous.arguments != args || task_name(service, &previous)? != *name {
+        return Ok(false);
+    }
+    // A different *live* executable or database may be a separate installation/profile.
+    if previous.exe == current.exe && previous.arguments != current.arguments {
+        return Ok(missing_local_file(&dir.join("clipboard.db")));
+    }
+    Ok(previous.arguments == current.arguments
+        && previous.exe != current.exe
+        && missing_local_file(Path::new(&previous.exe)))
 }
 
 struct Registration {
@@ -113,14 +193,7 @@ impl Registration {
     fn lookup(service: &ITaskService, launch: &Launch) -> Result<Self> {
         unsafe {
             let root = service.GetFolder(&BSTR::from("\\"))?;
-            let identity = format!(
-                "{}\\{}\0{}",
-                service.ConnectedDomain()?.display(),
-                service.ConnectedUser()?.display(),
-                launch.scope
-            );
-            let hash = clipboard_core::backup::hash_token(identity.as_bytes());
-            let name = BSTR::from(format!("ElegantClipboard_AdminElevation-{}", &hash[..24]));
+            let name = task_name(service, launch)?;
             let task = match root.GetTask(&name) {
                 Ok(task) => {
                     ensure!(
@@ -134,6 +207,29 @@ impl Registration {
             };
             Ok(Self { root, name, task })
         }
+    }
+
+    fn remove_obsolete(&self, service: &ITaskService, launch: &Launch) -> Result<()> {
+        let tasks = unsafe { self.root.GetTasks(0)? };
+        let prefix = &self.name[..PREFIX.len()]; // ASCII prefix in the generated UTF-16 name.
+        for index in (1..=unsafe { tasks.Count()? }).rev() {
+            let result = (|| -> Result<()> {
+                let name = unsafe { tasks.get_Item(&VARIANT::from(index))?.Name()? };
+                if name.len() != self.name.len() || !name.starts_with(prefix) || name == self.name {
+                    return Ok(());
+                }
+                // Re-open by name rather than trusting the enumerated snapshot.
+                let task = unsafe { self.root.GetTask(&name)?.Definition()? };
+                if obsolete(service, launch, &name, &task)? {
+                    unsafe { self.root.DeleteTask(&name, 0)? };
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                tracing::warn!(%error, "Cannot reconcile a previous administrator launch task");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -167,6 +263,9 @@ pub(super) fn sync(launch: &Launch, enabled: bool) -> Result<()> {
         } else if !enabled && entry.task.is_some() {
             unsafe { entry.root.DeleteTask(&entry.name, 0)? };
         }
+        if let Err(error) = entry.remove_obsolete(service, launch) {
+            tracing::warn!(%error, "Cannot enumerate administrator launch tasks");
+        }
         Ok(())
     })
 }
@@ -174,6 +273,40 @@ pub(super) fn sync(launch: &Launch, enabled: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_requires_a_missing_target_and_an_exact_owned_task() -> Result<()> {
+        let current_dir = tempfile::tempdir()?;
+        let other_dir = tempfile::tempdir()?;
+        let current = Launch::current(current_dir.path())?;
+        let old_dir = Launch::current(other_dir.path())?;
+        let other_exe = other_dir.path().join("ElegantClipboard.exe");
+        let old_exe = Launch::new(
+            other_exe.to_string_lossy().into_owned(),
+            &current_dir.path().canonicalize()?,
+        );
+        with_scheduler(|service| {
+            let old_name = task_name(service, &old_dir)?;
+            let moved = definition(service, &old_dir)?;
+            let upgraded = definition(service, &old_exe)?;
+            let exe_name = task_name(service, &old_exe)?;
+            let db = other_dir.path().join("clipboard.db");
+            std::fs::write(&db, [])?;
+            std::fs::write(&other_exe, [])?;
+            assert!(!obsolete(service, &current, &old_name, &moved)?);
+            assert!(!obsolete(service, &current, &exe_name, &upgraded)?);
+            std::fs::remove_file(db)?;
+            std::fs::remove_file(&other_exe)?;
+            assert!(obsolete(service, &current, &old_name, &moved)?);
+            assert!(obsolete(service, &current, &exe_name, &upgraded)?);
+            assert!(!obsolete(service, &current, &exe_name, &moved)?);
+            assert!(!obsolete(service, &old_exe, &old_name, &moved)?);
+            assert!(!obsolete(service, &old_dir, &old_name, &moved)?);
+            unsafe { moved.Actions()?.Create(TASK_ACTION_EXEC)? };
+            assert!(!obsolete(service, &current, &old_name, &moved)?);
+            Ok(())
+        })
+    }
 
     #[test]
     fn scheduler_rejects_redirected_or_extended_actions_without_registering_a_task() -> Result<()> {

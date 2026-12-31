@@ -167,28 +167,8 @@ pub(super) fn read_content(
     {
         return Ok((Some(image), None, cf_html));
     }
-    let mut warning = None;
-    if html.is_some() || rtf.is_some() {
-        let bytes = html.as_ref().map_or(0, String::len)
-            + rtf.as_ref().map_or(0, Vec::len)
-            + text.as_ref().map_or(0, String::len);
-        if bytes <= MAX_TEXT_BYTES {
-            return Ok((
-                Some(CapturedClipboard::Rich { html, rtf, text }),
-                None,
-                cf_html,
-            ));
-        }
-        if text.is_none() {
-            anyhow::bail!("富文本超过 1 MiB 且没有纯文本，未保存");
-        }
-        warning = Some("富文本超过 1 MiB，按纯文本保存");
-    }
-    if let Some(text) = text {
-        if text.len() > MAX_TEXT_BYTES {
-            anyhow::bail!("文本超过 1 MiB，未保存");
-        }
-        return Ok((Some(CapturedClipboard::Text(text)), warning, None));
+    if html.is_some() || rtf.is_some() || text.is_some() {
+        return text_content(html, rtf, text, cf_html);
     }
     if allowed.allows_image() && clipboard.has(ContentFormat::Image) {
         match read_image(clipboard) {
@@ -200,6 +180,36 @@ pub(super) fn read_content(
     } else {
         Ok((None, None, None))
     }
+}
+
+fn text_content(
+    html: Option<String>,
+    rtf: Option<Vec<u8>>,
+    text: Option<String>,
+    cf_html: Option<Vec<u8>>,
+) -> Result<ContentRead> {
+    let rich = html.is_some() || rtf.is_some();
+    if rich {
+        let bytes = html.as_ref().map_or(0, String::len)
+            + rtf.as_ref().map_or(0, Vec::len)
+            + text.as_ref().map_or(0, String::len);
+        if bytes <= MAX_TEXT_BYTES {
+            return Ok((
+                Some(CapturedClipboard::Rich { html, rtf, text }),
+                None,
+                cf_html,
+            ));
+        }
+    }
+    let Some(text) = text else {
+        anyhow::bail!("富文本超过 1 MiB 且没有纯文本，未保存");
+    };
+    if text.len() > MAX_TEXT_BYTES {
+        anyhow::bail!("文本超过 1 MiB，未保存");
+    }
+    // 降级后仍从同一次读取提取 SourceURL；只有 Rich 才会保存原始 HTML 格式。
+    let warning = rich.then_some("富文本超过 1 MiB，按纯文本保存");
+    Ok((Some(CapturedClipboard::Text(text)), warning, cf_html))
 }
 
 #[cfg(windows)]
@@ -288,6 +298,51 @@ fn linux_text(clipboard: &ClipboardContext, formats: Option<&[String]>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::prefer_image;
+
+    #[test]
+    fn oversized_rich_text_keeps_the_source_url_but_only_saves_plain_text() {
+        use super::super::read_html::source_url_from_cf_html;
+        use super::{CapturedClipboard, MAX_TEXT_BYTES, text_content};
+
+        let html = format!("<p>{}</p>", "a".repeat(MAX_TEXT_BYTES));
+        let header = |start: usize| {
+            format!(
+                "Version:1.0\r\nStartHTML:{start:010}\r\nEndHTML:{:010}\r\nSourceURL:https://example.org/x\r\n",
+                start + html.len()
+            )
+        };
+        let raw = format!("{}{html}", header(header(0).len())).into_bytes();
+        let (content, warning, envelope) =
+            text_content(Some(html), None, Some("x".into()), Some(raw)).unwrap();
+        assert!(matches!(content, Some(CapturedClipboard::Text(text)) if text == "x"));
+        assert!(warning.is_some());
+        assert_eq!(
+            envelope
+                .as_deref()
+                .and_then(source_url_from_cf_html)
+                .as_deref(),
+            Some("https://example.org/x")
+        );
+    }
+
+    #[test]
+    fn rich_text_limit_is_inclusive_and_fallback_requires_usable_text() {
+        use super::{CapturedClipboard, MAX_TEXT_BYTES, text_content};
+
+        let at_limit = text_content(
+            Some("a".repeat(MAX_TEXT_BYTES - 1)),
+            None,
+            Some("x".into()),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            at_limit,
+            (Some(CapturedClipboard::Rich { .. }), None, _)
+        ));
+        assert!(text_content(None, Some(vec![0; MAX_TEXT_BYTES + 1]), None, None).is_err());
+        assert!(text_content(None, None, Some("x".repeat(MAX_TEXT_BYTES + 1)), None).is_err());
+    }
 
     #[cfg(windows)]
     #[test]
