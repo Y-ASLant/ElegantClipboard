@@ -140,6 +140,7 @@ const SOURCE_APP_SQL: &str = "trim(CASE WHEN instr(source_app_name, '：') > 0 \
 struct ConditionBuilder {
     conditions: Vec<String>,
     params: Vec<Value>,
+    literal_priority: Option<&'static str>,
 }
 
 impl ConditionBuilder {
@@ -147,6 +148,7 @@ impl ConditionBuilder {
         Self {
             conditions: Vec::new(),
             params: Vec::new(),
+            literal_priority: None,
         }
     }
 
@@ -158,11 +160,11 @@ impl ConditionBuilder {
             .as_deref()
             .filter(|search| !search.is_empty())
         {
-            if search.chars().count() >= 3 {
-                builder = builder.condition_with_param(
-                    "id IN (SELECT rowid FROM clipboard_fts WHERE clipboard_fts MATCH ?)",
+            let (literal, value) = if search.chars().nth(2).is_some() {
+                (
+                    "id IN (SELECT rowid FROM clipboard_fts WHERE clipboard_fts MATCH ?1)",
                     fts_query(search),
-                );
+                )
             } else {
                 let mut pattern = String::with_capacity(search.len() + 2);
                 pattern.push('%');
@@ -173,11 +175,24 @@ impl ConditionBuilder {
                     pattern.push(ch);
                 }
                 pattern.push('%');
-                builder = builder.condition_with_param(
+                (
                     "(text_content LIKE ?1 ESCAPE '\\' OR file_paths LIKE ?1 ESCAPE '\\' \
                      OR note LIKE ?1 ESCAPE '\\')",
                     pattern,
-                );
+                )
+            };
+            builder = builder.param(value);
+            if let Some(pairs) = crate::search::phonetic::query_terms(search) {
+                // Apply both paths before counts, source aggregation and pagination.
+                builder.literal_priority = Some(literal);
+                builder.conditions.push(format!(
+                    "({literal} OR (id IN (SELECT rowid FROM clipboard_pinyin \
+                     WHERE clipboard_pinyin MATCH ?2) \
+                     AND pinyin_matches(text_content, file_paths, note, ?3)))"
+                ));
+                builder = builder.param(pairs).param(search.to_owned());
+            } else {
+                builder = builder.condition(literal);
             }
         }
         builder = builder.content_type(options.content_type.as_deref());

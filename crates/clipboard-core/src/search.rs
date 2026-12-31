@@ -1,3 +1,5 @@
+pub(crate) mod phonetic;
+
 use std::ops::Range;
 
 /// Non-overlapping, case-insensitive literal matches with UTF-8 byte offsets.
@@ -31,12 +33,22 @@ fn matching_ranges<'a>(text: &'a str, search: &'a str) -> impl Iterator<Item = R
 
 /// Search matches in a card preview, with byte ranges safe for styled text.
 pub fn search_highlight_ranges(text: &str, search: &str) -> Vec<Range<usize>> {
-    matching_ranges(text, search).collect()
+    let literal: Vec<_> = matching_ranges(text, search).collect();
+    if literal.is_empty() && phonetic::eligible(search) && !text.is_ascii() {
+        return phonetic::ranges(text, search).collect();
+    }
+    literal
 }
 
-/// First literal match, without allocating all highlight ranges.
+/// Prefer literal hits; use the same character boundaries as card highlights.
 pub fn first_search_match(text: &str, search: &str) -> Option<Range<usize>> {
-    matching_ranges(text, search).next()
+    matching_ranges(text, search).next().or_else(|| {
+        if phonetic::eligible(search) && !text.is_ascii() {
+            phonetic::ranges(text, search).next()
+        } else {
+            None
+        }
+    })
 }
 
 /// True when the saved preview does not already show the term.
@@ -48,11 +60,6 @@ pub(crate) fn search_excerpt_needed(preview: &str, search: &str) -> bool {
 /// does not contain the term. Keep the match near the start of a two-line card.
 pub fn search_excerpt(full: &str, preview: &str, search: &str) -> Option<String> {
     if first_search_match(preview, search).is_some() {
-        return None;
-    }
-    // Rows can also match via file_paths or note; reject absent terms with a
-    // fast byte scan instead of the per-char Unicode comparison below.
-    if !full.contains(search) && !full.to_lowercase().contains(&search.to_lowercase()) {
         return None;
     }
     let matched = first_search_match(full, search)?;
@@ -111,6 +118,26 @@ mod tests {
         assert_eq!(ranges[0], 0..3);
         assert!(search_highlight_ranges(text, "  ").is_empty());
         assert!(search_highlight_ranges(text, "missing").is_empty());
+    }
+
+    #[test]
+    fn pinyin_highlights_complete_han_characters_and_prefers_literal_text() {
+        let text = "🙂剪贴板 / 剪贴板";
+        for search in ["jiantieban", "JtB", "jtban", "jianTban"] {
+            let ranges = search_highlight_ranges(text, search);
+            assert_eq!(ranges, [4..13, 16..25]);
+            assert_eq!(first_search_match(text, search), Some(4..13));
+        }
+        assert_eq!(first_search_match("剪贴板 jTb", "jtb"), Some(10..13));
+        for (text, query) in [
+            ("剪贴板", "j"),
+            ("剪贴板", "iant"),
+            ("剪贴板", "jianti"),
+            ("剪-贴板", "jtb"),
+            ("剪贴 / 贴板", "jtb"),
+        ] {
+            assert_eq!(first_search_match(text, query), None);
+        }
     }
 
     #[test]

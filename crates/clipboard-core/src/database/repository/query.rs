@@ -48,16 +48,17 @@ impl ClipboardRepository {
             ..Default::default()
         })
         .param(index as i64);
-        let sql = format!(
-            "SELECT id FROM clipboard_items{}{}{} LIMIT 1 OFFSET ?",
+        let mut sql = format!(
+            "SELECT id FROM clipboard_items{}{}",
             Self::order_index(&QueryOptions {
                 favorite_only,
                 group_id,
                 ..Default::default()
             }),
-            builder.where_clause(),
-            Self::order_clause(favorite_only)
+            builder.where_clause()
         );
+        Self::push_order(&mut sql, favorite_only, None);
+        sql.push_str(" LIMIT 1 OFFSET ?");
         conn.query_row(&sql, params_from_iter(&builder.params), |row| row.get(0))
             .optional()
     }
@@ -73,15 +74,12 @@ impl ClipboardRepository {
         };
         let builder = ConditionBuilder::filtered(&options).param(id);
         // Rank only IDs, using the same index and tie order as the unfiltered list.
-        let sql = format!(
-            "SELECT position FROM (
-                SELECT id, row_number() OVER ({}) - 1 AS position
-                FROM clipboard_items{}{}
-             ) WHERE id = ? LIMIT 1",
-            Self::order_clause(false),
-            Self::order_index(&options),
-            builder.where_clause()
-        );
+        let mut sql = String::from("SELECT position FROM (SELECT id, row_number() OVER (");
+        Self::push_order(&mut sql, false, None);
+        sql.push_str(") - 1 AS position FROM clipboard_items");
+        sql.push_str(Self::order_index(&options));
+        sql.push_str(&builder.where_clause());
+        sql.push_str(") WHERE id = ? LIMIT 1");
         self.read_conn
             .lock()
             .query_row(&sql, params_from_iter(&builder.params), |row| row.get(0))
@@ -106,12 +104,21 @@ impl ClipboardRepository {
         }
     }
 
-    fn order_clause(favorite_only: bool) -> &'static str {
-        if favorite_only {
-            " ORDER BY is_favorite_pinned DESC, favorite_order DESC, sort_order DESC, created_at DESC"
+    fn push_order(sql: &mut String, favorite_only: bool, literal: Option<&str>) {
+        sql.push_str(if favorite_only {
+            " ORDER BY is_favorite_pinned DESC, "
         } else {
-            " ORDER BY is_pinned DESC, sort_order DESC, created_at DESC"
+            " ORDER BY is_pinned DESC, "
+        });
+        if let Some(literal) = literal {
+            sql.push_str("CASE WHEN ");
+            sql.push_str(literal);
+            sql.push_str(" THEN 0 ELSE 1 END, ");
         }
+        if favorite_only {
+            sql.push_str("favorite_order DESC, ");
+        }
+        sql.push_str("sort_order DESC, created_at DESC");
     }
 
     /// 列表查询列（排除大文本字段以减少 IPC 传输）
@@ -143,7 +150,7 @@ impl ClipboardRepository {
             builder.where_clause()
         );
 
-        sql.push_str(Self::order_clause(options.favorite_only));
+        Self::push_order(&mut sql, options.favorite_only, builder.literal_priority);
 
         if let Some(limit) = options.limit {
             sql.push_str(" LIMIT ? OFFSET ?");
@@ -285,10 +292,7 @@ fn fill_search_excerpts(
 ) -> Result<(), rusqlite::Error> {
     // File searches can match a directory or an unlisted filename, not the
     // displayed basename. Use the decoded path, never its JSON serialization.
-    for item in items
-        .iter_mut()
-        .filter(|item| item.content_type == "files" && item.note.is_some())
-    {
+    for item in items.iter_mut().filter(|item| item.content_type == "files") {
         let preview = item.preview.as_deref().unwrap_or_default();
         if crate::search::search_excerpt_needed(preview, search)
             && crate::search::first_search_match(item.note.as_deref().unwrap_or_default(), search)
@@ -303,7 +307,11 @@ fn fill_search_excerpts(
     let needed: Vec<i64> = items
         .iter()
         .filter(|item| {
-            item.content_type != "image"
+            !matches!(item.content_type.as_str(), "image" | "files")
+                && item
+                    .note
+                    .as_deref()
+                    .is_none_or(|note| crate::search::first_search_match(note, search).is_none())
                 && crate::search::search_excerpt_needed(
                     item.preview.as_deref().unwrap_or(""),
                     search,

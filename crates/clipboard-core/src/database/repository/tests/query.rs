@@ -357,6 +357,131 @@ fn trigram_search_matches_folded_text_note_and_short_terms() {
 }
 
 #[test]
+fn pinyin_search_ranks_before_paging_and_respects_each_pin_scope() -> rusqlite::Result<()> {
+    let (_dir, db) = temp_db();
+    let repo = ClipboardRepository::new(&db);
+    let literal = repo.insert(make_text_item("JTB 剪贴板"))?;
+    let chinese = repo.insert(make_text_item("新剪贴板"))?;
+    let pinned = repo.insert(make_text_item("置顶剪贴板"))?;
+    for id in [literal, chinese, pinned] {
+        repo.set_favorite(id, true)?;
+    }
+    repo.toggle_pin(pinned, false)?;
+    repo.toggle_pin(chinese, true)?;
+    repo.insert(make_text_item("剪贴 / 贴板"))?;
+    let options = QueryOptions {
+        search: Some("jtb".into()),
+        limit: Some(1),
+        ..Default::default()
+    };
+    for (favorite_only, expected) in [
+        (false, [pinned, literal, chinese]),
+        (true, [chinese, literal, pinned]),
+    ] {
+        let mut query = QueryOptions {
+            favorite_only,
+            ..options.clone()
+        };
+        assert_eq!(repo.count(query.clone())?, 3);
+        for (offset, id) in expected.into_iter().enumerate() {
+            query.offset = Some(offset as i64);
+            let page = repo.list(query.clone())?;
+            assert_eq!(page.iter().map(|row| row.id).collect::<Vec<_>>(), [id]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pinyin_backfills_older_writes_and_tracks_edits_and_deletes() -> rusqlite::Result<()> {
+    let (_dir, db) = temp_db();
+    let path = db.path().to_owned();
+    let repo = ClipboardRepository::new(&db);
+    let id = repo.insert(make_text_item("旧正文"))?;
+    let count = |repo: &ClipboardRepository, search: &str| {
+        repo.count(QueryOptions {
+            search: Some(search.to_owned()),
+            ..Default::default()
+        })
+    };
+    assert_eq!(count(&repo, "jzw")?, 1);
+    drop(repo);
+    drop(db);
+    // An older writer has no registered pinyin functions.
+    Connection::open(&path)?.execute(
+        "UPDATE clipboard_items SET text_content='重庆银行' WHERE id=?1",
+        [id],
+    )?;
+    let db = Database::new(path)?;
+    let repo = ClipboardRepository::new(&db);
+    assert_eq!(count(&repo, "jzw")?, 0);
+    for search in ["chongqing", "cqyh", "yinHang", "cqingyh"] {
+        assert_eq!(count(&repo, search)?, 1, "{search}");
+    }
+    repo.set_note(id, Some("微信"))?;
+    assert_eq!(count(&repo, "wx")?, 1);
+    repo.set_note(id, None)?;
+    assert_eq!(count(&repo, "wx")?, 0);
+    db.vacuum()?;
+    assert_eq!(count(&repo, "cqyh")?, 1);
+    repo.delete(id)?;
+    assert_eq!(count(&repo, "cqyh")?, 0);
+    Ok(())
+}
+
+#[test]
+fn pinyin_matches_deep_text_notes_and_unlisted_filenames_with_filters() -> anyhow::Result<()> {
+    let (_dir, db) = temp_db();
+    let repo = ClipboardRepository::new(&db);
+    let group = Some(GroupRepository::new(&db).create("Search")?.id);
+    let text = format!("{}\n软件工具", "正文".repeat(160));
+    let mut item = make_text_item(&text);
+    item.group_id = group;
+    item.source_app_name = Some("Editor".into());
+    let body = repo.insert(item)?;
+    let files = repo.insert(NewClipboardItem {
+        content_type: ContentType::Files,
+        file_paths: Some(vec![
+            "a".into(),
+            "b".into(),
+            "c".into(),
+            "文档/软件工具.txt".into(),
+        ]),
+        content_hash: "paths".into(),
+        semantic_hash: "paths".into(),
+        source_app_name: Some("Editor".into()),
+        group_id: group,
+        ..Default::default()
+    })?;
+    repo.set_note(files, Some("微信截图"))?;
+    repo.insert(make_text_item("软件工具"))?;
+    let mut options = QueryOptions {
+        search: Some("rjgj".into()),
+        source_app: Some("editor".into()),
+        group_id: group,
+        omit_text: true,
+        ..Default::default()
+    };
+    for search in ["rjgj", "ruanjiangongju", "RJgongju"] {
+        options.search = Some(search.into());
+        assert_eq!(repo.count(options.clone())?, 2);
+        assert_eq!(repo.sources(options.clone())?[0].count, 2);
+        let rows = repo.list(options.clone())?;
+        assert_eq!(rows[0].id, files);
+        assert_eq!(rows[0].preview.as_deref(), Some("文档/软件工具.txt"));
+        assert_eq!(rows[1].id, body);
+        assert_eq!(rows[1].preview.as_deref(), Some("…软件工具"));
+        assert!(rows[1].text_content.is_none());
+    }
+    options.search = Some("wx".into());
+    assert_eq!(repo.list(options.clone())?[0].id, files);
+    options.content_type = Some("text".into());
+    assert_eq!(repo.count(options)?, 0);
+    assert_eq!(repo.get_by_id(body)?.unwrap().text_content, Some(text));
+    Ok(())
+}
+
+#[test]
 fn omitted_search_excerpt_does_not_return_the_body() {
     let (_dir, db) = temp_db();
     let repo = ClipboardRepository::new(&db);

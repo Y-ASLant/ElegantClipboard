@@ -6,7 +6,11 @@ use std::borrow::Cow;
 
 /// The virtual list and the card must lay out the very same title. In particular,
 /// a multi-file row displays names, not the count stored in `preview`.
-fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, str>, usize) {
+fn row_title<'a>(
+    item: &'a DbClipboardItem,
+    language: LanguagePreference,
+    search: &str,
+) -> (Cow<'a, str>, usize) {
     let paths = if item.content_type == "files" {
         clipboard_core::parse_file_paths_for_display(item.file_paths.as_deref())
     } else {
@@ -17,6 +21,11 @@ fn row_title(item: &DbClipboardItem, language: LanguagePreference) -> (Cow<'_, s
         Cow::Borrowed(note)
     } else if item.content_type == "image" {
         Cow::Borrowed("")
+    } else if count > 1
+        && let Some(excerpt) = item.preview.as_deref()
+        && clipboard_core::search::first_search_match(excerpt, search).is_some()
+    {
+        Cow::Borrowed(excerpt)
     } else if count > 1 {
         let mut names = String::new();
         for (i, path) in paths.iter().take(3).enumerate() {
@@ -415,7 +424,7 @@ impl ClipboardView {
             let (width, media) = metrics.content(item.pinned_in(favorite_only), &item.content_type);
             let row = layout.rows.entry(item.id).or_default();
             row.index = index;
-            let (title, count) = row_title(item, metrics.language);
+            let (title, count) = row_title(item, metrics.language, &layout.search);
             row.file_count = count;
             if row.width != width || row.title.as_ref() != title.as_ref() {
                 row.title = title.into_owned().into();
@@ -489,10 +498,10 @@ mod tests {
             .unwrap();
         item.content_type = "files".into();
         item.file_paths = Some(r#"["dir/a", "dir/b", "dir/c", "dir/d"]"#.into());
-        let (title, count) = row_title(&item, LanguagePreference::English);
+        let (title, count) = row_title(&item, LanguagePreference::English, "");
         assert_eq!((title.as_ref(), count), ("a, b, c…", 4));
         item.note = Some("  title\nsecond\nthird  ".into());
-        let (title, count) = row_title(&item, LanguagePreference::Chinese);
+        let (title, count) = row_title(&item, LanguagePreference::Chinese, "");
         assert_eq!((title.as_ref(), count), ("title\nsecond\nthird", 4));
         let line = visual::PREVIEW_LINE_HEIGHT;
         let thumbnail = Some(MediaLayout::new(px(240.), CardDensity::Compact, true));
@@ -502,6 +511,18 @@ mod tests {
         );
         assert!((body_height(3, px(14.), thumbnail, true) - 4. * line).abs() < 0.001);
         assert!((body_height(3, px(14.), thumbnail, false) - 3. * line).abs() < 0.001);
+    }
+
+    #[test]
+    fn pinyin_search_reveals_a_match_beyond_the_first_three_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = History::open(dir.path().join("clipboard.db")).unwrap();
+        let paths = ["a", "b", "c", "剪贴板.txt"].map(str::to_owned);
+        db.capture_files(&paths, &dir.path().join("images"))
+            .unwrap();
+        let rows = db.list("jtb", 10, false).unwrap();
+        let (title, count) = row_title(&rows[0], LanguagePreference::Chinese, "jtb");
+        assert_eq!((title.as_ref(), count), ("剪贴板.txt", 4));
     }
 
     #[test]

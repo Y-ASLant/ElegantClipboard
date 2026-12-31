@@ -2,6 +2,7 @@ mod content_migration;
 mod data_migration;
 mod groups;
 mod migrations;
+mod pinyin_index;
 mod settings;
 
 pub use groups::GroupRepository;
@@ -80,6 +81,7 @@ impl Database {
               PRAGMA cache_size = -32000;
               PRAGMA temp_store = MEMORY;",
         )?;
+        pinyin_index::register_reader(&reader)?;
         Ok(reader)
     }
 
@@ -97,6 +99,7 @@ impl Database {
         }
         tx.commit()?;
         Self::run_post_schema_migrations(&conn)?;
+        pinyin_index::install_writer(&mut conn)?;
         info!("Database schema initialized");
 
         Ok(())
