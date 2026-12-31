@@ -66,7 +66,6 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
             masonry_columns: 2,
             card_density: CardDensity::Spacious,
             card_max_lines: 5,
-            large_image: true,
             pin_marker_style: PinMarkerStyle::FoldedCorner,
             action_bar_position: CardActionBarPosition::TopRight,
             show_time: false,

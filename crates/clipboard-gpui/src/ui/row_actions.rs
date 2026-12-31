@@ -170,7 +170,6 @@ impl ClipboardView {
         }
         if display.show_content_type
             && (!display.show_time
-                || (is_image && display.large_image)
                 || !matches!(item.content_type.as_str(), "text" | "url" | "image"))
         {
             append(kind);

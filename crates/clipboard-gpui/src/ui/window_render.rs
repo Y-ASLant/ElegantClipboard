@@ -252,8 +252,12 @@ impl Render for ClipboardView {
                             .h(px(visual::SPACE_1))
                             .rounded_full()
                             .bg(cx.theme().muted_foreground.opacity(0.5))
-                            .group_hover("window-drag-handle", |style| {
-                                style.bg(cx.theme().muted_foreground)
+                            // Leaving through the title bar can leave GPUI's last hitbox
+                            // on the grip. Window leave still refreshes the hover flag.
+                            .when(window.is_window_hovered(), |grip| {
+                                grip.group_hover("window-drag-handle", |style| {
+                                    style.bg(cx.theme().muted_foreground)
+                                })
                             }),
                     ),
             )

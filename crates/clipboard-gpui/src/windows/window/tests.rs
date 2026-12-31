@@ -10,7 +10,7 @@ use windows::{
         Graphics::Gdi::ClientToScreen,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW,
-            GetWindowRect, HTCAPTION, HTTOP, IsWindowVisible, MA_ACTIVATE, MA_NOACTIVATE,
+            GetWindowRect, HTCAPTION, HTCLIENT, HTTOP, IsWindowVisible, MA_ACTIVATE, MA_NOACTIVATE,
             SendMessageW, WA_ACTIVE, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WS_EX_NOACTIVATE,
             WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
         },
@@ -148,7 +148,8 @@ fn top_resize_border_never_covers_the_drag_grip_across_dpi_changes() {
         for y in [4., 6., 12., 19.] {
             assert_eq!(hit(y), LRESULT(HTCAPTION as isize));
         }
-        assert_ne!(hit(20.), LRESULT(HTCAPTION as isize));
+        assert_eq!(hit(20.), LRESULT(HTCLIENT as isize));
+        assert_eq!(hit(36.), LRESULT(HTCLIENT as isize));
     }
 }
 

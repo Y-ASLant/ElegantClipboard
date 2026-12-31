@@ -3,10 +3,12 @@ use ::windows::Win32::{
     Graphics::Gdi::{ClientToScreen, ScreenToClient},
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::{
+        Controls::WM_MOUSELEAVE,
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-            SendInput, SetActiveWindow, SetFocus, VK_MENU,
+            SendInput, SetActiveWindow, SetFocus, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+            TrackMouseEvent, VK_MENU,
         },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
@@ -421,15 +423,41 @@ fn cursor_client_point(hwnd: HWND) -> Option<POINT> {
     converted.then_some(point)
 }
 
-// GPUI includes the padded frame in HTTOP before considering WindowControlArea::Drag.
-// Only reclaim the overlap; the two corners and the outer resize strip stay native.
+// GPUI checks its last mouse hitbox before dispatching the new mouse position.
+// Use the current message for both directions across the client/caption boundary.
 fn top_edge_hit(client_y: i32, scale: f32) -> LRESULT {
     let top = (crate::visual::WINDOW_TOP_RESIZE * scale).round() as i32;
     let bottom = (crate::visual::WINDOW_DRAG_HEIGHT * scale).round() as i32;
-    if (top..bottom).contains(&client_y) {
+    if client_y < top {
+        LRESULT(HTTOP as isize)
+    } else if client_y < bottom {
         LRESULT(HTCAPTION as isize)
     } else {
-        LRESULT(HTTOP as isize)
+        LRESULT(HTCLIENT as isize)
+    }
+}
+
+// Moving from the search field to the native caption leaves the client area,
+// not the panel. Transfer leave tracking even if the pointer stops on the grip.
+fn track_caption_leave(hwnd: HWND) -> bool {
+    let (Some(point), Some(scale)) = (cursor_client_point(hwnd), live_window_scale(hwnd)) else {
+        return false;
+    };
+    let mut client = RECT::default();
+    if top_edge_hit(point.y, scale).0 == HTCLIENT as isize
+        || unsafe { GetClientRect(hwnd, &mut client) }.is_err()
+        || !point_in_rect(point, client)
+    {
+        return false;
+    }
+    unsafe {
+        TrackMouseEvent(&mut TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        })
+        .is_ok()
     }
 }
 
@@ -527,6 +555,7 @@ unsafe extern "system" fn click_proc(
                 }
                 result
             }
+            WM_MOUSELEAVE if track_caption_leave(hwnd) => LRESULT(0),
             // GPUI's hit test needs the App borrow the probing caller already holds.
             // Any opaque answer gives WindowFromPoint the same result.
             WM_NCHITTEST if clipboard_platform::external_drag::window_probe_active() => {
@@ -534,7 +563,7 @@ unsafe extern "system" fn click_proc(
             }
             WM_NCHITTEST => {
                 let hit = DefSubclassProc(hwnd, msg, w, l);
-                if hit.0 != HTTOP as isize {
+                if !matches!(hit.0 as u32, HTTOP | HTCLIENT | HTCAPTION) {
                     return hit;
                 }
                 // WM_NCHITTEST supplies signed screen coordinates, including on monitors
@@ -544,6 +573,7 @@ unsafe extern "system" fn click_proc(
                     y: i32::from((l.0 >> 16) as i16),
                 };
                 if ScreenToClient(hwnd, &mut point).as_bool()
+                    && point.y >= 0
                     && let Some(scale) = live_window_scale(hwnd)
                 {
                     top_edge_hit(point.y, scale)

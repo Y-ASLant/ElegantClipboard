@@ -15,7 +15,7 @@ fn row_title<'a>(
 ) -> (Cow<'a, str>, usize) {
     if item.content_type == "image" {
         let label = card_note::note_title(item).unwrap_or_else(|| {
-            if display.show_content_type && !display.large_image {
+            if display.show_content_type {
                 content_type_label(language, "image")
             } else {
                 ""
@@ -68,33 +68,10 @@ fn row_title<'a>(
     (title, count)
 }
 
-const LARGE_IMAGE_HEIGHT: f32 = 160.;
-
 #[derive(Clone, Copy)]
 pub(super) enum CardMedia {
     Image,
     File,
-    Large(Option<(i64, i64)>),
-}
-
-impl CardMedia {
-    pub(super) fn layout(self, available: Pixels, density: CardDensity) -> MediaLayout {
-        match self {
-            Self::Image => MediaLayout::new(available, density, true),
-            Self::File => MediaLayout::new(available, density, false),
-            Self::Large(dimensions) => {
-                let width = f32::from(available);
-                let height = dimensions
-                    .filter(|&(w, h)| w > 0 && h > 0)
-                    .map_or(LARGE_IMAGE_HEIGHT, |(w, h)| width * h as f32 / w as f32);
-                MediaLayout {
-                    width,
-                    height: height.clamp(visual::SPACE_6, LARGE_IMAGE_HEIGHT),
-                    stacked: true,
-                }
-            }
-        }
-    }
 }
 
 /// Cards and drag previews must allocate the same space as the text shaper.
@@ -105,12 +82,11 @@ pub(super) struct MediaLayout {
     pub(super) stacked: bool,
 }
 
-impl MediaLayout {
-    fn new(available: Pixels, density: CardDensity, image: bool) -> Self {
-        let (width, height) = if image {
-            visual::thumbnail_size(density)
-        } else {
-            (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT)
+impl CardMedia {
+    pub(super) fn layout(self, available: Pixels, density: CardDensity) -> MediaLayout {
+        let (width, height) = match self {
+            Self::Image => visual::thumbnail_size(density),
+            Self::File => (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT),
         };
         // Leave a readable title beside the thumbnail, or put it below.
         let beside = f32::from(available) - visual::SPACE_3 - visual::FILE_THUMBNAIL_WIDTH;
@@ -120,13 +96,15 @@ impl MediaLayout {
         } else {
             beside
         });
-        Self {
+        MediaLayout {
             width: fitted,
             height: (height * fitted / width).max(visual::SPACE_6),
             stacked,
         }
     }
+}
 
+impl MediaLayout {
     fn title_inset(self) -> Pixels {
         if self.stacked {
             px(0.)
@@ -145,7 +123,6 @@ struct Metrics {
     extra_bottom_padding: f32,
     density: CardDensity,
     max_lines: u8,
-    large_image: bool,
     show_image_filename: bool,
     show_content_type: bool,
     family: SharedString,
@@ -180,7 +157,6 @@ impl Metrics {
             .max(px(0.)),
             density,
             max_lines: display.card_max_lines,
-            large_image: display.large_image,
             show_image_filename: display.show_image_filename,
             show_content_type: display.show_content_type,
             family: font.family.clone(),
@@ -254,11 +230,7 @@ impl HistoryLayout {
     }
 
     pub(super) fn thumbnail_size(&self, image: bool) -> (f32, f32) {
-        if self.metrics.large_image {
-            // Reuse decoded pixels across small resize steps and pin changes.
-            let width = f32::from(self.metrics.width);
-            ((width / 32.).ceil() * 32., LARGE_IMAGE_HEIGHT)
-        } else if image {
+        if image {
             visual::thumbnail_size(self.metrics.density)
         } else {
             (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT)
@@ -486,21 +458,11 @@ impl ClipboardView {
         let mut sizes = vec![size(px(0.), gap); items.len()];
         let favorite_only = self.history.favorite_only();
         for (index, item) in items.loaded() {
-            let image_file = self
-                .file_card_info
-                .get(&item.id)
-                .filter(|info| info.image_path.is_some());
             let row = layout.rows.entry(item.id).or_default();
             row.index = index;
             row.media = match item.content_type.as_str() {
-                "image" if metrics.large_image => {
-                    Some(CardMedia::Large(item.image_width.zip(item.image_height)))
-                }
                 "image" => Some(CardMedia::Image),
-                "files" => Some(match image_file {
-                    Some(info) if metrics.large_image => CardMedia::Large(info.image_dimensions),
-                    _ => CardMedia::File,
-                }),
+                "files" => Some(CardMedia::File),
                 _ => None,
             };
             let (width, media) = metrics.content(item.pinned_in(favorite_only), row.media);
@@ -509,7 +471,11 @@ impl ClipboardView {
                 metrics.language,
                 &layout.search,
                 self.display.value,
-                image_file.is_some(),
+                matches!(row.media, Some(CardMedia::File))
+                    && self
+                        .file_card_info
+                        .get(&item.id)
+                        .is_some_and(|info| info.image_path.is_some()),
             );
             row.file_count = count;
             if row.width != width || row.title.as_ref() != title.as_ref() {
@@ -569,7 +535,7 @@ impl ClipboardView {
 mod tests {
     use super::{
         Bounds, CardDensity, CardMedia, DisplayPreference, HistoryLayoutMode, LanguagePreference,
-        MediaLayout, Metrics, body_height,
+        Metrics, body_height,
         history_masonry::{Columns, Layout},
         point, px, row_title, size, visible_history_card, visual,
     };
@@ -591,7 +557,7 @@ mod tests {
         let (title, count) = row_title(&item, LanguagePreference::Chinese, "", display, false);
         assert_eq!((title.as_ref(), count), ("title\nsecond\nthird", 4));
         let line = visual::PREVIEW_LINE_HEIGHT;
-        let thumbnail = Some(MediaLayout::new(px(240.), CardDensity::Compact, true));
+        let thumbnail = Some(CardMedia::Image.layout(px(240.), CardDensity::Compact));
         assert_eq!(
             body_height(1, px(14.), thumbnail, true),
             visual::thumbnail_size(CardDensity::Compact).1
@@ -670,20 +636,6 @@ mod tests {
     }
 
     #[test]
-    fn large_images_fit_the_card_and_only_captions_add_a_text_row() {
-        let density = CardDensity::Standard;
-        let wide = CardMedia::Large(Some((1200, 300))).layout(px(360.), density);
-        assert_eq!((wide.width, wide.height), (360., 90.));
-        assert_eq!(body_height(0, px(15.), Some(wide), false), wide.height);
-        assert_eq!(
-            body_height(1, px(15.), Some(wide), false),
-            wide.height + visual::SPACE_1 + 15. * visual::COPY_LINE_HEIGHT
-        );
-        let portrait = CardMedia::Large(Some((100, 800))).layout(px(110.), density);
-        assert_eq!((portrait.width, portrait.height), (110., 160.));
-    }
-
-    #[test]
     fn hidden_image_names_preserve_notes_and_missing_file_identity() {
         let directory = tempfile::tempdir().unwrap();
         let history = History::open(directory.path().join("clipboard.db")).unwrap();
@@ -712,10 +664,11 @@ mod tests {
         for viewport in [320., 420.] {
             let card = Columns::new(px(viewport), density, 3).card_width;
             let available = visual::history_card_body_width(card, density) - px(23.);
-            for image in [true, false] {
-                let media = MediaLayout::new(available, density, image);
+            for kind in [CardMedia::Image, CardMedia::File] {
+                let media = kind.layout(available, density);
                 assert!(px(media.width) <= available);
                 assert!(media.stacked);
+                assert_eq!(body_height(0, px(18.), Some(media), false), media.height);
                 assert!(
                     body_height(1, px(18.), Some(media), false)
                         >= media.height + visual::SPACE_1 + 18. * visual::COPY_LINE_HEIGHT
@@ -803,7 +756,6 @@ mod tests {
             extra_bottom_padding: 0.,
             density,
             max_lines: 2,
-            large_image: false,
             show_image_filename: true,
             show_content_type: true,
             family: "".into(),
@@ -821,9 +773,5 @@ mod tests {
             metrics.content(true, Some(CardMedia::Image)).0 - narrow,
             px(400.)
         );
-        let large = Some(CardMedia::Large(Some((800, 200))));
-        let (width, media) = metrics.content(true, large);
-        assert_eq!(width, metrics.width - metrics.pin_inset);
-        assert_eq!(media.unwrap().width, f32::from(width));
     }
 }

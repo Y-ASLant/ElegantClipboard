@@ -288,7 +288,6 @@ impl ClipboardView {
                 }
                 if previous.layout_mode != display.layout_mode
                     || previous.masonry_columns != display.masonry_columns
-                    || previous.large_image != display.large_image
                     || previous.show_image_filename != display.show_image_filename
                     || previous.show_content_type != display.show_content_type
                 {

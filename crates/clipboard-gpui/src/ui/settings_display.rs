@@ -387,7 +387,36 @@ impl SettingsWindowView {
                     }
                 },
             ),
-            self.settings_image_layout_item(display, pending),
+            tiles_item(&["瀑布流列数", "Masonry columns"], {
+                let owner = owner.clone();
+                move |options, _, cx| {
+                    let owner = owner.clone();
+                    settings_form(options).child(
+                        settings_field()
+                            .label(tr(language, "瀑布流列数", "Masonry columns"))
+                            .child(segments(
+                                "settings-masonry-columns",
+                                [(2_u8, "2"), (3_u8, "3")],
+                                display.masonry_columns,
+                                pending
+                                    || display.layout_mode != HistoryLayoutMode::Masonry
+                                    || options.is_disabled(),
+                                cx,
+                                move |masonry_columns, cx| {
+                                    let _ = owner.update(cx, |owner, cx| {
+                                        owner.save_display(
+                                            DisplayPreference {
+                                                masonry_columns,
+                                                ..owner.display.value
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                },
+                            )),
+                    )
+                }
+            }),
             tiles_item(
                 &[
                     preview_label.0,

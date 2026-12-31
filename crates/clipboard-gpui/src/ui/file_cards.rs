@@ -20,7 +20,6 @@ pub(super) struct FileCardInfo {
     pub(super) availability: FileCardAvailability,
     pub(super) kind: FileCardKind,
     pub(super) image_path: Option<PathBuf>,
-    pub(super) image_dimensions: Option<(i64, i64)>,
     pub(super) image_too_large: bool,
     pub(super) total_size: Option<u64>,
 }
@@ -104,7 +103,6 @@ fn inspect_file_card(paths: &[String]) -> FileCardInfo {
         availability: FileCardAvailability::Available,
         kind: FileCardKind::File,
         image_path: None,
-        image_dimensions: None,
         image_too_large: false,
         total_size: Some(0),
     };
@@ -137,7 +135,6 @@ fn inspect_file_card(paths: &[String]) -> FileCardInfo {
                     size: Some(metadata.len()),
                     metadata_error: None,
                 }]);
-                info.image_dimensions = info.image_path.as_deref().and_then(image_file_dimensions);
             }
             Ok(metadata) if paths.len() == 1 && metadata.is_dir() => {
                 info.kind = FileCardKind::Folder;
@@ -239,8 +236,7 @@ impl ClipboardView {
                         }
                     }
                     if changed {
-                        let display = this.display.value;
-                        if image_arrived && (display.large_image || !display.show_image_filename) {
+                        if image_arrived && !this.display.value.show_image_filename {
                             this.rebuild_rows_keeping_scroll();
                         }
                         this.sync_image_assets(cx);
