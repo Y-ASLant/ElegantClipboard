@@ -431,6 +431,7 @@ impl ClipboardView {
                 row,
                 *offset,
                 format!("reorder-feedback-{}-{id}", self.feedback_revision),
+                window,
                 cx,
             )
         } else {

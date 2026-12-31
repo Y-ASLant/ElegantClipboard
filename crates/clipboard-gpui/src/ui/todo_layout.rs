@@ -1,7 +1,7 @@
 use super::*;
 use std::ops::Range;
 
-const SECTION_HEIGHT: f32 = 30.;
+pub(super) const SECTION_HEIGHT: f32 = 30.;
 const FOOTER_HEIGHT: f32 = visual::CONTROL_HEIGHT_LARGE + visual::SPACE_6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +174,11 @@ impl TodoListLayout {
             .checked_sub(1)
             .map_or(0, |prior| self.order_ends[prior]);
         Some(start..self.order_ends[ordinal])
+    }
+
+    pub(super) fn section_heads(&self) -> [Option<i64>; 2] {
+        let (incomplete, completed) = self.ids.split_at(self.order_ends[1]);
+        [incomplete.first().copied(), completed.first().copied()]
     }
 
     pub(super) fn section_header(&self, index: usize) -> Option<(TodoSection, usize)> {
@@ -368,6 +373,34 @@ mod tests {
         let offsets = before.offsets(&layout, px(-10.));
         assert_eq!(offsets[&3], TodoMove::Row(50.));
         assert_eq!(offsets[&2], TodoMove::Row(-60.));
+    }
+
+    #[test]
+    fn reopening_a_task_above_a_tall_card_keeps_the_cards_at_their_painted_positions() {
+        let mut layout = TodoListLayout {
+            ids: vec![1, 2, 3],
+            order_ends: [0, 1, 1, 3],
+            offsets: vec![px(0.), px(310.), px(440.), px(540.)],
+            ..Default::default()
+        };
+        let image_top = layout.card_top(0);
+        let reopened_top = layout.card_top(1);
+        let before = TodoPositions::capture(&layout, px(0.), None);
+
+        // Reopening #2 transfers both existing section headers to different cards.
+        layout.ids.swap(0, 1);
+        layout.order_ends = [0, 2, 2, 3];
+        layout.offsets = vec![px(0.), px(130.), px(410.), px(540.)];
+        let offsets = before.offsets(&layout, px(0.));
+        assert_eq!(
+            offsets[&1],
+            TodoMove::Row(f32::from(image_top - layout.card_top(1)))
+        );
+        assert_eq!(
+            offsets[&2],
+            TodoMove::Row(f32::from(reopened_top - layout.card_top(0)))
+        );
+        assert!(!offsets.contains_key(&3));
     }
 
     #[test]

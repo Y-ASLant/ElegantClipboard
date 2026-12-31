@@ -9,6 +9,7 @@ pub(super) enum TodoMove {
 
 pub(super) struct TodoPositions {
     tops: HashMap<i64, Pixels>,
+    section_heads: [Option<i64>; 2],
     reorder: bool,
 }
 
@@ -42,17 +43,31 @@ impl TodoPositions {
             .collect();
         Self {
             tops,
+            section_heads: layout.section_heads(),
             reorder: drag.is_some(),
         }
     }
 
     pub(super) fn offsets(
-        self,
+        mut self,
         layout: &todo_layout::TodoListLayout,
         scroll: Pixels,
     ) -> HashMap<i64, TodoMove> {
         if self.tops.len() != layout.ids.len() {
             return HashMap::new();
+        }
+        // A surviving header can change owners. Keep both cards at their
+        // painted positions while translating each new row as a unit.
+        if !self.reorder {
+            for (old, new) in self.section_heads.into_iter().zip(layout.section_heads()) {
+                if let (Some(old), Some(new)) = (old, new)
+                    && old != new
+                    && let [Some(from), Some(to)] = self.tops.get_disjoint_mut([&old, &new])
+                {
+                    *from += px(todo_layout::SECTION_HEIGHT);
+                    *to -= px(todo_layout::SECTION_HEIGHT);
+                }
+            }
         }
         let mut offsets = HashMap::new();
         for (index, &id) in layout.ids.iter().enumerate() {

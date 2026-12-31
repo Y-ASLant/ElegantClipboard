@@ -337,11 +337,12 @@ impl ClipboardView {
             row
         };
         let movement = self.todo_move_offsets.get(&id).copied();
-        let reflow = |element, offset| {
+        let mut reflow = |element, offset| {
             visual::reflow(
                 element,
                 offset,
                 format!("todo-move-{}-{id}", self.todo_motion_revision),
+                window,
                 cx,
             )
         };

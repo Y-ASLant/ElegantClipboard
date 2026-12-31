@@ -244,24 +244,24 @@ pub fn reflow(
     element: impl IntoElement,
     offset: f32,
     id: impl Into<ElementId>,
+    window: &mut Window,
     cx: &App,
 ) -> AnyElement {
     if cx.reduce_motion() {
         return element.into_any_element();
     }
-    let easing = cx.theme().motion.easing_move.clone();
-    RowTranslation::new(element.into_any_element())
-        .with_animation(
-            id,
-            Animation::new(DRAG_MOTION_DURATION)
-                .with_easing(move |progress| easing.sample(progress)),
-            move |mut element, progress| {
-                element.from = point(0., offset * (1. - progress));
-                element.to = element.from;
-                element
-            },
-        )
-        .into_any_element()
+    // Key only the clock. A keyed animation around the row would remount its
+    // image previews both when the animation starts and when it ends.
+    let started = window.with_global_id(id.into(), |id, window| {
+        window.with_element_state(id, |started, _| {
+            let started = started.unwrap_or_else(Instant::now);
+            (started, started)
+        })
+    });
+    let mut translated = RowTranslation::new(element);
+    translated.from = point(0., offset);
+    translated.started = Some(started);
+    translated.into_any_element()
 }
 
 pub fn drag_yield_2d(
