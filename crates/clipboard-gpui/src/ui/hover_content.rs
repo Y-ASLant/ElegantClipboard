@@ -275,7 +275,6 @@ pub(super) fn render_content(
             .into_any_element();
     }
     let font = &crate::design_system::active_fonts(cx).preview;
-    let plain_text = !matches!(view.content, Ok(PreviewContent::Html(_)));
     let body = div()
         .id("hover-preview-content")
         .flex_none()
@@ -283,8 +282,6 @@ pub(super) fn render_content(
         .h(dimensions.height)
         .overflow_y_scroll()
         .track_scroll(&view.scroll)
-        .when(plain_text, |this| this.px(px(visual::SPACE_3)));
-    let body = body
         .font_family(font.family.clone())
         .text_size(font.size)
         .line_height(px(visual::HOVER_LINE_HEIGHT))
@@ -294,6 +291,7 @@ pub(super) fn render_content(
             .child(html_content(view, preferred.width, cx))
             .into_any_element(),
         Ok(PreviewContent::Files(entries)) => body
+            .px(px(visual::SPACE_3 / 2.))
             .py(px(visual::SPACE_2))
             .flex()
             .flex_col()
@@ -305,6 +303,7 @@ pub(super) fn render_content(
             )
             .into_any_element(),
         _ => body
+            .px(px(visual::SPACE_3))
             .child(
                 div()
                     .py(px(visual::SPACE_2))

@@ -2,7 +2,10 @@ mod metadata;
 mod motion;
 
 use super::*;
-use super::{history_geometry::MediaLayout, row_actions::ActionPosition};
+use super::{
+    history_geometry::{CardMedia, MediaLayout},
+    row_actions::ActionPosition,
+};
 
 use clipboard_core::preferences::PinMarkerStyle;
 
@@ -222,8 +225,7 @@ impl CardText {
 
 #[derive(Clone)]
 pub(super) struct HistoryCardSnapshot {
-    pub(super) is_image: bool,
-    pub(super) is_files: bool,
+    pub(super) media: Option<CardMedia>,
     pub(super) is_pinned: bool,
     pub(super) card_index: usize,
     pub(super) source_app_name: Option<SharedString>,
@@ -259,8 +261,8 @@ pub(super) enum CardSurface<'a> {
 
 impl HistoryCardSnapshot {
     fn media_visual(&self, preview: bool, media: MediaLayout, cx: &App) -> Div {
-        let is_image = self.is_image;
-        let show_file_icon = self.is_files && self.thumbnail_path.is_none();
+        let show_file_icon =
+            matches!(self.media, Some(CardMedia::File)) && self.thumbnail_path.is_none();
         let image_unavailable = tr(self.language, "无法显示", "Cannot display");
         let image_unavailable_color = cx.theme().muted_foreground;
         let unavailable = move || {
@@ -299,7 +301,7 @@ impl HistoryCardSnapshot {
                         .text_color(icon_color),
                 )
             })
-            .when(is_image && self.thumbnail_path.is_none(), |visual| {
+            .when(!show_file_icon && self.thumbnail_path.is_none(), |visual| {
                 visual.child(unavailable())
             })
             .when_some(self.thumbnail_path.as_ref(), |visual, path| {
@@ -337,11 +339,12 @@ impl HistoryCardSnapshot {
             } else {
                 cx.theme().foreground
             });
-        let title = if self.is_image && !self.is_note {
-            text.font_medium().child(tr(self.language, "图片", "Image"))
-        } else {
-            text.child(self.title.styled())
-        };
+        let title = text
+            .when(
+                matches!(self.media, Some(CardMedia::Image)) && !self.is_note,
+                |text| text.font_medium(),
+            )
+            .child(self.title.styled());
         let Some(source) = self.source_match.as_ref() else {
             return title;
         };
@@ -395,7 +398,6 @@ impl HistoryCardSnapshot {
                 crate::design_system::container_border(cx),
             ),
         };
-        let media_layout = self.is_image || self.is_files;
         let spacing = visual::card_spacing(self.display.card_density);
         let padding = visual::card_padding(self.display.card_density);
         let pin = self
@@ -407,7 +409,7 @@ impl HistoryCardSnapshot {
         let extra_bottom_padding = width.map_or(0., |width| {
             ActionPosition::new(self.display, width).extra_bottom_padding()
         });
-        let title = self.content_text(self.display.card_max_lines, cx);
+        let title = || self.content_text(self.display.card_max_lines, cx);
         let body = div()
             .min_w_0()
             .min_h_0()
@@ -416,23 +418,22 @@ impl HistoryCardSnapshot {
             .items_start();
         // The summary stays on its own row. Beside a thumbnail it wraps mid-token
         // ("今天 20" / "24 · 文件") once the source name takes the remaining width.
-        let body = if media_layout {
+        let body = if let Some(kind) = self.media {
             let available = width.map_or(px(f32::MAX), |width| (width - pin_inset).max(px(1.)));
-            let media = MediaLayout::new(available, self.display.card_density, self.is_image);
-            let body = if media.stacked {
-                body.flex_col().gap(px(visual::SPACE_1))
+            let media = kind.layout(available, self.display.card_density);
+            let body = body.child(self.media_visual(preview, media, cx));
+            if self.title.text.is_empty() {
+                body
+            } else if media.stacked {
+                body.flex_col()
+                    .gap(px(visual::SPACE_1))
+                    .child(title().w_full().overflow_hidden())
             } else {
                 body.gap(px(visual::SPACE_3))
-            };
-            let title = if media.stacked {
-                title.w_full()
-            } else {
-                title.flex_1()
-            };
-            body.child(self.media_visual(preview, media, cx))
-                .child(title.overflow_hidden())
+                    .child(title().flex_1().overflow_hidden())
+            }
         } else {
-            body.flex_1().child(title.flex_1())
+            body.flex_1().child(title().flex_1())
         };
         div()
             .h_full()

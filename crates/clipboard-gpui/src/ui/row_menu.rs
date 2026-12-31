@@ -217,7 +217,7 @@ impl ClipboardView {
                 self.toggle_history_pin(id, *favorite_only, cx);
             }
             HistoryMenuAction::MoveToGroup => {
-                if !self.group_move_pending {
+                if self.display.value.groups_enabled && !self.group_move_disabled() {
                     self.group_move_id = Some(id);
                 }
             }
@@ -288,6 +288,7 @@ impl ClipboardView {
             let save_as_pending = view.save_as_pending.is_some();
             let save_as_name = Self::save_as_suggested_for(item);
             let editor_unavailable = view.todo_editor_unavailable();
+            let groups_enabled = view.display.value.groups_enabled;
             let group_move_disabled = view.group_move_disabled();
             // 完整列表里定位到自身没有意义，只在筛选结果中提供。
             let can_locate = (view.located.is_none() && !view.search.read(cx).value().is_empty())
@@ -540,12 +541,14 @@ impl ClipboardView {
                             HistoryMenuAction::Select,
                             None,
                         ))
-                        .item(actions.item(
-                            tr(language, "移动到分组", "Move to group"),
-                            group_move_disabled,
-                            HistoryMenuAction::MoveToGroup,
-                            None,
-                        ))
+                        .when(groups_enabled, |menu| {
+                            menu.item(actions.item(
+                                tr(language, "移动到分组", "Move to group"),
+                                group_move_disabled,
+                                HistoryMenuAction::MoveToGroup,
+                                None,
+                            ))
+                        })
                         .when(can_locate, |menu| {
                             menu.item(actions.item(
                                 tr(language, "定位到时间线", "Locate in timeline"),

@@ -51,6 +51,8 @@ pub fn control_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., 0.12)).blur_radius(px(3.))]
 }
 
+pub const WINDOW_DRAG_HEIGHT: f32 = 20.;
+pub const WINDOW_TOP_RESIZE: f32 = 4.;
 pub const PAGE_PADDING: f32 = 10.;
 pub const LIST_CHROME_GAP: f32 = PAGE_PADDING - 2.;
 pub fn card_padding(density: CardDensity) -> f32 {

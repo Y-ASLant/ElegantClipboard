@@ -318,8 +318,7 @@ impl Render for FavoritePreview {
 
 fn demo_card(language: LanguagePreference) -> Rc<HistoryCardSnapshot> {
     Rc::new(HistoryCardSnapshot {
-        is_image: false,
-        is_files: false,
+        media: None,
         is_pinned: false,
         card_index: 0,
         source_app_name: None,

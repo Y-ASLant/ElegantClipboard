@@ -56,7 +56,7 @@ impl ClipboardView {
     /// Keep a small margin for reverse scrolling, plus resources shared by open previews.
     pub(super) fn sync_image_assets(&mut self, cx: &mut App) {
         let range = image_cache_range(self.image_visible_range.clone(), self.history.items.len());
-        let image_dimensions = visual::thumbnail_size(self.display.value.card_density);
+        let layout = &self.history_layout;
         let scale = self.thumbnail_scale;
         let file_card_info = &self.file_card_info;
         let wanted = self
@@ -76,11 +76,7 @@ impl ClipboardView {
                     path,
                     item.content_hash.clone(),
                     item.content_type == "files",
-                    if is_image {
-                        image_dimensions
-                    } else {
-                        (48., 36.)
-                    },
+                    layout.thumbnail_size(is_image),
                     scale,
                 ))
             });
@@ -138,16 +134,12 @@ impl ClipboardView {
         item: &DbClipboardItem,
         path: PathBuf,
     ) -> thumbnail_cache::ThumbnailKey {
-        let dimensions = if item.content_type == "image" {
-            visual::thumbnail_size(self.display.value.card_density)
-        } else {
-            (48., 36.)
-        };
         thumbnail_cache::ThumbnailKey::new(
             path,
             item.content_hash.clone(),
             item.content_type == "files",
-            dimensions,
+            self.history_layout
+                .thumbnail_size(item.content_type == "image"),
             self.thumbnail_scale,
         )
     }

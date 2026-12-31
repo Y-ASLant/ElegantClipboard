@@ -59,10 +59,14 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
         },
         display: DisplayPreference {
             category_tabs: CategoryTabVisibility::default(),
+            groups_enabled: false,
+            show_paste_target: false,
+            show_item_count: false,
             layout_mode: HistoryLayoutMode::List,
             masonry_columns: 2,
             card_density: CardDensity::Spacious,
             card_max_lines: 5,
+            large_image: true,
             pin_marker_style: PinMarkerStyle::FoldedCorner,
             action_bar_position: CardActionBarPosition::TopRight,
             show_time: false,
@@ -72,6 +76,8 @@ fn backup_roundtrips_all_non_default_preferences() -> Result<()> {
             show_source_app: false,
             source_app_display: SourceAppDisplay::Name,
             show_card_number: false,
+            show_content_type: false,
+            show_image_filename: false,
         },
         audio: AudioPreference {
             copy_enabled: true,

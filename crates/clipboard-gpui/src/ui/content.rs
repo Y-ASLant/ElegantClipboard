@@ -266,13 +266,17 @@ impl ClipboardView {
             return row.child(self.render_category_filter(available, window, cx));
         }
 
-        let (group_width, group) = self.render_group_select(window, cx);
-        let category_width = available - group_width - px(visual::SPACE_2);
         // Quick drops can finish before the replacement strip's first prepaint.
         let zone = self.favorite_drop.clone();
-        row.relative()
-            .on_prepaint(move |bounds, window, _| zone.measure(bounds, window))
-            .child(self.render_category_filter(category_width, window, cx))
+        let row = row
+            .relative()
+            .on_prepaint(move |bounds, window, _| zone.measure(bounds, window));
+        if !self.display.value.groups_enabled {
+            return row.child(self.render_category_filter(available, window, cx));
+        }
+        let (group_width, group) = self.render_group_select(window, cx);
+        let category_width = available - group_width - px(visual::SPACE_2);
+        row.child(self.render_category_filter(category_width, window, cx))
             .child(div().w(group_width).flex_none().child(group))
     }
 

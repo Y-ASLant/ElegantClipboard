@@ -79,10 +79,14 @@ impl CategoryTabVisibility {
 #[serde(default)]
 pub struct DisplayPreference {
     pub category_tabs: CategoryTabVisibility,
+    pub groups_enabled: bool,
+    pub show_paste_target: bool,
+    pub show_item_count: bool,
     pub layout_mode: HistoryLayoutMode,
     pub masonry_columns: u8,
     pub card_density: CardDensity,
     pub card_max_lines: u8,
+    pub large_image: bool,
     pub pin_marker_style: PinMarkerStyle,
     pub action_bar_position: CardActionBarPosition,
     pub show_time: bool,
@@ -92,16 +96,22 @@ pub struct DisplayPreference {
     pub show_source_app: bool,
     pub source_app_display: SourceAppDisplay,
     pub show_card_number: bool,
+    pub show_content_type: bool,
+    pub show_image_filename: bool,
 }
 
 impl Default for DisplayPreference {
     fn default() -> Self {
         Self {
             category_tabs: CategoryTabVisibility::default(),
+            groups_enabled: true,
+            show_paste_target: true,
+            show_item_count: true,
             layout_mode: HistoryLayoutMode::List,
             masonry_columns: 2,
             card_density: CardDensity::Standard,
             card_max_lines: 2,
+            large_image: false,
             pin_marker_style: PinMarkerStyle::default(),
             action_bar_position: CardActionBarPosition::default(),
             show_time: true,
@@ -111,6 +121,8 @@ impl Default for DisplayPreference {
             show_source_app: true,
             source_app_display: SourceAppDisplay::Both,
             show_card_number: true,
+            show_content_type: true,
+            show_image_filename: true,
         }
     }
 }

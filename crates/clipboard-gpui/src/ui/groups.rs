@@ -7,7 +7,8 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.group_save_pending
+        if !self.display.value.groups_enabled
+            || self.group_save_pending
             || self.group_delete_pending
             || self.batch_pending
             || self.group_reorder_pending
@@ -64,6 +65,10 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Keyboard navigation and late create replies must not enter a hidden group.
+        if group_id.is_some() && !self.display.value.groups_enabled {
+            return;
+        }
         if self.history.group_id() == group_id {
             if self.history_needs_reload() {
                 self.scroll_to_top();

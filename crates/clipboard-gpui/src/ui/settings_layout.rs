@@ -242,6 +242,11 @@ impl SettingsWindowView {
             ]),
             SettingsPage::List => page_view.groups([
                 group(
+                    ("面板信息", "Panel details"),
+                    &["历史列表", "History list", "显示", "Display"],
+                    self.settings_panel_detail_items(cx),
+                ),
+                group(
                     ("分类筛选标签", "Category filter tabs"),
                     &["历史列表", "History list", "显示", "Display"],
                     self.settings_category_items(cx),

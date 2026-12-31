@@ -10,7 +10,24 @@ fn row_title<'a>(
     item: &'a DbClipboardItem,
     language: LanguagePreference,
     search: &str,
+    display: DisplayPreference,
+    image_file: bool,
 ) -> (Cow<'a, str>, usize) {
+    if item.content_type == "image" {
+        let label = card_note::note_title(item).unwrap_or_else(|| {
+            if display.show_content_type && !display.large_image {
+                content_type_label(language, "image")
+            } else {
+                ""
+            }
+        });
+        return (Cow::Borrowed(label), 0);
+    }
+    // Only hide a filename if the card actually has a preview. Broken files,
+    // folders and multiple selections must remain identifiable.
+    if image_file && !display.show_image_filename {
+        return (Cow::Borrowed(card_note::note_title(item).unwrap_or("")), 1);
+    }
     let paths = if item.content_type == "files" {
         clipboard_core::parse_file_paths_for_display(item.file_paths.as_deref())
     } else {
@@ -19,8 +36,6 @@ fn row_title<'a>(
     let count = paths.len();
     let title = if let Some(note) = card_note::note_title(item) {
         Cow::Borrowed(note)
-    } else if item.content_type == "image" {
-        Cow::Borrowed("")
     } else if count > 1
         && let Some(excerpt) = item.preview.as_deref()
         && clipboard_core::search::first_search_match(excerpt, search).is_some()
@@ -53,6 +68,35 @@ fn row_title<'a>(
     (title, count)
 }
 
+const LARGE_IMAGE_HEIGHT: f32 = 160.;
+
+#[derive(Clone, Copy)]
+pub(super) enum CardMedia {
+    Image,
+    File,
+    Large(Option<(i64, i64)>),
+}
+
+impl CardMedia {
+    pub(super) fn layout(self, available: Pixels, density: CardDensity) -> MediaLayout {
+        match self {
+            Self::Image => MediaLayout::new(available, density, true),
+            Self::File => MediaLayout::new(available, density, false),
+            Self::Large(dimensions) => {
+                let width = f32::from(available);
+                let height = dimensions
+                    .filter(|&(w, h)| w > 0 && h > 0)
+                    .map_or(LARGE_IMAGE_HEIGHT, |(w, h)| width * h as f32 / w as f32);
+                MediaLayout {
+                    width,
+                    height: height.clamp(visual::SPACE_6, LARGE_IMAGE_HEIGHT),
+                    stacked: true,
+                }
+            }
+        }
+    }
+}
+
 /// Cards and drag previews must allocate the same space as the text shaper.
 #[derive(Clone, Copy)]
 pub(super) struct MediaLayout {
@@ -62,7 +106,7 @@ pub(super) struct MediaLayout {
 }
 
 impl MediaLayout {
-    pub(super) fn new(available: Pixels, density: CardDensity, image: bool) -> Self {
+    fn new(available: Pixels, density: CardDensity, image: bool) -> Self {
         let (width, height) = if image {
             visual::thumbnail_size(density)
         } else {
@@ -101,6 +145,9 @@ struct Metrics {
     extra_bottom_padding: f32,
     density: CardDensity,
     max_lines: u8,
+    large_image: bool,
+    show_image_filename: bool,
+    show_content_type: bool,
     family: SharedString,
     font_size: Pixels,
     language: LanguagePreference,
@@ -133,20 +180,22 @@ impl Metrics {
             .max(px(0.)),
             density,
             max_lines: display.card_max_lines,
+            large_image: display.large_image,
+            show_image_filename: display.show_image_filename,
+            show_content_type: display.show_content_type,
             family: font.family.clone(),
             font_size: font.size,
             language,
         }
     }
 
-    fn content(&self, pinned: bool, kind: &str) -> (Pixels, Option<MediaLayout>) {
+    fn content(&self, pinned: bool, media: Option<CardMedia>) -> (Pixels, Option<MediaLayout>) {
         let width = if pinned {
             (self.width - self.pin_inset).max(px(1.))
         } else {
             self.width
         };
-        let media = matches!(kind, "image" | "files")
-            .then(|| MediaLayout::new(width, self.density, kind == "image"));
+        let media = media.map(|kind| kind.layout(width, self.density));
         (
             width - media.map_or(px(0.), MediaLayout::title_inset),
             media,
@@ -166,6 +215,7 @@ pub(super) struct MeasuredRow {
     index: usize,
     pub title: SharedString,
     pub file_count: usize,
+    pub media: Option<CardMedia>,
     width: Pixels,
     lines: u8,
     pub inline_height: Pixels,
@@ -203,11 +253,23 @@ impl HistoryLayout {
         self.metrics.width
     }
 
+    pub(super) fn thumbnail_size(&self, image: bool) -> (f32, f32) {
+        if self.metrics.large_image {
+            // Reuse decoded pixels across small resize steps and pin changes.
+            let width = f32::from(self.metrics.width);
+            ((width / 32.).ceil() * 32., LARGE_IMAGE_HEIGHT)
+        } else if image {
+            visual::thumbnail_size(self.metrics.density)
+        } else {
+            (visual::FILE_THUMBNAIL_WIDTH, visual::FILE_THUMBNAIL_HEIGHT)
+        }
+    }
+
     /// Crossing the pin boundary can rewrap the title or stack its thumbnail.
     pub(super) fn height_after_pin(&self, item: &DbClipboardItem, pinned: bool) -> Pixels {
         let metrics = &self.metrics;
         let row = self.row(item.id);
-        let (width, media) = metrics.content(pinned, &item.content_type);
+        let (width, media) = metrics.content(pinned, row.media);
         let lines = if row.width == width {
             row.lines
         } else {
@@ -241,7 +303,10 @@ fn wrapped_lines(
     limit: u8,
     search: &str,
 ) -> u8 {
-    if limit == 1 || text.is_empty() {
+    if text.is_empty() {
+        return 0;
+    }
+    if limit == 1 {
         return 1;
     }
     // Explicit paragraph breaks alone can fill the preview. Don't shape the
@@ -297,7 +362,7 @@ fn body_height(lines: u8, font_size: Pixels, media: Option<MediaLayout>, has_mat
             0.
         };
     match media {
-        Some(media) if media.stacked => media.height + visual::SPACE_1 + text,
+        Some(media) if media.stacked && text > 0. => media.height + visual::SPACE_1 + text,
         Some(media) => media.height.max(text),
         None => text,
     }
@@ -421,10 +486,31 @@ impl ClipboardView {
         let mut sizes = vec![size(px(0.), gap); items.len()];
         let favorite_only = self.history.favorite_only();
         for (index, item) in items.loaded() {
-            let (width, media) = metrics.content(item.pinned_in(favorite_only), &item.content_type);
+            let image_file = self
+                .file_card_info
+                .get(&item.id)
+                .filter(|info| info.image_path.is_some());
             let row = layout.rows.entry(item.id).or_default();
             row.index = index;
-            let (title, count) = row_title(item, metrics.language, &layout.search);
+            row.media = match item.content_type.as_str() {
+                "image" if metrics.large_image => {
+                    Some(CardMedia::Large(item.image_width.zip(item.image_height)))
+                }
+                "image" => Some(CardMedia::Image),
+                "files" => Some(match image_file {
+                    Some(info) if metrics.large_image => CardMedia::Large(info.image_dimensions),
+                    _ => CardMedia::File,
+                }),
+                _ => None,
+            };
+            let (width, media) = metrics.content(item.pinned_in(favorite_only), row.media);
+            let (title, count) = row_title(
+                item,
+                metrics.language,
+                &layout.search,
+                self.display.value,
+                image_file.is_some(),
+            );
             row.file_count = count;
             if row.width != width || row.title.as_ref() != title.as_ref() {
                 row.title = title.into_owned().into();
@@ -482,8 +568,8 @@ impl ClipboardView {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bounds, CardDensity, HistoryLayoutMode, LanguagePreference, MediaLayout, Metrics,
-        body_height,
+        Bounds, CardDensity, CardMedia, DisplayPreference, HistoryLayoutMode, LanguagePreference,
+        MediaLayout, Metrics, body_height,
         history_masonry::{Columns, Layout},
         point, px, row_title, size, visible_history_card, visual,
     };
@@ -498,10 +584,11 @@ mod tests {
             .unwrap();
         item.content_type = "files".into();
         item.file_paths = Some(r#"["dir/a", "dir/b", "dir/c", "dir/d"]"#.into());
-        let (title, count) = row_title(&item, LanguagePreference::English, "");
+        let display = DisplayPreference::default();
+        let (title, count) = row_title(&item, LanguagePreference::English, "", display, false);
         assert_eq!((title.as_ref(), count), ("a, b, c…", 4));
         item.note = Some("  title\nsecond\nthird  ".into());
-        let (title, count) = row_title(&item, LanguagePreference::Chinese, "");
+        let (title, count) = row_title(&item, LanguagePreference::Chinese, "", display, false);
         assert_eq!((title.as_ref(), count), ("title\nsecond\nthird", 4));
         let line = visual::PREVIEW_LINE_HEIGHT;
         let thumbnail = Some(MediaLayout::new(px(240.), CardDensity::Compact, true));
@@ -521,7 +608,13 @@ mod tests {
         db.capture_files(&paths, &dir.path().join("images"))
             .unwrap();
         let rows = db.list("jtb", 10, false).unwrap();
-        let (title, count) = row_title(&rows[0], LanguagePreference::Chinese, "jtb");
+        let (title, count) = row_title(
+            &rows[0],
+            LanguagePreference::Chinese,
+            "jtb",
+            DisplayPreference::default(),
+            false,
+        );
         assert_eq!((title.as_ref(), count), ("剪贴板.txt", 4));
     }
 
@@ -574,6 +667,43 @@ mod tests {
             layout.total_height(),
             rows[0].height * 2. + px(visual::last_row_extra(density))
         );
+    }
+
+    #[test]
+    fn large_images_fit_the_card_and_only_captions_add_a_text_row() {
+        let density = CardDensity::Standard;
+        let wide = CardMedia::Large(Some((1200, 300))).layout(px(360.), density);
+        assert_eq!((wide.width, wide.height), (360., 90.));
+        assert_eq!(body_height(0, px(15.), Some(wide), false), wide.height);
+        assert_eq!(
+            body_height(1, px(15.), Some(wide), false),
+            wide.height + visual::SPACE_1 + 15. * visual::COPY_LINE_HEIGHT
+        );
+        let portrait = CardMedia::Large(Some((100, 800))).layout(px(110.), density);
+        assert_eq!((portrait.width, portrait.height), (110., 160.));
+    }
+
+    #[test]
+    fn hidden_image_names_preserve_notes_and_missing_file_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let history = History::open(directory.path().join("clipboard.db")).unwrap();
+        let paths = ["photo.png".to_owned()];
+        let id = history
+            .capture_files(&paths, &directory.path().join("images"))
+            .unwrap();
+        let mut item = history.item(id).unwrap();
+        let display = DisplayPreference {
+            show_image_filename: false,
+            ..Default::default()
+        };
+        let language = LanguagePreference::English;
+        assert!(row_title(&item, language, "", display, true).0.is_empty());
+        assert_eq!(
+            row_title(&item, language, "", display, false).0,
+            "photo.png"
+        );
+        item.note = Some("Receipt".into());
+        assert_eq!(row_title(&item, language, "", display, true).0, "Receipt");
     }
 
     #[test]
@@ -673,17 +803,27 @@ mod tests {
             extra_bottom_padding: 0.,
             density,
             max_lines: 2,
+            large_image: false,
+            show_image_filename: true,
+            show_content_type: true,
             family: "".into(),
             font_size: px(18.),
             language: LanguagePreference::English,
         };
         let thumbnail = visual::thumbnail_size(density).0;
-        let narrow = metrics.content(true, "image").0;
+        let narrow = metrics.content(true, Some(CardMedia::Image)).0;
         assert_eq!(
             narrow + px(15. + thumbnail + visual::SPACE_3),
-            metrics.content(false, "text").0
+            metrics.content(false, None).0
         );
         metrics.width = visual::history_body_width(px(720.), density);
-        assert_eq!(metrics.content(true, "image").0 - narrow, px(400.));
+        assert_eq!(
+            metrics.content(true, Some(CardMedia::Image)).0 - narrow,
+            px(400.)
+        );
+        let large = Some(CardMedia::Large(Some((800, 200))));
+        let (width, media) = metrics.content(true, large);
+        assert_eq!(width, metrics.width - metrics.pin_inset);
+        assert_eq!(media.unwrap().width, f32::from(width));
     }
 }

@@ -159,22 +159,44 @@ impl ClipboardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Pixels, impl IntoElement + use<>) {
-        let selected = self.history.group_id();
-        let title = self
-            .groups
-            .iter()
-            .find(|group| Some(group.id) == selected)
-            .map(|group| SharedString::from(group.name.clone()))
+        let selected = self
+            .history
+            .group_id()
+            .and_then(|id| self.groups.iter().position(|group| group.id == id));
+        let selected_row = selected.map_or(0, |index| index + 1);
+        let title = selected
+            .map(|index| SharedString::from(self.groups[index].name.clone()))
             .unwrap_or_else(|| tr(self.language, "默认分组", "Default group").into());
+        let label_width = visual::toolbar_text_width(
+            title.clone(),
+            visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size()),
+            window,
+            cx,
+        );
         let width = px(visual::group_select_width(
             f32::from(window.viewport_size().width),
-            f32::from(visual::toolbar_text_width(
-                title.clone(),
-                visual::FILTER_LABEL_SIZE.to_pixels(window.rem_size()),
-                window,
-                cx,
-            )),
+            f32::from(label_width),
         ));
+        let button = Button::new("group-select")
+            .outline()
+            .w_full()
+            .min_w_0()
+            .h(px(visual::CONTROL_HEIGHT))
+            .accessibility_label(title.clone())
+            .tooltip(title.clone())
+            .disabled(
+                self.group_save_pending || self.group_delete_pending || self.group_reorder_pending,
+            )
+            .px(px(visual::SPACE_2))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(visual::FILTER_LABEL_SIZE)
+                    .child(title),
+            )
+            .dropdown_caret(true);
         let owner = cx.entity().downgrade();
         let selected_focus = window
             .use_keyed_state("selected-group-focus", cx, |_, cx| cx.focus_handle())
@@ -185,11 +207,6 @@ impl ClipboardView {
             .read(cx)
             .clone();
         let open_scroll = scroll.clone();
-        let selected_row = self
-            .groups
-            .iter()
-            .position(|group| Some(group.id) == selected)
-            .map_or(0, |index| index + 1);
         let trigger = Popover::new("group-menu")
             .anchor(Anchor::TopRight)
             .offset(px(4.))
@@ -199,30 +216,7 @@ impl ClipboardView {
                     open_scroll.scroll_to_item(selected_row * 2);
                 }
             })
-            .trigger(GroupSelectTrigger::new(
-                Button::new("group-select")
-                    .outline()
-                    .w_full()
-                    .min_w_0()
-                    .h(px(visual::CONTROL_HEIGHT))
-                    .px(px(visual::SPACE_2))
-                    .accessibility_label(title.clone())
-                    .tooltip(title.clone())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(visual::FILTER_LABEL_SIZE)
-                            .child(title),
-                    )
-                    .dropdown_caret(true)
-                    .disabled(
-                        self.group_save_pending
-                            || self.group_delete_pending
-                            || self.group_reorder_pending,
-                    ),
-            ))
+            .trigger(GroupSelectTrigger::new(button))
             .content(move |_, window, cx| {
                 let Some(owner) = owner.upgrade() else {
                     return div().into_any_element();

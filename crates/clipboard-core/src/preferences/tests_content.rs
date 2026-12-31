@@ -98,10 +98,14 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
             url: false,
             other: false,
         },
+        groups_enabled: false,
+        show_paste_target: false,
+        show_item_count: false,
         layout_mode: HistoryLayoutMode::Masonry,
         masonry_columns: 3,
         card_density: CardDensity::Compact,
         card_max_lines: 5,
+        large_image: true,
         pin_marker_style: PinMarkerStyle::SideBars,
         action_bar_position: CardActionBarPosition::TopRight,
         show_time: false,
@@ -111,6 +115,8 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
         show_source_app: false,
         source_app_display: SourceAppDisplay::Icon,
         show_card_number: false,
+        show_content_type: false,
+        show_image_filename: false,
     };
     preferences.set_display(display)?;
     assert!(
@@ -136,6 +142,12 @@ fn display_preferences_survive_restart_and_recover_invalid_values() -> Result<()
     assert_eq!(
         preferences.display()?,
         DisplayPreference {
+            groups_enabled: true,
+            show_paste_target: true,
+            show_item_count: true,
+            show_content_type: true,
+            show_image_filename: true,
+            large_image: false,
             card_density: CardDensity::Compact,
             pin_marker_style: PinMarkerStyle::Swallowtail,
             action_bar_position: CardActionBarPosition::Bottom,

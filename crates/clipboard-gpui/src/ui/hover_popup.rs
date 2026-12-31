@@ -52,9 +52,12 @@ impl ClipboardView {
             _ => None,
         };
         let image_dimensions = image_path.as_deref().and_then(|path| {
-            item.image_width
-                .zip(item.image_height)
-                .or_else(|| image_file_dimensions(path))
+            item.image_width.zip(item.image_height).or_else(|| {
+                self.file_card_info
+                    .get(&id)
+                    .filter(|info| info.image_path.as_deref() == Some(path))
+                    .map_or_else(|| image_file_dimensions(path), |info| info.image_dimensions)
+            })
         });
         let source_bounds = Bounds::new(owner_bounds.origin + source.origin, source.size);
         let information = hover_information::HoverInformation::new(

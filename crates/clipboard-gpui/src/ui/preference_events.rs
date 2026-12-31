@@ -279,8 +279,18 @@ impl ClipboardView {
             Ok(display) => {
                 let previous = self.display.value;
                 self.display.value = display;
+                if previous.groups_enabled && !display.groups_enabled {
+                    self.close_history_menu(cx);
+                    self.group_move_id = None;
+                    if self.history.group_id().is_some() {
+                        self.select_group(None, window, cx);
+                    }
+                }
                 if previous.layout_mode != display.layout_mode
                     || previous.masonry_columns != display.masonry_columns
+                    || previous.large_image != display.large_image
+                    || previous.show_image_filename != display.show_image_filename
+                    || previous.show_content_type != display.show_content_type
                 {
                     self.close_hover_preview("history_layout_changed", cx);
                     self.scroll_to_top_task = None;

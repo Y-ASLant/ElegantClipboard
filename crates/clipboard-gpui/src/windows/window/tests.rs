@@ -1,7 +1,7 @@
 use super::{
     WindowShowRequest, activate_hwnd_for_input, allow_panel_click_activation,
     bounds_to_physical_rect, handle_mouse_activate, is_click_suppression_enabled, point_in_rect,
-    set_click_activate_region, set_noactivate_style, suppress_click_activation,
+    set_click_activate_region, set_noactivate_style, suppress_click_activation, top_edge_hit,
 };
 use gpui_kit::{Bounds, point, px, size};
 use windows::{
@@ -10,9 +10,9 @@ use windows::{
         Graphics::Gdi::ClientToScreen,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW,
-            GetWindowRect, IsWindowVisible, MA_ACTIVATE, MA_NOACTIVATE, SendMessageW, WA_ACTIVE,
-            WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-            WS_OVERLAPPEDWINDOW,
+            GetWindowRect, HTCAPTION, HTTOP, IsWindowVisible, MA_ACTIVATE, MA_NOACTIVATE,
+            SendMessageW, WA_ACTIVE, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
         },
     },
     core::w,
@@ -137,6 +137,19 @@ fn click_activate_bounds_convert_to_physical_rect_and_hit_test_half_open() {
         ),
         None
     );
+}
+
+#[test]
+fn top_resize_border_never_covers_the_drag_grip_across_dpi_changes() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let hit = |y: f32| top_edge_hit((y * scale).round() as i32, scale);
+        assert_eq!(hit(0.), LRESULT(HTTOP as isize));
+        assert_eq!(hit(3.), LRESULT(HTTOP as isize));
+        for y in [4., 6., 12., 19.] {
+            assert_eq!(hit(y), LRESULT(HTCAPTION as isize));
+        }
+        assert_ne!(hit(20.), LRESULT(HTCAPTION as isize));
+    }
 }
 
 #[test]

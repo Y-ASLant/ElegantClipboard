@@ -31,7 +31,6 @@ impl ClipboardView {
         };
         let id = item.id;
         let is_image = item.content_type == "image";
-        let is_files = item.content_type == "files";
         let measured = self.history_layout.row(id);
         let file_info = self.file_card_info.get(&id);
         let thumbnail_path = if is_image {
@@ -74,8 +73,7 @@ impl ClipboardView {
         let note = card_note::note_title(item);
         let search = self.row_search.as_ref();
         let card = drag_visual::HistoryCardSnapshot {
-            is_image,
-            is_files,
+            media: measured.media,
             is_pinned: item.pinned_in(self.history.favorite_only()),
             card_index: index,
             source_app_name: item
@@ -223,7 +221,7 @@ impl ClipboardView {
                     bar.absolute()
                         .right(layout.right)
                         .w(layout.overlay_width())
-                        .h(px(visual::CONTROL_HEIGHT_COMPACT))
+                        .h(px(visual::CONTROL_HEIGHT))
                         .px(px(visual::SPACE_1 * 0.5))
                         .rounded(crate::card_radius::card_radius(cx))
                         .bg(cx.theme().popover)

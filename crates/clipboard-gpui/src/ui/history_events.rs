@@ -490,6 +490,7 @@ impl ClipboardView {
     }
 
     fn reconcile_history_rows(&mut self, cx: &mut Context<Self>) {
+        self.refresh_file_card_info(cx);
         self.rebuild_rows_keeping_scroll();
         if self
             .hover_preview
@@ -498,7 +499,6 @@ impl ClipboardView {
         {
             self.close_hover_preview("history_reconciled", cx);
         }
-        self.refresh_file_card_info(cx);
         self.sync_image_assets(cx);
         if !self.selected_ids.is_empty() || self.selection_anchor.is_some() {
             let known: HashSet<_> = self

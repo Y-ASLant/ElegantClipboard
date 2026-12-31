@@ -11,9 +11,9 @@ use ::windows::Win32::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             BringWindowToTop, GWL_EXSTYLE, GetClientRect, GetCursorPos, GetForegroundWindow,
-            GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HTCLIENT, HWND_NOTOPMOST,
-            HWND_TOPMOST, IsIconic, IsWindowVisible, MA_ACTIVATE, MA_NOACTIVATE, SW_HIDE,
-            SW_RESTORE, SW_SHOW, SW_SHOWNA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+            GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HTCAPTION, HTCLIENT, HTTOP,
+            HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindowVisible, MA_ACTIVATE, MA_NOACTIVATE,
+            SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
             SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
             ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST,
             WS_EX_NOACTIVATE, WS_EX_TOPMOST,
@@ -421,6 +421,18 @@ fn cursor_client_point(hwnd: HWND) -> Option<POINT> {
     converted.then_some(point)
 }
 
+// GPUI includes the padded frame in HTTOP before considering WindowControlArea::Drag.
+// Only reclaim the overlap; the two corners and the outer resize strip stay native.
+fn top_edge_hit(client_y: i32, scale: f32) -> LRESULT {
+    let top = (crate::visual::WINDOW_TOP_RESIZE * scale).round() as i32;
+    let bottom = (crate::visual::WINDOW_DRAG_HEIGHT * scale).round() as i32;
+    if (top..bottom).contains(&client_y) {
+        LRESULT(HTCAPTION as isize)
+    } else {
+        LRESULT(HTTOP as isize)
+    }
+}
+
 fn allow_panel_click_activation(panel: HWND, foreground: HWND) -> bool {
     if foreground == panel {
         return true;
@@ -519,6 +531,25 @@ unsafe extern "system" fn click_proc(
             // Any opaque answer gives WindowFromPoint the same result.
             WM_NCHITTEST if clipboard_platform::external_drag::window_probe_active() => {
                 LRESULT(HTCLIENT as isize)
+            }
+            WM_NCHITTEST => {
+                let hit = DefSubclassProc(hwnd, msg, w, l);
+                if hit.0 != HTTOP as isize {
+                    return hit;
+                }
+                // WM_NCHITTEST supplies signed screen coordinates, including on monitors
+                // above or left of the primary display. Use the message, not the live cursor.
+                let mut point = POINT {
+                    x: i32::from(l.0 as i16),
+                    y: i32::from((l.0 >> 16) as i16),
+                };
+                if ScreenToClient(hwnd, &mut point).as_bool()
+                    && let Some(scale) = live_window_scale(hwnd)
+                {
+                    top_edge_hit(point.y, scale)
+                } else {
+                    hit
+                }
             }
             WM_NCDESTROY => {
                 click_suppressions()

@@ -20,8 +20,7 @@ pub(super) fn card(
         "Friday at 2:30 PM · Design review",
     );
     let sample = HistoryCardSnapshot {
-        is_image: false,
-        is_files: false,
+        media: None,
         is_pinned: false,
         card_index: 0,
         source_app_name: display
@@ -76,17 +75,23 @@ fn summary(text: &str, display: DisplayPreference, language: LanguagePreference)
     use std::fmt::Write as _;
 
     let mut result = match (display.show_time, display.time_format) {
-        (false, _) => tr(language, "文本", "Text"),
+        (false, _) if display.show_content_type => tr(language, "文本", "Text"),
+        (false, _) => "",
         (true, TimeFormat::Absolute) => tr(language, "今天 09:41", "Today 09:41"),
         (true, TimeFormat::Relative) => tr(language, "刚刚", "Just now"),
     }
     .to_owned();
     if display.show_char_count {
+        if !result.is_empty() {
+            result.push_str(" · ");
+        }
         let unit = tr(language, "字符", "characters");
-        let _ = write!(result, " · {} {unit}", text.chars().count());
+        let _ = write!(result, "{} {unit}", text.chars().count());
     }
     if display.show_byte_size {
-        result.push_str(" · ");
+        if !result.is_empty() {
+            result.push_str(" · ");
+        }
         result.push_str(&format_bytes(text.len() as u64));
     }
     result

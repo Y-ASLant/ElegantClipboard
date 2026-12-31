@@ -16,7 +16,7 @@ impl ActionPosition {
         if display.action_bar_position == CardActionBarPosition::TopRight {
             Self::TopRight
         } else if display.layout_mode == HistoryLayoutMode::Masonry
-            && width < px(2. * visual::METADATA_ROW_HEIGHT + FOOTER_RESERVE)
+            && width < px(2. * visual::CONTROL_HEIGHT_COMPACT + FOOTER_RESERVE)
         {
             Self::BottomRight
         } else {
@@ -27,7 +27,7 @@ impl ActionPosition {
     // Only the narrow bottom bar needs its own row to keep the source filter clickable.
     pub(super) fn extra_bottom_padding(self) -> f32 {
         if self == Self::BottomRight {
-            visual::CONTROL_HEIGHT_COMPACT
+            visual::CONTROL_HEIGHT
         } else {
             0.
         }
@@ -59,10 +59,11 @@ impl ActionBar {
         } else {
             inset
         };
-        let (button, gap) = if body_width < px(320.) {
-            (px(visual::METADATA_ROW_HEIGHT), px(0.))
+        let mut button = px(visual::CONTROL_HEIGHT_COMPACT);
+        let gap = if body_width < px(320.) {
+            px(0.)
         } else {
-            (px(visual::SPACE_6), px(visual::SPACE_1 * 0.5))
+            px(visual::SPACE_1 * 0.5)
         };
         let mut count = 5 + usize::from(can_translate);
         if display.layout_mode == HistoryLayoutMode::Masonry {
@@ -81,6 +82,12 @@ impl ActionBar {
             };
             while count > 2 && button * count + gap * (count - 1) > budget {
                 count -= 1;
+            }
+            if count == 2 {
+                // Only the narrowest columns need to shrink pin and delete.
+                button = button
+                    .min((budget - gap) * 0.5)
+                    .max(px(visual::METADATA_ROW_HEIGHT));
             }
         }
         Self {
@@ -136,46 +143,50 @@ impl ClipboardView {
         } else {
             Some(format!("{} 字符", item.char_count.unwrap_or(0)))
         };
-        let mut summary = if self.display.value.show_time {
-            format_card_time(
+        let display = self.display.value;
+        let mut summary = String::new();
+        let mut append = |field: &str| {
+            if !summary.is_empty() {
+                summary.push_str(" · ");
+            }
+            summary.push_str(field);
+        };
+        // Keep the warning on the leading edge, even when all optional fields are off.
+        if let Some(warning) = file_warning
+            .or_else(|| image_too_large.then(|| tr(self.language, "图片过大", "Image too large")))
+        {
+            append(warning);
+        }
+        if display.show_time {
+            append(&format_card_time(
                 &item.created_at,
-                self.display.value.time_format,
+                display.time_format,
                 self.language,
                 chrono::Local::now().naive_local(),
-            )
-        } else {
-            kind.to_owned()
-        };
-        if card_note::note_title(item).is_some() {
-            summary.push_str(tr(self.language, " · 备注", " · Note"));
+            ));
         }
-        if self.display.value.show_time
-            && !is_image
-            && !matches!(item.content_type.as_str(), "text" | "url")
+        if card_note::note_title(item).is_some() {
+            append(tr(self.language, "备注", "Note"));
+        }
+        if display.show_content_type
+            && (!display.show_time
+                || (is_image && display.large_image)
+                || !matches!(item.content_type.as_str(), "text" | "url" | "image"))
         {
-            summary.push_str(" · ");
-            summary.push_str(kind);
+            append(kind);
         }
         if let Some(detail) = detail {
-            summary.push_str(" · ");
-            summary.push_str(&detail);
+            append(&detail);
         }
-        if self.display.value.show_byte_size {
+        if display.show_byte_size {
             let size = if is_files {
                 file_total_size
             } else {
                 Some(item.byte_size.max(0) as u64)
             };
             if let Some(size) = size {
-                summary.push_str(" · ");
-                summary.push_str(&format_bytes(size));
+                append(&format_bytes(size));
             }
-        }
-        // Keep the warning on the leading edge when secondary fields are folded.
-        if let Some(warning) = file_warning
-            .or_else(|| image_too_large.then(|| tr(self.language, "图片过大", "Image too large")))
-        {
-            return format!("{warning} · {summary}");
         }
         summary
     }
@@ -195,6 +206,7 @@ impl ClipboardView {
         on_click: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
         let label: SharedString = label.into();
+        let icon: Icon = icon.into();
         let button_radius = crate::card_radius::action_bar_button_radius(cx);
         Button::new((name, id as usize))
             .ghost()
@@ -202,7 +214,7 @@ impl ClipboardView {
             .size(px(visual::SPACE_6))
             .flex_shrink_1()
             .rounded(button_radius)
-            .icon(icon.into().size(px(visual::ICON_SMALL)))
+            .icon(icon)
             .tooltip(label.clone())
             .accessibility_label(label)
             .selected(selected)
@@ -233,7 +245,13 @@ impl ClipboardView {
         // Drop optional actions before shrinking the pin/delete hit targets.
         // Copy, favorite, select and translate remain in the row context menu.
         let count = layout.count;
-        let button = |button: Button| button.size(layout.button).flex_none();
+        // Kit sizes the icon from Button's control size, independently of the hit box.
+        let button = |button: Button| {
+            button
+                .with_size(gpui_kit::component::Size::Medium)
+                .size(layout.button)
+                .flex_none()
+        };
         let id = item.id;
         let marked = self.selected_ids.contains(&id);
         let favorite = item.is_favorite;

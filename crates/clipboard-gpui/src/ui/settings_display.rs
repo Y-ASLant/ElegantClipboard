@@ -1,3 +1,5 @@
+mod details;
+
 use super::category_tabs::{CATEGORY_TAB_SPECS, category_tab_flags, set_category_tab_visible};
 use super::settings_common::{choice_tabs, owner_state};
 use super::settings_fields::{multi_toggle, segments, settings_field, settings_form};
@@ -247,77 +249,6 @@ impl SettingsWindowView {
         ]
     }
 
-    pub(super) fn settings_card_detail_items(&self, cx: &App) -> Vec<SettingItem> {
-        let Some(state) = owner_state(&self.owner, cx) else {
-            return Vec::new();
-        };
-        let language = state.language;
-        let display = state.display.value;
-        let pending = state.display.pending;
-        let owner = self.owner.clone();
-        let fields = [
-            (
-                ("显示时间", "Show time"),
-                (|pref: &DisplayPreference| pref.show_time) as fn(&DisplayPreference) -> bool,
-                (|pref: &mut DisplayPreference, value| pref.show_time = value)
-                    as fn(&mut DisplayPreference, bool),
-            ),
-            (
-                ("显示字符数", "Show character count"),
-                |pref| pref.show_char_count,
-                |pref, value| pref.show_char_count = value,
-            ),
-            (
-                ("显示大小", "Show size"),
-                |pref| pref.show_byte_size,
-                |pref, value| pref.show_byte_size = value,
-            ),
-            (
-                ("显示来源应用", "Show source app"),
-                |pref| pref.show_source_app,
-                |pref, value| pref.show_source_app = value,
-            ),
-            (
-                ("显示卡片序号", "Show card number"),
-                |pref| pref.show_card_number,
-                |pref, value| pref.show_card_number = value,
-            ),
-        ];
-        let labels = [
-            (KitIcon::Clock, "时间", "Time"),
-            (KitIcon::CaseSensitive, "字符数", "Characters"),
-            (KitIcon::HardDrive, "大小", "Size"),
-            (KitIcon::AppWindow, "来源应用", "Source app"),
-            (KitIcon::Hash, "序号", "Number"),
-        ];
-        vec![
-            SettingItem::render(move |options, _, _| {
-                let owner = owner.clone();
-                multi_toggle(
-                    "settings-card-detail",
-                    std::array::from_fn::<_, 5, _>(|i| {
-                        let (icon, zh, en) = labels[i];
-                        (
-                            icon,
-                            tr(language, zh, en),
-                            fields[i].1(&display),
-                            pending || options.is_disabled(),
-                        )
-                    }),
-                    options.size(),
-                    move |i, checked, cx| {
-                        let _ = owner.update(cx, |owner, cx| {
-                            let mut next = owner.display.value;
-                            fields[i].2(&mut next, checked);
-                            owner.save_display(next, cx);
-                        });
-                    },
-                )
-            })
-            .keywords(fields.into_iter().flat_map(|((zh, en), _, _)| [zh, en])),
-        ]
-    }
-
     /// Pair visual choices and metadata formats; line count stays a numeric field.
     pub(super) fn settings_card_layout_items(&self, cx: &App) -> Vec<SettingItem> {
         let Some(state) = owner_state(&self.owner, cx) else {
@@ -456,36 +387,7 @@ impl SettingsWindowView {
                     }
                 },
             ),
-            tiles_item(&["瀑布流列数", "Masonry columns"], {
-                let owner = owner.clone();
-                move |options, _, cx| {
-                    let owner = owner.clone();
-                    settings_form(options).child(
-                        settings_field()
-                            .label(tr(language, "瀑布流列数", "Masonry columns"))
-                            .child(segments(
-                                "settings-masonry-columns",
-                                [(2_u8, "2"), (3_u8, "3")],
-                                display.masonry_columns,
-                                pending
-                                    || display.layout_mode != HistoryLayoutMode::Masonry
-                                    || options.is_disabled(),
-                                cx,
-                                move |masonry_columns, cx| {
-                                    let _ = owner.update(cx, |owner, cx| {
-                                        owner.save_display(
-                                            DisplayPreference {
-                                                masonry_columns,
-                                                ..owner.display.value
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                },
-                            )),
-                    )
-                }
-            }),
+            self.settings_image_layout_item(display, pending),
             tiles_item(
                 &[
                     preview_label.0,

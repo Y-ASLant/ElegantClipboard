@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::assets::IconName as KitIcon;
 use gpui_kit::component::{spinner::Spinner, tooltip::Tooltip};
 
 fn search_suffix_width(viewport: Pixels, rem: Pixels, prompt: Option<Pixels>) -> Pixels {
@@ -15,6 +16,25 @@ fn search_suffix_width(viewport: Pixels, rem: Pixels, prompt: Option<Pixels>) ->
         rem * 5.5
     };
     usable - editor.max(usable * 0.45)
+}
+
+fn history_count_label(
+    language: LanguagePreference,
+    total: i64,
+    search: &str,
+    show_total: bool,
+) -> Option<String> {
+    if !search.trim().is_empty() {
+        return Some(match language {
+            LanguagePreference::English if total == 1 => " · 1 match".into(),
+            LanguagePreference::English => format!(" · {total} matches"),
+            LanguagePreference::Chinese => format!(" · 匹配 {total} 条"),
+        });
+    }
+    show_total.then(|| match language {
+        LanguagePreference::English => format!(" · {total} items"),
+        LanguagePreference::Chinese => format!(" · {total} 条"),
+    })
 }
 
 impl ClipboardView {
@@ -57,11 +77,21 @@ impl ClipboardView {
         let measure = |text: &SharedString| {
             visual::toolbar_text_width(text.clone(), px(visual::TEXT_SMALL), window, cx).ceil()
         };
-        let (mode, compact) = self.paste_mode_labels(window);
-        let (mut detail, count) = self.search_detail();
-        let full: SharedString = format!("{mode}{detail}").into();
-        let mut detail_width = measure(&detail);
-        let compact_width = measure(&compact);
+        let (mode, compact, icon) = self.paste_mode_labels(window);
+        let (mut detail, count) = self.search_detail(input);
+        let (full, mut detail_width) = if detail.is_empty() {
+            (mode.clone(), px(0.))
+        } else {
+            let label = SharedString::from(format!("{mode}{detail}"));
+            (label, measure(&detail))
+        };
+        let icon_width = px(visual::ICON_SIZE);
+        let mut icon_only = !self.todos_open && !self.display.value.show_paste_target;
+        let mut compact_width = if icon_only {
+            icon_width
+        } else {
+            measure(&compact)
+        };
         let gap = px(visual::SPACE_2);
         let mut available = search_suffix_width(window.viewport_size().width, rem, prompt);
         let mut suffix = h_flex()
@@ -79,37 +109,36 @@ impl ClipboardView {
             suffix = suffix.child(filter);
         }
 
-        // Drop the unit before dropping the number. A very large count can live
-        // in the tooltip, but never let it displace the copy/paste distinction.
+        // Keep the number and the paste/copy distinction ahead of longer labels.
         if compact_width + detail_width > available
             && let Some(count) = count
         {
             detail = format!(" · {count}").into();
             detail_width = measure(&detail);
         }
-        let show_detail = compact_width + detail_width <= available;
-        let show_spinner = !show_detail && count.is_none();
-        let mode_width = if show_detail {
-            available - detail_width
-        } else if show_spinner {
-            available - rem * 0.75 - px(visual::SPACE_1)
-        } else {
-            available
+        if compact_width + detail_width > available {
+            icon_only = true;
+            compact_width = icon_width;
         }
-        .max(compact_width);
-        // Only ellipsize a long target if there's space for more than its prefix.
-        let visible = if mode_width < px(10. * visual::TEXT_SMALL) && measure(&mode) > mode_width {
-            compact
+        let show_detail = !detail.is_empty() && compact_width + detail_width <= available;
+        let show_spinner = !show_detail && !detail.is_empty() && count.is_none();
+        let status = h_flex()
+            .id("search-status")
+            .role(gpui_kit::Role::Status)
+            .aria_label(full.clone())
+            .whitespace_nowrap();
+        let status = if icon_only {
+            status.child(Icon::new(icon).size(icon_width).flex_none())
         } else {
-            mode
+            let mode_width = available - detail_width;
+            // Only ellipsize a long target if there's space for more than its prefix.
+            let abbreviate =
+                mode_width < px(10. * visual::TEXT_SMALL) && measure(&mode) > mode_width;
+            let visible = if abbreviate { compact } else { mode };
+            status.child(div().max_w(mode_width).truncate().child(visible))
         };
         suffix.child(
-            h_flex()
-                .id("search-status")
-                .role(gpui_kit::Role::Status)
-                .aria_label(full.clone())
-                .whitespace_nowrap()
-                .child(div().max_w(mode_width).truncate().child(visible))
+            status
                 .when(show_detail, |row| row.child(detail))
                 .when(show_spinner, |row| {
                     row.gap(px(visual::SPACE_1)).child(Spinner::new().xsmall())
@@ -118,12 +147,16 @@ impl ClipboardView {
         )
     }
 
-    fn search_detail(&self) -> (SharedString, Option<i64>) {
+    fn search_detail(&self, input: &InputState) -> (SharedString, Option<i64>) {
         if self.reorder_pending || self.todo_reorder_pending {
             return (tr(self.language, " · 正在保存", " · Saving").into(), None);
         }
         let (count, label) = if self.todos_open {
-            let count = self.todos.len() as i64;
+            let count = if input.value().trim().is_empty() {
+                self.todos.len()
+            } else {
+                self.todo_layout.borrow().ids.len()
+            } as i64;
             let label = match self.language {
                 LanguagePreference::English => format!(" · {count} TODOs"),
                 LanguagePreference::Chinese => format!(" · {count} 条待办"),
@@ -137,20 +170,28 @@ impl ClipboardView {
             };
             (count, label)
         } else {
+            // A debounced query keeps the previous snapshot drawable until its reply.
+            if self.history_needs_reload() && self.history_search != self.row_search {
+                return Default::default();
+            }
             let count = self.history.total;
-            let label = match self.language {
-                LanguagePreference::English => format!(" · {count} items"),
-                LanguagePreference::Chinese => format!(" · {count} 条"),
+            let Some(label) = history_count_label(
+                self.language,
+                count,
+                &self.history_search,
+                self.display.value.show_item_count,
+            ) else {
+                return Default::default();
             };
             (count, label)
         };
         (label.into(), Some(count))
     }
 
-    fn paste_mode_labels(&self, window: &Window) -> (SharedString, SharedString) {
+    fn paste_mode_labels(&self, window: &Window) -> (SharedString, SharedString, KitIcon) {
         if self.todos_open {
             let label: SharedString = tr(self.language, "待办", "TODO").into();
-            return (label.clone(), label);
+            return (label.clone(), label, KitIcon::ListTodo);
         }
         let can_paste = self.paste_state.target().is_some_and(|target| {
             self._tray.is_some() && paste::is_external_target(window, target)
@@ -165,11 +206,16 @@ impl ClipboardView {
                 .into(),
                 _ => tr(self.language, "将贴回原窗口", "Will paste back").into(),
             };
-            (label, tr(self.language, "贴回", "Paste").into())
+            (
+                label,
+                tr(self.language, "贴回", "Paste").into(),
+                KitIcon::ClipboardPaste,
+            )
         } else {
             (
                 tr(self.language, "仅复制", "Copy only").into(),
                 tr(self.language, "仅复制", "Copy").into(),
+                KitIcon::Copy,
             )
         }
     }
@@ -191,7 +237,9 @@ impl Render for ClipboardView {
             .child(
                 div()
                     .id("window-drag-handle")
-                    .h(px(24.))
+                    .group("window-drag-handle")
+                    .h(px(visual::WINDOW_DRAG_HEIGHT))
+                    .pt(px(visual::WINDOW_TOP_RESIZE))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -200,10 +248,13 @@ impl Render for ClipboardView {
                     .window_control_area(WindowControlArea::Drag)
                     .child(
                         div()
-                            .w(px(36.))
-                            .h(px(4.))
+                            .w(px(48.))
+                            .h(px(visual::SPACE_1))
                             .rounded_full()
-                            .bg(cx.theme().muted_foreground.opacity(0.35)),
+                            .bg(cx.theme().muted_foreground.opacity(0.5))
+                            .group_hover("window-drag-handle", |style| {
+                                style.bg(cx.theme().muted_foreground)
+                            }),
                     ),
             )
             .child(
@@ -249,7 +300,22 @@ fn pointer_press_layer(cx: &mut Context<ClipboardView>) -> impl IntoElement {
 
 #[cfg(test)]
 mod search_width_tests {
-    use super::{px, search_suffix_width};
+    use super::{LanguagePreference, history_count_label, px, search_suffix_width};
+
+    #[test]
+    fn hidden_history_total_still_reports_search_matches_including_zero() {
+        use LanguagePreference::{Chinese, English};
+
+        assert_eq!(history_count_label(Chinese, 41, "  ", false), None);
+        assert_eq!(
+            history_count_label(Chinese, 0, "空", false).as_deref(),
+            Some(" · 匹配 0 条")
+        );
+        assert_eq!(
+            history_count_label(English, 1, "text", false).as_deref(),
+            Some(" · 1 match")
+        );
+    }
 
     #[test]
     fn narrow_search_reserves_the_measured_prompt_and_the_clear_button() {
