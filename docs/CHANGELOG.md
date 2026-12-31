@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 修复 Windows 上从历史记录粘贴图片时偶发的写回校验失败。打开设置后重新唤出历史面板，也能正常悬停预览卡片（[#221](https://github.com/Y-ASLant/ElegantClipboard/issues/221)）。
 - 修复勾选或取消勾选待办后，卡片换位时图片闪烁、位置跳动的问题。
 - 修复微信复制图片或截图时，多种剪贴板格式包含相同大块数据引发的临时文件冲突（[#223](https://github.com/Y-ASLant/ElegantClipboard/issues/223)、[#224](https://github.com/Y-ASLant/ElegantClipboard/issues/224)）。附加格式保存失败时会提示主内容已存入历史，开启日志后可查看失败步骤和系统错误原因。
 - 修复 Windows 更改保存位置后开机启动两次、重复记录和通知的问题（[#222](https://github.com/Y-ASLant/ElegantClipboard/issues/222)）。升级后自动合并同一程序的重复启动项，使用当前保存位置，保留其他目录的历史数据和当前启动项在任务管理器中的禁用状态。

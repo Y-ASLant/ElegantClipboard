@@ -137,15 +137,8 @@ impl Worker {
                 extras,
                 &mut state.ignored_sequence,
             )?;
-            verified_copy_sequence(
-                || unsafe { GetClipboardSequenceNumber() },
-                || {
-                    self.clipboard
-                        .get_buffer("PNG")
-                        .ok()
-                        .is_some_and(|actual| actual == png)
-                },
-            )?
+            // PNG 已在写入会话内校验，不能重新打开剪贴板与其他读者竞争。
+            state.ignored_sequence
         } else if is_rich || mode == CopyMode::Html {
             let text = item
                 .text_content

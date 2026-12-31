@@ -38,6 +38,10 @@ impl ClipboardWindow {
     pub(super) fn open(&self) -> clipboard_win::SysResult<clipboard_win::Clipboard> {
         clipboard_win::Clipboard::new_for(self.0.0)
     }
+
+    pub(super) fn owns_clipboard(&self) -> bool {
+        clipboard_win::get_owner().is_some_and(|owner| owner.as_ptr() == self.0.0)
+    }
 }
 
 impl Drop for ClipboardWindow {

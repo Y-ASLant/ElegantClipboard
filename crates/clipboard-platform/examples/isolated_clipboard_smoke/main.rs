@@ -418,17 +418,31 @@ fn main() -> anyhow::Result<()> {
         .set_image(image)
         .map_err(|error| anyhow!("写入测试图片失败：{error}"))?;
     let image_id = snapshot("image")?;
+    let purpose = CopyPurpose::Paste { request_id: 222 };
     service.send(Command::Copy {
         id: image_id,
         mode: CopyMode::Original,
-        purpose: CopyPurpose::Copy,
+        purpose,
     })?;
-    wait_copied(&events, image_id, CopyPurpose::Copy)?;
+    let sequence = wait_copied(&events, image_id, purpose)?;
+    assert_ne!(sequence, 0);
+    assert_eq!(sequence, unsafe { GetClipboardSequenceNumber() });
+    let files = clipboard.get_files().map_err(|e| anyhow!("{e}"))?;
+    let [path] = files.as_slice() else {
+        bail!("图片粘贴应同时提供一个 PNG 文件");
+    };
+    let png = std::fs::read(path)?;
+    let actual = clipboard.get_buffer("PNG").map_err(|e| anyhow!("{e}"))?;
+    assert!(
+        actual
+            .strip_prefix(png.as_slice())
+            .is_some_and(|padding| padding.iter().all(|&byte| byte == 0))
+    );
     let image = clipboard
         .get_image()
         .map_err(|error| anyhow!("读回图片失败：{error}"))?;
     assert_eq!(image.get_size(), (128, 128));
-    println!("image capture/copy ok");
+    println!("image capture/paste sequence, PNG and file ok");
 
     let file = directory.path().join("file.txt");
     std::fs::write(&file, "isolated file")?;

@@ -288,9 +288,7 @@ impl ClipboardView {
     pub(super) fn handle_window_deactivated(&mut self, cx: &mut Context<Self>) {
         self.close_history_menu(cx);
         if crate::native::foreground_window_is_ours() {
-            if self.settings_window.is_some() || self.settings_window_opening {
-                self.close_hover_preview("settings_focused", cx);
-            }
+            // 独立设置窗口不遮断历史卡片；由卡片离开和指针命中检测收起预览。
             return;
         }
         self.close_hover_preview("main_deactivated", cx);
