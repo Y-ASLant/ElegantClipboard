@@ -439,6 +439,8 @@ pub(super) fn localize_service_message(language: LanguagePreference, message: St
             "Some native formats were not restored: ",
             1,
         ),
+        "部分原生格式未保存，主内容已保存到历史记录" =>
+            "Saved to history, but some additional clipboard formats could not be saved.".into(),
         _ if message.starts_with("部分原生格式未保存：") => message.replacen(
             "部分原生格式未保存：",
             "Some native formats were not saved: ",

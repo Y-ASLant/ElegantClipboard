@@ -195,6 +195,7 @@ impl Service {
                     generation: 0,
                     snapshot_pending: false,
                     events: worker_events,
+                    capture_feedback: worker_feedback.clone(),
                     webdav,
                     translation,
                 };

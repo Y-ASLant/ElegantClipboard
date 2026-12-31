@@ -5,11 +5,11 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+use tempfile::TempPath;
 
 /// 内容寻址的外部大格式存储：`<root>/<blake3 hex>`。
 ///
-/// 写入永远走 pending→commit 两阶段：pending 期间文件对 GC 不可见，
-/// commit 用 `persist_noclobber` 保证并发写入与 GC 删除竞态下引用最终有效。
+/// 每次暂存独占临时文件，只有提交后的文件按内容共享。
 /// 压缩使用 zstd 等级 3；哈希按未压缩字节计算。
 pub struct BlobStore {
     root: PathBuf,
@@ -29,43 +29,42 @@ impl BlobStore {
     pub fn path(&self, hash: &str) -> PathBuf {
         self.root.join(hash)
     }
-    /// 压缩并写入 pending 文件，返回（哈希，pending 路径）。
-    /// pending 文件必须交给 [`BlobStore::commit`] 或手动删除。
-    pub fn write_pending(&self, data: &[u8]) -> Result<(String, PathBuf)> {
+
+    pub fn hash(data: &[u8]) -> String {
+        crate::clipboard::hash_with_prefix(b"blob:", data)
+    }
+
+    /// 未提交的临时文件由 TempPath 在离开作用域时清理。
+    pub fn write_pending(&self, data: &[u8]) -> Result<TempPath> {
         fs::create_dir_all(&self.root).context("无法创建 blob 存储目录")?;
-        let hash = crate::clipboard::hash_with_prefix(b"blob:", data);
         let compressed = zstd::bulk::compress(data, 3).context("压缩 blob 数据失败")?;
-        let pending = self.root.join(format!("{PENDING_PREFIX}{hash}.tmp"));
-        let mut temporary =
-            tempfile::NamedTempFile::new_in(&self.root).context("无法创建 blob 临时文件")?;
-        temporary.write_all(&compressed)?;
-        temporary.flush()?;
-        temporary.as_file().sync_all()?;
+        let mut temporary = tempfile::Builder::new()
+            .prefix(PENDING_PREFIX)
+            .suffix(".tmp")
+            .tempfile_in(&self.root)
+            .context("无法创建 blob 临时文件")?;
         temporary
-            .persist_noclobber(&pending)
-            .map_err(|error| error.error)
-            .with_context(|| format!("无法保存 blob 临时文件 {}", pending.display()))?;
-        Ok((hash, pending))
+            .write_all(&compressed)
+            .context("写入 blob 临时文件失败")?;
+        temporary.flush().context("刷新 blob 临时文件失败")?;
+        temporary
+            .as_file()
+            .sync_all()
+            .context("同步 blob 临时文件失败")?;
+        Ok(temporary.into_temp_path())
     }
 
     /// 把 pending 文件提交为正式内容；目标已存在时删除 pending（内容相同）。
-    pub fn commit(&self, hash: &str, pending: &Path) -> Result<()> {
+    pub fn commit(&self, hash: &str, pending: TempPath) -> Result<()> {
         let target = self.path(hash);
-        match fs::rename(pending, &target) {
+        match pending.persist_noclobber(&target) {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let _ = fs::remove_file(pending);
+            Err(error)
+                if error.error.kind() == std::io::ErrorKind::AlreadyExists && target.is_file() =>
+            {
                 Ok(())
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                // 目标存在而 pending 缺失＝另一写回已提交同一内容，视为成功。
-                if target.is_file() {
-                    Ok(())
-                } else {
-                    Err(error).context("blob pending 文件缺失，提交失败")
-                }
-            }
-            Err(error) => Err(error).with_context(|| format!("无法提交 blob {}", target.display())),
+            Err(error) => Err(error.error).context("提交 blob 文件失败"),
         }
     }
 

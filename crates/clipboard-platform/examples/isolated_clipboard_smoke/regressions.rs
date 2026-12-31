@@ -3,9 +3,7 @@ use super::scenarios::{wait_copied, wait_for, wait_item, wait_snapshot_by_previe
 use anyhow::{Context, Result, anyhow};
 use clipboard_core::{History, NativeFormatCapture};
 use clipboard_platform::{Command, CopyMode, CopyPurpose, Event, Service};
-use clipboard_rs::{
-    Clipboard, ClipboardContent, ClipboardContext, RustImageData, common::RustImage,
-};
+use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
 use std::path::Path;
 
 pub(super) const NATIVE_FORMAT_NAME: &str = "ElegantClipboard Regression Native";
@@ -37,27 +35,50 @@ pub(super) fn run(
     println!("invalid HTML boundary and watcher recovery ok");
 
     let png = encoded_image(2, 2)?;
+    // 同一图片附带两个名称不同、内容相同且超过内联上限的格式。
+    let shared = vec![0x5a; 96 * 1024];
+    let alias = super::scenarios::NATIVE_FORMAT_NAME;
     clipboard
         .set(vec![
             ClipboardContent::Html(
                 "<html><body><img src='blob:isolated-regression'></body></html>".into(),
             ),
-            ClipboardContent::Image(
-                RustImageData::from_bytes(&png).map_err(|error| anyhow!("{error}"))?,
-            ),
+            // clipboard-rs 的 Image 写入会清空已设置的格式，直接写 PNG 保留同一批数据。
+            ClipboardContent::Other("PNG".into(), png.clone()),
+            ClipboardContent::Other(NATIVE_FORMAT_NAME.into(), shared.clone()),
+            ClipboardContent::Other(alias.into(), shared.clone()),
         ])
         .map_err(|error| anyhow!("写入隔离单图 HTML 失败：{error}"))?;
     let item = wait_item(events, "单图 HTML", |item| {
         item.content_type == "image" && item.image_width == Some(2) && item.image_height == Some(2)
     })?;
+    let raw = clipboard
+        .get_buffer(alias)
+        .map_err(|e| anyhow!("read input alias: {e}"))?;
+    assert!(raw.starts_with(&shared));
+    assert!(
+        clipboard
+            .get_buffer(NATIVE_FORMAT_NAME)
+            .map_err(|e| anyhow!("read input native format: {e}"))?
+            == raw
+    );
     let path = item.image_path.as_deref().context("图片未保存为像素附件")?;
     let history = History::open(data_dir.join("clipboard.db"))?;
+    let extras = history.native_formats_for_copy(item.id)?;
     assert!(
-        !history
-            .native_formats_for_copy(item.id)?
+        !extras
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("PNG"))
     );
+    for expected in [NATIVE_FORMAT_NAME, alias] {
+        assert!(
+            extras
+                .iter()
+                .any(|(name, data)| name == expected && *data == raw),
+            "missing or mismatched {expected}"
+        );
+    }
+    println!("duplicate large native image formats captured ok");
     // 旧版额外保存的 PNG 不能覆盖磁盘上的新图片，其他附加表示仍须保留。
     history.attach_native_formats(
         item.id,
@@ -94,6 +115,12 @@ pub(super) fn run(
             .get_buffer(NATIVE_FORMAT_NAME)
             .map_err(|e| anyhow!("{e}"))?,
         b"image metadata"
+    );
+    assert!(
+        clipboard
+            .get_buffer(alias)
+            .map_err(|e| anyhow!("read restored alias: {e}"))?
+            == raw
     );
     println!("image clipboard uses decoded dimensions ok");
 

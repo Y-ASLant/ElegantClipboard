@@ -1,4 +1,4 @@
-use super::{CapturedClipboard, Command, Event, capture::CaptureState};
+use super::{CapturedClipboard, Command, Event, capture::CaptureState, queue::CaptureFeedback};
 use anyhow::{Result, anyhow};
 use clipboard_core::{
     ContentCategory, History, HistoryScope,
@@ -76,6 +76,7 @@ pub(super) struct Worker {
     pub(super) generation: u64,
     pub(super) snapshot_pending: bool,
     pub(super) events: async_channel::Sender<Event>,
+    pub(super) capture_feedback: Arc<CaptureFeedback>,
     pub(super) webdav: WebDavWorker,
     pub(super) translation: TranslationWorker,
 }

@@ -211,6 +211,71 @@ fn clipboard_captured_skips_filtered_empty_failed_and_partial_captures() -> Resu
 }
 
 #[test]
+fn image_capture_keeps_the_primary_and_recovers_after_blob_storage_fails() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;
+    next_snapshot(&events, 0);
+    service.send(Command::SetNotifications(NotificationPreference {
+        enabled: true,
+        copy: true,
+        ..Default::default()
+    }))?;
+    assert!(matches!(
+        next_event(&events),
+        Event::NotificationsSaved(Ok(_))
+    ));
+
+    let png = include_bytes!("../../../tests/fixtures/test.png");
+    let payload = vec![7; 100_000];
+    let capture = || Command::ObservedCapture {
+        content: CapturedClipboard::Image {
+            png: png.to_vec(),
+            width: 128,
+            height: 128,
+        },
+        source: None,
+        extra: ["image/jpeg", "JFIF"]
+            .into_iter()
+            .map(|name| clipboard_core::NativeFormatCapture {
+                name: name.into(),
+                data: payload.clone(),
+            })
+            .collect(),
+        formats: vec!["CF_DIB".into(), "image/jpeg".into(), "JFIF".into()],
+        deferred: false,
+        silent: false,
+        sequence: 0,
+    };
+    let blobs = directory.path().join("blobs");
+    std::fs::write(&blobs, b"blocked")?;
+    service.send(capture())?;
+    assert!(matches!(next_event(&events), Event::Status(_)));
+    let Event::Snapshot {
+        items, total: 1, ..
+    } = next_event(&events)
+    else {
+        bail!("partial image capture did not refresh history");
+    };
+    let id = items[0].id;
+    assert_eq!(std::fs::read(items[0].image_path.as_ref().unwrap())?, png);
+    std::fs::remove_file(blobs)?;
+    service.send(capture())?;
+    assert!(matches!(next_event(&events), Event::ClipboardCaptured));
+    let items = next_snapshot(&events, 0);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, id);
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    assert_eq!(
+        history.native_formats_for_copy(id)?,
+        vec![
+            ("JFIF".into(), payload.clone()),
+            ("image/jpeg".into(), payload)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn captures_persist_while_ui_events_are_full_and_refresh_after_drain() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let (service, events) = Service::start(Some(directory.path().to_owned()), false)?;

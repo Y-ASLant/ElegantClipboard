@@ -260,12 +260,17 @@ impl History {
         if candidates.is_empty() {
             return Ok(());
         }
-        let used = self.referenced_blob_hashes()?;
+        // 不能在文件发布和格式行提交之间回收 blob。读取引用至清理完成期间与写入互斥。
+        let connection = self.db.write_connection();
+        let mut connection = connection.lock();
+        let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let used = crate::native_format::referenced_blob_hashes(&tx)?;
         if candidates.iter().all(|hash| used.contains(hash)) {
             return Ok(());
         }
         let root = self.blob_root()?;
         let removed = crate::blob_store::BlobStore::new(root).collect_garbage(&used)?;
+        tx.commit()?;
         tracing::debug!(count = removed.len(), "Collected unreferenced blobs");
         Ok(())
     }

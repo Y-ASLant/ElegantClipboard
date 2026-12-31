@@ -1,6 +1,7 @@
 use crate::{History, blob_store::BlobStore};
 use anyhow::{Context, Result, bail};
 use rusqlite::{OptionalExtension, params};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::path::{Path, PathBuf};
 
 /// 单条额外原生格式的字节上限。
@@ -30,6 +31,24 @@ pub fn valid_format_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= MAX_FORMAT_NAME_CHARS
         && !name.chars().any(char::is_control)
+}
+
+fn log_save_failure(item_id: i64, format_count: usize, bytes: usize, error: &anyhow::Error) {
+    // tempfile 可能把完整路径附在 I/O 错误上。只记录操作、系统原因和批次大小。
+    if let Some(io) = error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .last()
+    {
+        let code = io.raw_os_error();
+        let reason = code
+            .map(std::io::Error::from_raw_os_error)
+            .unwrap_or_else(|| io.kind().into());
+        tracing::error!(item_id, format_count, bytes, operation = %error, kind = ?io.kind(),
+            os_error = code, cause = %reason, "Failed to save native clipboard formats");
+    } else {
+        tracing::error!(item_id, format_count, bytes, cause = %error, "Failed to save native clipboard formats");
+    }
 }
 
 /// The 1.x table carries extra payloads, not the complete observed format list.
@@ -64,8 +83,8 @@ pub(crate) fn import_legacy_formats(tx: &rusqlite::Transaction<'_>, stage: &Path
             bail!("历史记录 {id} 的旧版原生格式名称无效或总大小超限");
         }
         let (inline, hash) = if data.len() > NATIVE_INLINE_MAX_BYTES {
-            let (hash, pending) = store.write_pending(data)?;
-            store.commit(&hash, &pending)?;
+            let hash = BlobStore::hash(data);
+            store.commit(&hash, store.write_pending(data)?)?;
             (None, Some(hash))
         } else {
             (Some(data), None)
@@ -75,79 +94,26 @@ pub(crate) fn import_legacy_formats(tx: &rusqlite::Transaction<'_>, stage: &Path
     Ok(())
 }
 
-/// 事务前暂存的 blob；提交成功后 `pending` 置 `None`，避免 Drop 误删正式文件。
-pub(crate) struct StagedBlob {
-    hash: String,
-    pending: Option<PathBuf>,
-}
-
-impl Drop for StagedBlob {
-    fn drop(&mut self) {
-        if let Some(pending) = &self.pending {
-            let _ = std::fs::remove_file(pending);
-        }
-    }
-}
-
-impl StagedBlob {
-    pub(crate) fn hash(&self) -> &str {
-        &self.hash
-    }
-}
-
-/// 事务内写入额外格式行；返回需要提交的 blob 暂存。
-pub(crate) fn insert_rows_in_transaction(
+fn insert_rows_in_transaction(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
-    rows: &[(String, Vec<u8>)],
-    staged: &[StagedBlob],
+    rows: &[(NativeFormatCapture, Option<String>)],
 ) -> Result<()> {
-    let mut staged_iter = staged.iter();
     let mut insert = tx.prepare(
         "INSERT OR REPLACE INTO native_formats (item_id, format_name, data, blob_hash, byte_size)
          VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
-    for (name, data) in rows {
-        if data.len() > NATIVE_INLINE_MAX_BYTES {
-            // blob 已在事务外压缩落盘为 pending；这里只写行。
-            let blob = staged_iter
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("blob 暂存数量与超大格式数量不一致"))?;
-            insert.execute(params![
-                item_id,
-                name,
-                Option::<Vec<u8>>::None,
-                blob.hash(),
-                data.len() as i64
-            ])?;
-        } else {
-            insert.execute(params![
-                item_id,
-                name,
-                data,
-                Option::<String>::None,
-                data.len() as i64
-            ])?;
-        }
+    for (format, hash) in rows {
+        let inline = hash.is_none().then_some(format.data.as_slice());
+        insert.execute(params![
+            item_id,
+            format.name,
+            inline,
+            hash,
+            format.data.len() as i64
+        ])?;
     }
     Ok(())
-}
-
-/// 事务外的 blob 暂存：zstd 压缩 + 临时文件 fsync 不占用写连接锁。
-/// Drop 保证失败路径不残留 pending 文件。
-fn stage_blobs(rows: &[(String, Vec<u8>)], blob_root: &std::path::Path) -> Result<Vec<StagedBlob>> {
-    let store = BlobStore::new(blob_root.to_path_buf());
-    let mut staged = Vec::new();
-    for (_, data) in rows {
-        if data.len() > NATIVE_INLINE_MAX_BYTES {
-            let (hash, pending) = store.write_pending(data)?;
-            staged.push(StagedBlob {
-                hash,
-                pending: Some(pending),
-            });
-        }
-    }
-    Ok(staged)
 }
 
 /// 事务内按 item_ids 收集并删除额外格式行，返回释放的 blob 哈希。
@@ -203,7 +169,7 @@ impl History {
         formats: Vec<NativeFormatCapture>,
     ) -> Result<Vec<NativeFormatSkip>> {
         let mut skips = Vec::new();
-        let mut accepted: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut accepted = Vec::new();
         let mut total = 0usize;
         for capture in formats {
             if !valid_format_name(&capture.name) {
@@ -230,14 +196,36 @@ impl History {
                 continue;
             }
             total += capture.data.len();
-            accepted.push((capture.name, capture.data));
+            accepted.push(capture);
         }
         if accepted.is_empty() {
             return Ok(skips);
         }
-        let blob_root = self.blob_root()?;
-        // 压缩与 fsync 在事务外完成，写连接锁只覆盖行插入。
-        let mut staged = stage_blobs(&accepted, &blob_root)?;
+        let format_count = accepted.len();
+        self.save_native_formats(item_id, accepted)
+            .inspect_err(|error| {
+                log_save_failure(item_id, format_count, total, error);
+            })?;
+        Ok(skips)
+    }
+
+    fn save_native_formats(&self, item_id: i64, formats: Vec<NativeFormatCapture>) -> Result<()> {
+        let store = BlobStore::new(self.blob_root()?);
+        let mut pending = HashMap::new();
+        let mut rows = Vec::with_capacity(formats.len());
+        // 不同格式名可能携带完全相同的数据。每个哈希只压缩和暂存一次，保留所有格式行。
+        for format in formats {
+            let hash = if format.data.len() > NATIVE_INLINE_MAX_BYTES {
+                let hash = BlobStore::hash(&format.data);
+                if let Entry::Vacant(entry) = pending.entry(hash.clone()) {
+                    entry.insert(store.write_pending(&format.data)?);
+                }
+                Some(hash)
+            } else {
+                None
+            };
+            rows.push((format, hash));
+        }
         let connection = self.db.write_connection();
         let mut connection = connection.lock();
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -258,27 +246,24 @@ impl History {
                 "SELECT blob_hash FROM native_formats
                  WHERE item_id = ?1 AND format_name = ?2 AND blob_hash IS NOT NULL",
             )?;
-            for (name, _) in &accepted {
+            for (format, _) in &rows {
                 if let Some(hash) = select
-                    .query_row(params![item_id, name], |row| row.get::<_, String>(0))
+                    .query_row(params![item_id, format.name], |row| row.get::<_, String>(0))
                     .optional()?
                 {
                     superseded.push(hash);
                 }
             }
         }
-        insert_rows_in_transaction(&tx, item_id, &accepted, &staged)?;
+        insert_rows_in_transaction(&tx, item_id, &rows)?;
+        // 先发布文件。任一发布失败时回滚格式行，保留已保存的主内容和旧格式。
+        for (hash, path) in pending {
+            store.commit(&hash, path)?;
+        }
         tx.commit()?;
         drop(connection);
-        let store = BlobStore::new(blob_root);
-        for blob in &mut staged {
-            if let Some(pending) = &blob.pending {
-                store.commit(blob.hash(), pending)?;
-                blob.pending = None;
-            }
-        }
         let _ = self.cleanup_blobs(superseded);
-        Ok(skips)
+        Ok(())
     }
 
     /// 写回路径读取全部额外格式；blob 文件缺失的条目降级跳过而不失败。
@@ -322,14 +307,16 @@ impl History {
     }
 
     /// 全库仍在引用的 blob 哈希集合（GC 的 used 集）。
-    pub(crate) fn referenced_blob_hashes(&self) -> Result<std::collections::HashSet<String>> {
-        let connection = self.db.read_connection();
-        let connection = connection.lock();
-        let mut statement = connection
-            .prepare("SELECT DISTINCT blob_hash FROM native_formats WHERE blob_hash IS NOT NULL")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        Ok(rows.flatten().collect())
+    pub(crate) fn referenced_blob_hashes(&self) -> Result<HashSet<String>> {
+        referenced_blob_hashes(&self.db.read_connection().lock())
     }
+}
+
+pub(crate) fn referenced_blob_hashes(connection: &rusqlite::Connection) -> Result<HashSet<String>> {
+    let mut statement = connection
+        .prepare("SELECT DISTINCT blob_hash FROM native_formats WHERE blob_hash IS NOT NULL")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// clearable 条件与参数：未置顶未收藏，可按分组过滤。清空原生格式与主表必须共用。

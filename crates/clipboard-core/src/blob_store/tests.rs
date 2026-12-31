@@ -6,11 +6,13 @@ fn pending_commit_roundtrip_preserves_bytes() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let store = BlobStore::new(directory.path().join("blobs"));
     let payload: Vec<u8> = (0..100_000u32).map(|value| value as u8).collect();
-    let (hash, pending) = store.write_pending(&payload)?;
+    let hash = BlobStore::hash(&payload);
+    let pending = store.write_pending(&payload)?;
+    let path = pending.to_path_buf();
     assert!(!store.path(&hash).exists());
     assert!(pending.is_file());
-    store.commit(&hash, &pending)?;
-    assert!(!pending.exists());
+    store.commit(&hash, pending)?;
+    assert!(!path.exists());
     assert_eq!(store.read(&hash)?, payload);
     assert_eq!(
         store.collect_garbage(&HashSet::from([hash.clone()]))?,
@@ -20,15 +22,20 @@ fn pending_commit_roundtrip_preserves_bytes() -> Result<()> {
 }
 
 #[test]
-fn commit_is_idempotent_when_target_exists() -> Result<()> {
+fn overlapping_writes_of_identical_content_share_only_the_final_file() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let store = BlobStore::new(directory.path().join("blobs"));
     let payload = b"same bytes".to_vec();
-    let (hash, pending) = store.write_pending(&payload)?;
-    store.commit(&hash, &pending)?;
-    // 第二次写入同一内容：pending 被丢弃，原文件保留。
-    let (_, pending) = store.write_pending(&payload)?;
-    store.commit(&hash, &pending)?;
+    let hash = BlobStore::hash(&payload);
+    let first = store.write_pending(&payload)?;
+    let second = store.write_pending(&payload)?;
+    let abandoned = store.write_pending(&payload)?;
+    drop(abandoned);
+    assert!(first.is_file() && second.is_file());
+    store.commit(&hash, second)?;
+    assert!(first.is_file());
+    store.commit(&hash, first)?;
+    assert_eq!(fs::read_dir(&store.root)?.count(), 1);
     assert_eq!(store.read(&hash)?, payload);
     Ok(())
 }
@@ -37,10 +44,10 @@ fn commit_is_idempotent_when_target_exists() -> Result<()> {
 fn garbage_collection_keeps_referenced_and_removes_unreferenced() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let store = BlobStore::new(directory.path().join("blobs"));
-    let (kept, kept_pending) = store.write_pending(b"kept")?;
-    store.commit(&kept, &kept_pending)?;
-    let (dropped, dropped_pending) = store.write_pending(b"dropped")?;
-    store.commit(&dropped, &dropped_pending)?;
+    let kept = BlobStore::hash(b"kept");
+    store.commit(&kept, store.write_pending(b"kept")?)?;
+    let dropped = BlobStore::hash(b"dropped");
+    store.commit(&dropped, store.write_pending(b"dropped")?)?;
     let removed = store.collect_garbage(&HashSet::from([kept.clone()]))?;
     assert_eq!(removed, vec![dropped.clone()]);
     assert!(store.path(&kept).is_file());

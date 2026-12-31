@@ -133,6 +133,40 @@ fn child(root: &Path, mode: &str) -> Command {
 }
 
 #[test]
+fn failed_blob_save_logs_the_os_cause_without_private_capture_data() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let history = clipboard_core::History::open(root.path().join("clipboard.db"))?;
+    let id = history.capture("private-text-marker")?.unwrap();
+    fs::write(history.blob_root()?, b"block directory creation")?;
+    let sink = LogWriter(Arc::new(Mutex::new(RotatingFile::open(root.path())?)));
+    let subscriber = tracing_subscriber::registry().with(log_targets()).with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(sink),
+    );
+    let error = tracing::subscriber::with_default(subscriber, || {
+        history.attach_native_formats(
+            id,
+            vec![clipboard_core::NativeFormatCapture {
+                name: "private-format-marker".into(),
+                data: b"private-payload-marker".repeat(4096),
+            }],
+        )
+    })
+    .unwrap_err();
+    let io = error.downcast_ref::<io::Error>().unwrap();
+    let code = io.raw_os_error().unwrap();
+    let log = fs::read_to_string(root.path().join("application.log"))?;
+    assert!(log.contains(&format!("item_id={id}")));
+    assert!(log.contains(&format!("operation={error}")));
+    assert!(log.contains(&format!("os_error={code}")));
+    assert!(log.contains(&io::Error::from_raw_os_error(code).to_string()));
+    assert!(!log.contains("private-"));
+    assert!(!log.contains(root.path().file_name().unwrap().to_str().unwrap()));
+    Ok(())
+}
+
+#[test]
 fn concurrent_processes_have_separate_logs_and_default_privacy_filter() {
     let root = tempfile::tempdir().unwrap();
     let first = child(root.path(), "write").spawn().unwrap();

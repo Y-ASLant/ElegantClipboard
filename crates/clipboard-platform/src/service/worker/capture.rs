@@ -70,16 +70,22 @@ impl Worker {
             extra
         };
         if !extra.is_empty() {
-            let skips = self.history.attach_native_formats(id, extra)?;
-            if !skips.is_empty() {
-                let names: Vec<String> = skips
-                    .iter()
-                    .map(|skip| format!("{}（{}）", skip.name, skip.reason))
-                    .collect();
-                return self.send_event(Event::Status(format!(
-                    "部分原生格式未保存：{}",
-                    names.join("、")
-                )));
+            // 主记录已提交。具体失败原因由存储层记录，仍需刷新历史列表。
+            let warning = match self.history.attach_native_formats(id, extra) {
+                Ok(skips) if skips.is_empty() => None,
+                Ok(skips) => {
+                    let names: Vec<String> = skips
+                        .iter()
+                        .map(|skip| format!("{}（{}）", skip.name, skip.reason))
+                        .collect();
+                    Some(format!("部分原生格式未保存：{}", names.join("、")))
+                }
+                Err(_) => Some("部分原生格式未保存，主内容已保存到历史记录".into()),
+            };
+            if let Some(warning) = warning {
+                self.capture_feedback.status(warning);
+                self.capture_feedback.flush(&self.events);
+                return Ok(());
             }
         }
         if !silent && self.notifications.enabled && self.notifications.copy {

@@ -82,6 +82,69 @@ fn same_name_replaces_previous_payload() -> Result<()> {
 }
 
 #[test]
+fn duplicate_large_formats_roundtrip_and_release_only_the_last_reference() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("clipboard.db");
+    let history = History::open(db.clone())?;
+    let id = history.capture("host")?.unwrap();
+    let shared = vec![7; NATIVE_INLINE_MAX_BYTES + 1];
+    let inline = vec![2; NATIVE_INLINE_MAX_BYTES];
+    let other = vec![9; shared.len()];
+    for _ in 0..2 {
+        history.attach_native_formats(
+            id,
+            vec![
+                capture("PNG", &shared),
+                capture("inline", &inline),
+                capture("other", &other),
+                capture("image/png", &shared),
+            ],
+        )?;
+    }
+    drop(history);
+    let history = History::open(db)?;
+    let root = history.blob_root()?;
+    assert_eq!(std::fs::read_dir(&root)?.count(), 2);
+    let formats = history.native_formats_for_copy(id)?;
+    assert_eq!(formats.len(), 4);
+    assert!(formats.contains(&("PNG".into(), shared.clone())));
+    assert!(formats.contains(&("image/png".into(), shared.clone())));
+    assert!(formats.contains(&("inline".into(), inline)));
+    assert!(formats.contains(&("other".into(), other)));
+    history.attach_native_formats(id, vec![capture("PNG", b"replacement")])?;
+    assert!(
+        history
+            .native_formats_for_copy(id)?
+            .contains(&("image/png".into(), shared))
+    );
+    history.attach_native_formats(id, vec![capture("image/png", b"replacement")])?;
+    assert_eq!(std::fs::read_dir(&root)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn failed_blob_commit_preserves_the_previous_format() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let history = History::open(directory.path().join("clipboard.db"))?;
+    let id = history.capture("host")?.unwrap();
+    history.attach_native_formats(id, vec![capture("custom", b"first")])?;
+    let data = vec![9; NATIVE_INLINE_MAX_BYTES + 1];
+    let root = history.blob_root()?;
+    let blocked = root.join(BlobStore::hash(&data));
+    std::fs::create_dir_all(&blocked)?;
+    let error = history
+        .attach_native_formats(id, vec![capture("custom", &data)])
+        .unwrap_err();
+    assert!(error.downcast_ref::<std::io::Error>().is_some());
+    assert_eq!(
+        history.native_formats_for_copy(id)?,
+        vec![("custom".into(), b"first".to_vec())]
+    );
+    assert_eq!(std::fs::read_dir(root)?.count(), 1);
+    Ok(())
+}
+
+#[test]
 fn replacing_large_format_gcs_superseded_blob() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let history = History::open(directory.path().join("clipboard.db"))?;
