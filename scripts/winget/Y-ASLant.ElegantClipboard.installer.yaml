@@ -2,6 +2,7 @@
 PackageIdentifier: Y-ASLant.ElegantClipboard
 PackageVersion: __VERSION__
 InstallerType: nullsoft
+Scope: user
 ReleaseDate: __RELEASE_DATE__
 Installers:
 - Architecture: x64

@@ -109,7 +109,7 @@ Shift  ~  _  +  {  }  |  :  "  <  >  ?
 1. 用 `pwsh -File scripts/bump-version.ps1 <版本>` 更新工作区版本和锁文件。将用户可见变化写入 [更新日志](CHANGELOG.md)。
 2. 确认签名密钥已配置，推送 `gpui` 和同一提交上的 `v<版本>` 标签。仅支持 `vX.Y.Z` 和 `vX.Y.Z-beta.N`，更新日志用 `## X.Y.Z · Stable · YYYY-MM-DD` 或对应的完整测试版号。**旧版客户端内置的 `UPDATER_TOKEN` 应视为已公开，不要复用或扩大权限。** 2.0.1 起不再使用该令牌。撤销旧令牌后，2.0.0 会尝试匿名检查，使用该令牌的 1.2.10 客户端则需手动升级。
 3. [发布工作流](../.github/workflows/release.yml) 校验标签、运行三平台 CI，对同一提交的六个安装包和压缩包生成清单，签名并验包后创建草稿。核对九个附件（六个包、`latest.json`、`latest.json.sig`、`*-setup.exe.sha256`）和更新日志再发布。不要在签名后替换任何文件。正式版标为 Latest，测试版标为预发布。
-4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)向 `microsoft/winget-pkgs` 提交清单 PR。提交前须配置独立的仓库密钥 `WINGET_TOKEN`，仅供 [WinGetCreate](https://github.com/microsoft/winget-create/blob/main/doc/token.md) 提交步骤使用，不要复用旧令牌。清单更新后再修改 README 的安装说明。
+4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)向 `microsoft/winget-pkgs` 提交清单 PR。自动发布和手动补发都使用对应 GitHub 正式版的发布日期和发布说明（正文 1–10000 字符）。提交前须配置独立的仓库密钥 `WINGET_TOKEN`，仅供 [WinGetCreate](https://github.com/microsoft/winget-create/blob/main/doc/token.md) 提交步骤使用，不要复用旧令牌。清单更新后再修改 README 的安装说明。
 
 ### 更新签名
 

@@ -26,7 +26,7 @@ jobs:
           INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.TrimStart('v') } else { $env:RELEASE_TAG.TrimStart('v') }
-          if (-not $version -or $version.Contains('-')) {
+          if ($version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
             throw "WinGet only tracks stable releases: $version"
           }
           "VERSION=$version" >> $env:GITHUB_OUTPUT
@@ -35,9 +35,21 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
-          RELEASE_DATE: ${{ github.event.release.published_at }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $version = $env:VERSION
+          $release = gh release view "v$version" --repo $env:GITHUB_REPOSITORY --json body,publishedAt,isDraft,isPrerelease | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$release -or $release.isDraft -or $release.isPrerelease) {
+            throw "Expected a published stable release for v$version"
+          }
+          $releaseDate = ([datetimeoffset]$release.publishedAt).UtcDateTime.ToString('yyyy-MM-dd')
+          $notes = ([string]$release.body).Trim().ReplaceLineEndings("`n")
+          if (!$notes -or $notes.Length -gt 10000) {
+            throw "WinGet requires 1–10000 characters of release notes for v$version"
+          }
+          # A JSON string is a quoted YAML scalar, even for multiline Markdown.
+          $releaseNotes = ConvertTo-Json -InputObject $notes -Compress
+
           $base = "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v$version"
           $asset = "ElegantClipboard-v$version-windows-x64-setup.exe"
           $url = "$base/$asset"
@@ -48,11 +60,6 @@ jobs:
           $installer = Join-Path $work $asset
           Invoke-WebRequest -Uri $url -OutFile $installer
           $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
-          $releaseDate = if ($env:RELEASE_DATE) {
-            ([datetimeoffset]::Parse($env:RELEASE_DATE)).UtcDateTime.ToString('yyyy-MM-dd')
-          } else {
-            (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
-          }
 
           Get-ChildItem scripts/winget/*.yaml | ForEach-Object {
             $content = Get-Content -LiteralPath $_.FullName -Raw
@@ -60,6 +67,7 @@ jobs:
             $content = $content.Replace('__INSTALLER_URL__', $url)
             $content = $content.Replace('__INSTALLER_SHA256__', $sha256)
             $content = $content.Replace('__RELEASE_DATE__', $releaseDate)
+            $content = $content.Replace('__RELEASE_NOTES__', $releaseNotes)
             Set-Content -LiteralPath (Join-Path $manifests $_.Name) -Value $content -Encoding utf8NoBOM -NoNewline
           }
 

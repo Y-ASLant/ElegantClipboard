@@ -15,6 +15,7 @@ Tags:
 - rust
 - gpui
 - windows
+ReleaseNotes: __RELEASE_NOTES__
 ReleaseNotesUrl: https://github.com/Y-ASLant/ElegantClipboard/releases/tag/v__VERSION__
 Documentations:
 - DocumentLabel: Wiki
