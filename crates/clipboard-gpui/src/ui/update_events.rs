@@ -1,5 +1,5 @@
 use super::*;
-use clipboard_platform::update::{DownloadEvent, DownloadTask};
+use clipboard_platform::update::{DownloadEvent, DownloadTask, VerifiedSetup};
 use std::sync::Arc;
 
 /// Closing the update window never cancels a download or discards a staged installer.
@@ -17,11 +17,9 @@ pub(super) enum UpdateCheck {
     Downloading {
         task: Arc<DownloadTask>,
         downloaded: u64,
-        total: u64,
     },
     Ready {
-        path: PathBuf,
-        release: Arc<ReleaseInfo>,
+        setup: VerifiedSetup,
     },
     Installing,
     Failed(String),
@@ -60,7 +58,6 @@ impl UpdateController {
         let UpdateCheck::Available { release, .. } = &self.state else {
             return None;
         };
-        release.setup_url.as_ref()?;
         Some(Arc::new(DownloadTask::new(Arc::clone(release))))
     }
 
@@ -69,12 +66,7 @@ impl UpdateController {
         source: &Arc<DownloadTask>,
         event: DownloadEvent,
     ) -> Result<bool, String> {
-        let UpdateCheck::Downloading {
-            task,
-            downloaded,
-            total,
-        } = &mut self.state
-        else {
+        let UpdateCheck::Downloading { task, downloaded } = &mut self.state else {
             return Ok(false);
         };
         // 同一版本可以立即重试；版本号不能区分已经排队的旧事件。
@@ -84,17 +76,10 @@ impl UpdateController {
         match event {
             DownloadEvent::Progress {
                 downloaded: current,
-                total: size,
-            } => {
-                *downloaded = current;
-                if size > 0 {
-                    *total = size;
-                }
-            }
+            } => *downloaded = current,
             DownloadEvent::Finished(result) => {
                 self.state = UpdateCheck::Ready {
-                    path: result?.persist().map_err(|error| error.to_string())?,
-                    release: Arc::clone(&task.release),
+                    setup: result?.persist().map_err(|error| error.to_string())?,
                 };
             }
         }
@@ -154,15 +139,16 @@ impl ClipboardView {
     }
 
     pub(super) fn start_update_download(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(windows) {
+            return;
+        }
         let Some(task) = self.update_controller.download_task() else {
             return;
         };
-        let total = task.release.download_size;
         if self.send(Command::DownloadUpdate(Arc::clone(&task)), cx) {
             self.update_controller.state = UpdateCheck::Downloading {
                 task,
                 downloaded: 0,
-                total,
             };
             cx.notify();
         }
@@ -190,16 +176,15 @@ impl ClipboardView {
     }
 
     fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let UpdateCheck::Ready { path, .. } = &self.update_controller.state else {
+        let UpdateCheck::Ready { setup } = &self.update_controller.state else {
             return;
         };
         if !self.prepare_app_exit(cx) {
             return;
         }
-        let path = path.clone();
-        // 不在这里退出：worker 启动安装器成功后经 apply_update_install_started 退出，
+        // 不在这里退出：worker 复验并启动安装器成功后经 apply_update_install_started 退出，
         // 失败时 app 还活着能展示错误。
-        if self.send(Command::InstallUpdate(path), cx) {
+        if self.send(Command::InstallUpdate(setup.clone()), cx) {
             self.update_controller.state = UpdateCheck::Installing;
             self.close_editor(window, cx);
             cx.notify();
@@ -307,9 +292,8 @@ mod tests {
     fn release() -> Arc<ReleaseInfo> {
         Arc::new(ReleaseInfo {
             version: "2.0.1".into(),
-            setup_url: Some("https://example.org/app-setup.exe".into()),
-            sha256_url: Some("https://example.org/app-setup.exe.sha256".into()),
             download_size: 100,
+            sha256: [0x42; 32],
         })
     }
 
@@ -320,7 +304,6 @@ mod tests {
             state: UpdateCheck::Downloading {
                 task: Arc::clone(&task),
                 downloaded: 42,
-                total: 100,
             },
             ..UpdateController::new()
         };
@@ -339,13 +322,7 @@ mod tests {
             }
         ));
         assert_eq!(
-            controller.apply_download(
-                &task,
-                DownloadEvent::Progress {
-                    downloaded: 99,
-                    total: 100
-                }
-            ),
+            controller.apply_download(&task, DownloadEvent::Progress { downloaded: 99 }),
             Ok(false)
         );
     }
@@ -360,14 +337,10 @@ mod tests {
             state: UpdateCheck::Downloading {
                 task: Arc::clone(&retry),
                 downloaded: 0,
-                total: 100,
             },
             ..UpdateController::new()
         };
-        let progress = |downloaded| DownloadEvent::Progress {
-            downloaded,
-            total: 100,
-        };
+        let progress = |downloaded| DownloadEvent::Progress { downloaded };
         assert_eq!(controller.apply_download(&retry, progress(12)), Ok(true));
         assert_eq!(controller.apply_download(&old, progress(99)), Ok(false));
         assert_eq!(

@@ -1,11 +1,11 @@
 use super::{Event, Worker};
-use crate::update::{DownloadEvent, DownloadTask};
+use crate::update::{DownloadEvent, DownloadTask, VerifiedSetup};
 use anyhow::Result;
 use clipboard_core::preferences::Preferences;
-use std::{path::PathBuf, sync::Arc, thread};
+use std::{sync::Arc, thread};
 
 impl Worker {
-    /// 查询 GitHub Releases 是否有同通道新版本。
+    /// 查询签名清单是否有同通道新版本。
     pub(super) fn handle_check_update(&mut self) -> Result<()> {
         let events = self.events.clone();
         if let Err(error) = thread::Builder::new()
@@ -28,14 +28,13 @@ impl Worker {
         if let Err(error) = thread::Builder::new()
             .name("update-download".into())
             .spawn(move || {
-                let result =
-                    crate::update::download_setup(&running, &directory, |downloaded, total| {
-                        let _ = events.try_send(Event::UpdateDownload(
-                            Arc::clone(&running),
-                            DownloadEvent::Progress { downloaded, total },
-                        ));
-                    })
-                    .map_err(|error| error.to_string());
+                let result = crate::update::download_setup(&running, &directory, |downloaded| {
+                    let _ = events.try_send(Event::UpdateDownload(
+                        Arc::clone(&running),
+                        DownloadEvent::Progress { downloaded },
+                    ));
+                })
+                .map_err(|error| error.to_string());
                 let _ = events.send_blocking(Event::UpdateDownload(
                     running,
                     DownloadEvent::Finished(result),
@@ -58,9 +57,19 @@ impl Worker {
         )
     }
 
-    /// 启动已下载的 NSIS 安装器（仅 Windows 真正执行）。
-    pub(super) fn handle_install_update(&mut self, path: PathBuf) -> Result<()> {
-        let result = crate::update::run_installer(&path).map_err(|error| error.to_string());
-        self.send_event(Event::UpdateInstallStarted(result))
+    /// 复验需要重新读取整个安装包，不能阻塞剪贴板服务。
+    pub(super) fn handle_install_update(&mut self, setup: VerifiedSetup) -> Result<()> {
+        let events = self.events.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("update-install".into())
+            .spawn(move || {
+                let result =
+                    crate::update::run_installer(&setup).map_err(|error| error.to_string());
+                let _ = events.send_blocking(Event::UpdateInstallStarted(result));
+            })
+        {
+            return self.send_event(Event::UpdateInstallStarted(Err(error.to_string())));
+        }
+        Ok(())
     }
 }

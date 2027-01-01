@@ -13,7 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Verify tag matches Cargo version
@@ -37,11 +38,9 @@ jobs:
     uses: ./.github/workflows/gpui.yml
     permissions:
       contents: read
-    secrets:
-      UPDATER_TOKEN: ${{ secrets.UPDATER_TOKEN }}
     with:
       package-artifacts: true
-      checkout_ref: ${{ github.ref_name }}
+      checkout_ref: ${{ github.sha }}
 
   publish:
     needs: quality
@@ -51,7 +50,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the release signer without credentials
+        run: cargo build --locked -p update-manifest --bin sign-update
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: package-*
@@ -68,6 +71,14 @@ jobs:
             throw "No complete changelog section found for $version"
           }
           Set-Content -LiteralPath release-notes.md -Value ($match.Value.Trim() + [Environment]::NewLine) -Encoding utf8NoBOM
+      - name: Sign the update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          target/debug/sign-update sign "${GITHUB_REF_NAME#v}" packages docs/CHANGELOG.md assets/update-public-key.hex
+      - name: Verify the signature and every packaged asset
+        run: |
+          target/debug/sign-update verify "${GITHUB_REF_NAME#v}" packages assets/update-public-key.hex
       - name: Create draft release
         uses: softprops/action-gh-release@v3.0.3
         with:
@@ -75,10 +86,14 @@ jobs:
           tag_name: ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: false
+          fail_on_unmatched_files: true
           body_path: release-notes.md
           files: |
+            packages/latest.json
+            packages/latest.json.sig
             packages/*.zip
             packages/*-setup.exe
+            packages/*-setup.exe.sha256
             packages/*.dmg
             packages/*.tar.gz
             packages/*.deb

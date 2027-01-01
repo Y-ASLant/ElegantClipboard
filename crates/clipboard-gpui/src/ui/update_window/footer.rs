@@ -48,8 +48,8 @@ impl UpdateWindow {
             .gap_2()
             .text_sm()
             .text_color(cx.theme().muted_foreground);
-        if let UpdateCheck::Available { release, .. } = state
-            && (!cfg!(windows) || release.setup_url.is_none())
+        if !cfg!(windows)
+            && let UpdateCheck::Available { release, .. } = state
         {
             let text = format!(
                 "{} · v{}",
@@ -87,28 +87,20 @@ impl UpdateWindow {
                 } else {
                     ("update-download", label("下载", "Download"))
                 };
-                actions
-                    .when(release.download_size > 0, |row| {
-                        row.child(format_bytes(release.download_size))
-                    })
-                    .child(
-                        self.action(
-                            id,
-                            format!("{verb} v{}", release.version),
-                            ClipboardView::start_update_download,
-                        )
-                        .primary(),
+                actions.child(format_bytes(release.download_size)).child(
+                    self.action(
+                        id,
+                        format!("{verb} v{}", release.version),
+                        ClipboardView::start_update_download,
                     )
+                    .primary(),
+                )
             }
-            UpdateCheck::Downloading {
-                task,
-                downloaded,
-                total,
-            } => {
+            UpdateCheck::Downloading { task, downloaded } => {
                 footer = footer.child(download_progress(
                     &task.release.version,
                     *downloaded,
-                    *total,
+                    task.release.download_size,
                     language,
                 ));
                 actions
@@ -127,10 +119,10 @@ impl UpdateWindow {
                             .on_click(|_, window, _| window.remove_window()),
                     )
             }
-            UpdateCheck::Ready { release, .. } => actions.child(
+            UpdateCheck::Ready { setup } => actions.child(
                 self.action(
                     "update-install",
-                    format!("{} v{}", label("安装", "Install"), release.version),
+                    format!("{} v{}", label("安装", "Install"), setup.version()),
                     ClipboardView::start_update_install,
                 )
                 .primary(),
@@ -196,19 +188,12 @@ fn download_progress(
     total: u64,
     language: LanguagePreference,
 ) -> Div {
-    let (percent, text) = if total == 0 {
-        (0., format_bytes(downloaded))
-    } else {
-        let percent = (downloaded as f32 / total as f32 * 100.).min(100.);
-        (
-            percent,
-            format!(
-                "{} / {}  ·  {percent:.0}%",
-                format_bytes(downloaded),
-                format_bytes(total)
-            ),
-        )
-    };
+    let percent = downloaded as f32 / total as f32 * 100.;
+    let text = format!(
+        "{} / {}  ·  {percent:.0}%",
+        format_bytes(downloaded),
+        format_bytes(total)
+    );
     let title = SharedString::from(format!(
         "{} v{version}",
         tr(language, "正在下载", "Downloading")
@@ -227,7 +212,6 @@ fn download_progress(
         .child(
             Progress::new("update-progress")
                 .value(percent)
-                .loading(total == 0)
                 .small()
                 .w_full()
                 .accessibility_label(title),

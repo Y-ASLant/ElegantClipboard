@@ -129,10 +129,9 @@ impl Render for UpdateWindow {
         let language = view.language;
         let state = &view.update_controller.state;
         let latest = match state {
-            UpdateCheck::Available { release, .. } | UpdateCheck::Ready { release, .. } => {
-                Some(&release.version)
-            }
-            UpdateCheck::Downloading { task, .. } => Some(&task.release.version),
+            UpdateCheck::Available { release, .. } => Some(release.version.as_str()),
+            UpdateCheck::Downloading { task, .. } => Some(task.release.version.as_str()),
+            UpdateCheck::Ready { setup } => Some(setup.version()),
             _ => None,
         };
         window_shell(cx)
@@ -154,7 +153,7 @@ impl Render for UpdateWindow {
             )
             .child(self.history.render(
                 language,
-                latest.map(String::as_str),
+                latest,
                 view.service.previous_version.as_deref(),
                 cx,
             ))

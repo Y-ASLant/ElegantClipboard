@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 clipboard-core = { path = "../clipboard-core" }
+update-manifest = { path = "../update-manifest" }
 
 argon2 = { version = "0.5.3", features = ["zeroize"] }
 async-channel.workspace = true
@@ -32,6 +33,7 @@ uuid = { version = "1", features = ["v4"] }
 zeroize = "1.9.2"
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
 rcgen = { version = "0.13.2", default-features = false, features = ["ring"] }
 rusqlite.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }

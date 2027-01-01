@@ -1,4 +1,4 @@
-use super::{GithubRelease, github, parse_version};
+use super::{Manifest, parse_version};
 use std::{borrow::Cow, fs, io::Write, path::Path, sync::Arc};
 
 const CHANGELOG: &str = include_str!("../../../../docs/CHANGELOG.md");
@@ -16,75 +16,64 @@ fn heading_date(heading: &str) -> Option<&str> {
         .find(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok())
 }
 
-impl ReleaseNote {
-    pub(super) fn from_release(release: GithubRelease) -> Self {
-        let version = release.tag_name.trim_start_matches('v').to_owned();
-        let mut date = release
-            .published_at
-            .as_deref()
-            .and_then(|value| value.get(..10))
-            .unwrap_or_default()
-            .to_owned();
-        let body = release.body.unwrap_or_default();
-        let mut text = body.trim();
-        if github::starts_with_version(text, &version) {
-            let (heading, rest) = text.split_once('\n').unwrap_or((text, ""));
-            if date.is_empty() {
-                date = heading_date(heading).unwrap_or_default().into();
-            }
-            text = rest.trim_start();
-        }
-        let body = if text.len() == body.len() {
-            body
-        } else {
-            text.to_owned()
-        };
-        Self {
-            version,
-            date,
-            body: Cow::Owned(body),
-        }
-    }
-}
-
 /// Always show this build's notes, including before the first network response.
 pub fn bundled_history() -> Arc<[ReleaseNote]> {
-    history(env!("CARGO_PKG_VERSION"), std::iter::empty())
+    history(env!("CARGO_PKG_VERSION"), None)
 }
 
-pub(super) fn history(
-    current: &str,
-    remote: impl Iterator<Item = ReleaseNote>,
-) -> Arc<[ReleaseNote]> {
-    let mut entries: Vec<_> = remote.collect();
-    let installed = parse_version(current);
-    for section in CHANGELOG.split("\n## ").skip(1) {
-        let Some((heading, body)) = section.split_once('\n') else {
-            continue;
-        };
-        let Some(version) = heading.split_whitespace().next() else {
-            continue;
-        };
-        let version = version.trim_start_matches('v');
-        let Some(parsed) = parse_version(version) else {
-            continue;
-        };
-        if Some(parsed) > installed || version.contains('-') != current.contains('-') {
-            continue;
-        }
-        let date = heading_date(heading).unwrap_or_default();
-        if let Some(existing) = entries.iter_mut().find(|entry| entry.version == version) {
-            if existing.body.is_empty() {
-                existing.body = Cow::Borrowed(body.trim());
+fn sections<'a>(
+    document: &'a str,
+    through: &str,
+) -> impl Iterator<Item = (&'a str, &'a str, &'a str)> {
+    let limit = parse_version(through);
+    document
+        .split("\n## ")
+        .enumerate()
+        .filter_map(move |(index, section)| {
+            let section = if index == 0 {
+                section.strip_prefix("## ")?
+            } else {
+                section
+            };
+            let (heading, body) = section.split_once('\n')?;
+            let version = heading.split_whitespace().next()?.trim_start_matches('v');
+            let parsed = parse_version(version)?;
+            let limit = limit.as_ref()?;
+            if parsed.pre.is_empty() != limit.pre.is_empty()
+                || &parsed > limit
+                || body.trim().is_empty()
+            {
+                return None;
             }
-            if existing.date.is_empty() {
-                existing.date = date.into();
+            Some((
+                version,
+                heading_date(heading).unwrap_or_default(),
+                body.trim(),
+            ))
+        })
+}
+
+pub(super) fn history(current: &str, remote: Option<&Manifest>) -> Arc<[ReleaseNote]> {
+    let mut entries = Vec::new();
+    if let Some(manifest) = remote {
+        for (version, date, body) in sections(&manifest.changelog, &manifest.version) {
+            entries.push(ReleaseNote {
+                version: version.into(),
+                date: date.into(),
+                body: Cow::Owned(body.to_owned()),
+            });
+        }
+    }
+    for (version, date, body) in sections(CHANGELOG, current) {
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.version == version) {
+            if entry.date.is_empty() {
+                entry.date = date.into();
             }
         } else {
             entries.push(ReleaseNote {
                 version: version.into(),
                 date: date.into(),
-                body: Cow::Borrowed(body.trim()),
+                body: Cow::Borrowed(body),
             });
         }
     }

@@ -1,7 +1,7 @@
 use super::super::{LegacyInstallation, TranslationCommand};
 use super::types::{CopyMode, CopyPurpose, ResetApplicationScope};
 use crate::source_app;
-use crate::update::DownloadTask;
+use crate::update::{DownloadTask, VerifiedSetup};
 use crate::webdav::{WebDavAction, WebDavConfig};
 use clipboard_core::{
     ContentCategory, NativeFormatCapture, TodoStatus,
@@ -277,12 +277,12 @@ pub enum Command {
     /// 以管理员身份启动；仅 Windows 生效。
     SetRunAsAdmin(bool),
     SetAutoCheckUpdate(bool),
-    /// 检查 GitHub Releases 是否有新版本。
+    /// 检查签名清单中是否有同通道的新版本。
     CheckUpdate,
-    /// 下载 `CheckUpdate` 发现的安装包到数据目录。
+    /// 下载并校验 `CheckUpdate` 发现的安装包（仅 Windows）。
     DownloadUpdate(Arc<DownloadTask>),
-    /// 启动已下载的安装器（仅 Windows）。
-    InstallUpdate(PathBuf),
+    /// 复验已下载的安装包并启动安装器（仅 Windows）。
+    InstallUpdate(VerifiedSetup),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

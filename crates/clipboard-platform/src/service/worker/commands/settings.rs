@@ -128,7 +128,7 @@ pub(super) fn handle(worker: &mut Worker, command: Command) -> Result<()> {
         Command::SetAutoCheckUpdate(enabled) => worker.handle_set_auto_check_update(enabled),
         Command::CheckUpdate => worker.handle_check_update(),
         Command::DownloadUpdate(task) => worker.handle_download_update(task),
-        Command::InstallUpdate(path) => worker.handle_install_update(path),
+        Command::InstallUpdate(setup) => worker.handle_install_update(setup),
         Command::SetAppFilter(preference) => worker.handle_set_app_filter(preference),
         Command::SetWindowEffect(preference) => worker.save_setting(
             preference,

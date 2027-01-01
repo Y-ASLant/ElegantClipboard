@@ -31,16 +31,12 @@ jobs:
           }
           "VERSION=$version" >> $env:GITHUB_OUTPUT
 
-      - name: Submit to winget-pkgs
+      - name: Prepare WinGet manifests
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
           RELEASE_DATE: ${{ github.event.release.published_at }}
-          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.UPDATER_TOKEN }}
         run: |
-          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) {
-            throw "UPDATER_TOKEN secret is not configured"
-          }
           $version = $env:VERSION
           $base = "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v$version"
           $asset = "ElegantClipboard-v$version-windows-x64-setup.exe"
@@ -69,7 +65,20 @@ jobs:
 
           $exe = Join-Path $work "wingetcreate.exe"
           Invoke-WebRequest -Uri "https://aka.ms/wingetcreate/latest" -OutFile $exe
-          & $exe submit --no-open --prtitle "Update: Y-ASLant.ElegantClipboard to $version" $manifests
+
+      - name: Submit to winget-pkgs
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) {
+            throw "WINGET_TOKEN secret is not configured"
+          }
+          $work = Join-Path $env:RUNNER_TEMP "winget"
+          $exe = Join-Path $work "wingetcreate.exe"
+          $manifests = Join-Path $work "manifests"
+          & $exe submit --no-open --prtitle "Update: Y-ASLant.ElegantClipboard to $env:VERSION" $manifests
           if ($LASTEXITCODE -ne 0) {
             throw "wingetcreate submit failed with exit code $LASTEXITCODE"
           }

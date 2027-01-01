@@ -42,6 +42,7 @@ cargo run -p ElegantClipboard --locked
 | `clipboard-platform/src/service/` | 三平台共用 `Service`。`protocol/` 定义按领域拆分的命令和回执，`lifecycle.rs` 管理启动、后台线程和关闭，`worker/` 串行处理历史写入；更新、翻译和 WebDAV 的长任务在独立线程完成。 |
 | `clipboard-platform/src/translation/` | 翻译配置、Google/Microsoft 网页翻译适配器，以及 OpenAI、Anthropic、Gemini 协议的请求和响应解析；不承载界面状态。 |
 | `clipboard-platform/src/` | `drag_content.rs` 准备外拖数据；`windows/`、`macos/`、`linux/` 封装系统能力，`unix/` 共享剪贴板读写。 |
+| `update-manifest/` | 更新清单格式、通道和版本校验、Ed25519 验签及 `sign-update` 发布工具。 |
 | `clipboard-gpui/src/` | `main.rs` 按目标分派原生窗口；`tray.rs` 处理托盘，`state.rs` 管理历史，`design_system.rs`、`visual.rs` 管理样式。 |
 | `clipboard-gpui/src/ui/` | `startup`、`view_init`、`events` 管理生命周期；`history_*`、`todo_*`、`settings_*` 分别负责列表、待办和设置。 |
 
@@ -106,9 +107,16 @@ Shift  ~  _  +  {  }  |  :  "  <  >  ?
 ## 发布
 
 1. 用 `pwsh -File scripts/bump-version.ps1 <版本>` 更新工作区版本和锁文件。将用户可见变化写入 [更新日志](CHANGELOG.md)。
-2. 推送 `gpui` 和同一提交上的 `v<版本>` 标签。发布构建会将 `UPDATER_TOKEN` 编入三平台客户端，用于检查 GitHub Releases；未配置、令牌失效或限流时改用匿名请求。**安装包中的令牌可被提取，不能视为保密凭据。** 同一令牌也用于 WinGet 提交，发布前请核对其权限。
-3. [发布工作流](../.github/workflows/release.yml) 校验标签并运行三平台 CI 后创建草稿。核对六个附件和完整更新日志后再发布。
-4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)向 `microsoft/winget-pkgs` 提交清单 PR。清单更新后再修改 README 的安装说明。
+2. 确认签名密钥已配置，推送 `gpui` 和同一提交上的 `v<版本>` 标签。仅支持 `vX.Y.Z` 和 `vX.Y.Z-beta.N`，更新日志用 `## X.Y.Z · Stable · YYYY-MM-DD` 或对应的完整测试版号。**旧版客户端内置的 `UPDATER_TOKEN` 应视为已公开，不要复用或扩大权限。** 2.0.1 起不再使用该令牌。撤销旧令牌后，2.0.0 会尝试匿名检查，使用该令牌的 1.2.10 客户端则需手动升级。
+3. [发布工作流](../.github/workflows/release.yml) 校验标签、运行三平台 CI，对同一提交的六个安装包和压缩包生成清单，签名并验包后创建草稿。核对九个附件（六个包、`latest.json`、`latest.json.sig`、`*-setup.exe.sha256`）和更新日志再发布。不要在签名后替换任何文件。正式版标为 Latest，测试版标为预发布。
+4. 正式版发布后，[Scoop 工作流](../.github/workflows/scoop-bucket.yml)更新 `bucket/elegantclipboard.json`，[WinGet 工作流](../.github/workflows/winget-publish.yml)向 `microsoft/winget-pkgs` 提交清单 PR。提交前须配置独立的仓库密钥 `WINGET_TOKEN`，仅供 [WinGetCreate](https://github.com/microsoft/winget-create/blob/main/doc/token.md) 提交步骤使用，不要复用旧令牌。清单更新后再修改 README 的安装说明。
+
+### 更新签名
+
+- **首次配置**：发布维护者在可信的 Windows 电脑上用有仓库密钥管理权限的 GitHub CLI 登录，运行 `pwsh -File scripts/initialize-update-signing.ps1`。只提交 `assets/update-public-key.hex` 公钥。脚本拒绝覆盖现有密钥；常规发版无需再运行。私钥由 GitHub Actions 的 `UPDATE_SIGNING_KEY` 保存，仅在发布签名步骤提供给已构建的工具。限制发布标签和工作流的写入权限。
+- **恢复**：`%LOCALAPPDATA%\\ElegantClipboard-Release\\update-signing-key.dpapi` 是 Windows 当前用户的加密备份，不可直接跨机使用。如果远端密钥丢失，在原用户环境执行 `pwsh -File scripts/initialize-update-signing.ps1 -Restore`，脚本核对公钥后再上传。不要把备份放入仓库。更换公钥会导致老客户端无法验证新版本，不能在每次发布时重新生成。
+- **客户端**：2.0.1 起，正式版从 GitHub Releases 的 `latest/download/latest.json` 及 `.sig` 匿名获取清单；测试版仅用公开的 Releases Atom 源定位测试标签，再取该标签的清单。客户端先用内置公钥验证原始清单，再读取同通道版本和更新日志，不使用 GitHub REST API 或内置令牌。清单或签名缺失、校验失败时，不回退到未签名的自动更新。2.0.0 仍能用原来的安装包名称及 `.sha256` 文件更新，但不会验证新签名。
+- **安装与手工验包**：Windows 在下载时和启动安装器前按签名清单校验大小和 SHA-256；macOS、Linux 仍从发布页手动安装。可将九个附件单独放在一个目录，使用可信源码中的公钥运行 `cargo run --locked -p update-manifest --bin sign-update -- verify 2.0.1 <附件目录> assets/update-public-key.hex` 验证所有包。清单签名不替代 Windows Authenticode 或 macOS 公证。
 
 ## 诊断与性能
 
