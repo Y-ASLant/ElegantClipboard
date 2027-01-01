@@ -1,12 +1,12 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A native clipboard manager for Windows, macOS, and Linux.",
   "homepage": "https://github.com/Y-ASLant/ElegantClipboard",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v2.0.0/ElegantClipboard-v2.0.0-windows-x64.zip",
-      "hash": "7a4fdc99a7ab4246ccc9e92f894db27ee3e297f2eb5469a4f5e4999d3b84b7a4"
+      "url": "https://github.com/Y-ASLant/ElegantClipboard/releases/download/v2.0.1/ElegantClipboard-v2.0.1-windows-x64.zip",
+      "hash": "4d3f20e8353caeb5df34272f4913dc45b11e0d4a429fea392e3dd31834dbfd60"
     }
   },
   "shortcuts": [
